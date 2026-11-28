@@ -56,7 +56,9 @@ export interface Contact { support: number; node: number; dir: V3; state: "touch
 export interface Wall { element: number; case: number; p: number; t: number; s: number; t_design: number; t_min: number; t_nominal_needed: number; t_nominal: number; hoop: number; ratio: number; pass: boolean; at: string; i: number; od: number; thick: boolean }
 export interface Sif { ii: number; io: number; k: number; h: number }
 export interface SolveStats { equations: number; nonzeros: number; residual: number; ms: number }
-export interface Results { geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; mass?: V3 }
+/** A support's design loads (0.7.7): each force and moment's largest and smallest over the load cases, with their cases. */
+export interface DesignLoad { support: number; node: number; max: Six; max_case: Six; min: Six; min_case: Six; force: number; force_case: number; moment: number; moment_case: number }
+export interface Results { design?: DesignLoad[]; design_cases?: number[]; geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; mass?: V3 }
 export interface Mode { n: number; freq: number; period: number; shape: Six[]; participation: V3; mass_frac: V3 }
 export interface LinkCheck { vessel: string; nozzle: string; case: string; local: Six; stress: number; allow: number; ratio: number; pass: boolean }
 export interface Check { bench: number; name: string; quantity: string; q: string; reference: number; result: number; error: number; tolerance: number; source: string; pass: boolean }

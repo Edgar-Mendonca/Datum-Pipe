@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.7 — 2026-11-28
+
+Design support loads.
+
+**Results › Design loads.** For each support, the largest and the smallest of each force and moment (FX, FY, FZ, MX, MY, MZ) over all the load cases, each with the case it comes from, and the largest resultant force and moment with theirs: the loads to design the steel and the foundations for, in one table for the civil team.
+
+**Which cases.** The loads: sustained, operating (with and without the occasional loads), hydrotest and your combinations. Not the ranges (an expansion or occasional range is a difference between two states, not a load a support carries), nor the response spectrum's or the harmonic case's amplitudes, which have no signs: add the operating case to them in a combination to design for them. The table lists the cases it took.
+
+**Everywhere it is needed.** In the printed report after the support loads, in Output (Design support loads, with each value's case), and in the Inspector's results for a support's node (its largest load and the case).
+
+**Verified.** Benchmark 42 on the steam line: the cases taken are the seven loads, and the largest and smallest loads at a rest and the turbine's anchor, and their cases, are those found by going through the seven cases by hand.
+
+**Security.** Two libraries the window's shell uses were updated for advisories published this week: url 2.5.9 and cookie 0.18.3.
+
+**Checked.** Six new window checks; the real app.
+
 ## 0.7.6 — 2026-11-21
 
 Load combinations.

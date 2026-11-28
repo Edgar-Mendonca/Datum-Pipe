@@ -7,7 +7,7 @@ import { Dialog } from "./ui";
 import { toU, unit } from "./units";
 import { num } from "./api";
 
-const REPORTS: [string, string][] = [["stress", "Code stresses"], ["disp", "Movements"], ["support", "Support loads"], ["nozzle", "Nozzle loads"]];
+const REPORTS: [string, string][] = [["stress", "Code stresses"], ["disp", "Movements"], ["support", "Support loads"], ["design", "Design support loads (all load cases)"], ["nozzle", "Nozzle loads"]];
 
 /** One CSV cell: quoted when it needs to be, and never read as a formula (a leading = + - @ is
  *  kept as text, FAMILY's formula guard). */
@@ -37,6 +37,14 @@ export const toCsv = (cases: number[], reports: string[]): string => {
   if (reports.includes("support")) {
     lines.push("", row(["Support loads (what each support puts on the pipe, global axes, Y up, as in the Support Loads table)"]), row(["Case", "Support", "Node", `FX (${unit("force")})`, "FY", "FZ", `MX (${unit("moment")})`, "MY", "MZ"]));
     for (const c of chosen) for (const x of c.reactions) lines.push(row([c.name, tag(x.support), x.node, ...[0, 1, 2].map(k => toU("force", x.f[k])), ...[3, 4, 5].map(k => toU("moment", x.f[k]))]));
+  }
+  if (reports.includes("design") && (r.design ?? []).length) {
+    const cn = (id: number) => r.cases.find(c => c.id === id)?.name ?? "";
+    lines.push("", row([`Design support loads (largest and smallest over the load cases ${(r.design_cases ?? []).map(cn).join(", ")}; what each support puts on the pipe, global axes, Y up)`]), row(["Support", "Node", "Load", "Largest", "Case", "Smallest", "Case"]));
+    for (const d of r.design ?? []) {
+      ["FX", "FY", "FZ", "MX", "MY", "MZ"].forEach((l, k) => { const q = k < 3 ? "force" : "moment"; lines.push(row([tag(d.support), d.node, `${l} (${unit(q)})`, toU(q, d.max[k]), cn(d.max_case[k]), toU(q, d.min[k]), cn(d.min_case[k])])); });
+      lines.push(row([tag(d.support), d.node, `Resultant force (${unit("force")})`, toU("force", d.force), cn(d.force_case), "", ""]), row([tag(d.support), d.node, `Resultant moment (${unit("moment")})`, toU("moment", d.moment), cn(d.moment_case), "", ""]));
+    }
   }
   if (reports.includes("nozzle")) {
     lines.push("", row(["Nozzle loads (in the nozzle's axes)"]), row(["Case", "Nozzle", "Node", `Axial (${unit("force")})`, "Shear", `Torsion (${unit("moment")})`, "Bending", "Result"]));

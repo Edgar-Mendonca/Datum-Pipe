@@ -1024,3 +1024,7 @@ textarea.paste { width: 100%; box-sizing: border-box; min-height: 160px; font: 1
 .dlg .tscroll { overflow-x: auto; max-width: 100%; }
 .dlg:has(.tbl.cases) { width: min(1280px, 96vw); max-width: 96vw; }
 .tbl.cases td:nth-last-child(2) { min-width: 120px; }
+
+/* 0.7.7: design support loads: each value with its case under it. */
+.tbl.design small.dcase { display: block; font-size: 10px; color: var(--muted); font-family: var(--mono); }
+.tbl.design tr.lo td { border-bottom: 1px solid var(--line); }

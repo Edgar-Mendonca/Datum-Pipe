@@ -158,6 +158,61 @@ pub struct Results {
     pub modes: Vec<Mode>,
     /// The mass that moves in each direction (kg), for the participation fractions.
     pub mass: [f64; 3],
+    /// Each support's design loads over the load cases (0.7.7), and the cases they are taken from.
+    pub design: Vec<DesignLoad>,
+    pub design_cases: Vec<u32>,
+}
+
+/// A support's design loads (0.7.7): of each force and moment (global axes, what the support puts
+/// on the pipe, as in the support loads), the largest and the smallest over the load cases, with
+/// the case each comes from; and the largest resultant force and moment, with theirs.
+#[derive(Clone, Debug, Serialize)]
+pub struct DesignLoad {
+    pub support: u32,
+    pub node: u32,
+    pub max: [f64; 6],
+    pub max_case: [u32; 6],
+    pub min: [f64; 6],
+    pub min_case: [u32; 6],
+    pub force: f64,
+    pub force_case: u32,
+    pub moment: f64,
+    pub moment_case: u32,
+}
+
+/// The cases a support is designed for: the loads (sums and combinations) of every kind but the
+/// expansion range; not ranges (an occasional range is the occasional loads' own effect, not a load
+/// the support carries), nor the spectrum's or the harmonic case (amplitudes without signs).
+pub fn design_cases(m: &Model, cases: &[CaseResult]) -> Vec<u32> {
+    cases.iter().filter(|c| c.kind != CaseKind::Exp && !c.spectrum && m.cases.iter().any(|x| x.id == c.id && matches!(x.recipe, Recipe::Sum { .. } | Recipe::Combo { .. }))).map(|c| c.id).collect()
+}
+
+/// Each support's design loads over the given cases.
+pub fn design_loads(cases: &[CaseResult], ids: &[u32]) -> Vec<DesignLoad> {
+    let used: Vec<&CaseResult> = ids.iter().filter_map(|id| cases.iter().find(|c| c.id == *id)).collect();
+    let Some(first) = used.first() else { return vec![] };
+    first.reactions.iter().map(|x0| {
+        let mut d = DesignLoad { support: x0.support, node: x0.node, max: [f64::NEG_INFINITY; 6], max_case: [0; 6], min: [f64::INFINITY; 6], min_case: [0; 6], force: -1.0, force_case: 0, moment: -1.0, moment_case: 0 };
+        for c in &used {
+            let Some(r) = c.reactions.iter().find(|y| y.support == x0.support) else { continue };
+            for k in 0..6 {
+                if r.f[k] > d.max[k] {
+                    (d.max[k], d.max_case[k]) = (r.f[k], c.id);
+                }
+                if r.f[k] < d.min[k] {
+                    (d.min[k], d.min_case[k]) = (r.f[k], c.id);
+                }
+            }
+            let (f, mm) = (norm([r.f[0], r.f[1], r.f[2]]), norm([r.f[3], r.f[4], r.f[5]]));
+            if f > d.force {
+                (d.force, d.force_case) = (f, c.id);
+            }
+            if mm > d.moment {
+                (d.moment, d.moment_case) = (mm, c.id);
+            }
+        }
+        d
+    }).collect()
 }
 
 /// A natural mode: its frequency (Hz) and period (s), its shape at every point (mass-normalised:
@@ -2052,7 +2107,9 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     let mut stats = stats;
     stats.ms = t0.elapsed().as_secs_f64() * 1e3;
     let sifs = parts.iter().map(|p| p.sif).collect();
-    Ok(Results { geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot })
+    let design_cases = design_cases(m, &results);
+    let design = design_loads(&results, &design_cases);
+    Ok(Results { geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
 }
 
 /// The reactions' total force and moment about the origin.

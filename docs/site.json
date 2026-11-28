@@ -493,11 +493,18 @@
       ]
     },
     {
+      "v": "0.7.7",
+      "title": "Design support loads",
+      "when": "Done",
+      "items": [
+        "Each support's largest and smallest loads over every load case, with the case for each"
+      ]
+    },
+    {
       "v": "0.8",
       "title": "More options",
       "when": "Next",
       "items": [
-        "Design support loads with the governing case",
         "A sustained case with the operating support states",
         "More operating cases",
         "Pipe sizes to other national standards",

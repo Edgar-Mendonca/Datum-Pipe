@@ -754,6 +754,28 @@ const shots = process.env.SHOTS;
     const body = (await p.textContent("body")) ?? "";
     check("the combination's results are listed, its equilibrium not applicable", body.includes("SUS+WIN") && body.includes("not applicable")); }
 
+  // 0.7.7: design support loads: the tab, each value with its case, the report and the spreadsheet.
+  { await open("steam"); await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(300);
+    await p.click('.rtabs button:text-is("Design loads")'); await p.waitForTimeout(300);
+    const rows = await p.$$(".tbl.design tbody tr");
+    const t = (await p.textContent(".tbl.design")) ?? "";
+    check("Design loads lists each support twice (largest, smallest)", rows.length === 2 * fix.results.steam.design.length && t.includes("largest") && t.includes("smallest"), String(rows.length));
+    check("each design value shows the case it comes from", t.includes("SUS+WIN") && t.includes("OPE1+SEIS"), t.slice(0, 200));
+    check("the design loads leave out the ranges", !(await p.$$eval(".tbl.design small.dcase", els => els.some(e => /^(EXP|OCC )/.test(e.textContent)))));
+    check("no case tabs over the design loads (they cover every load case)", !(await p.$(".ctabs")));
+    await p.click('.ribbon button:has-text("Output")'); await p.waitForTimeout(250);
+    await p.click('.dlg button:has-text("None")'); await p.waitForTimeout(80);
+    await p.click('.dlg .outgrid label:has-text("SUS") input'); await p.waitForTimeout(80);
+    await p.click('.dlg .outgrid label:has-text("Design support loads") input'); await p.waitForTimeout(80);
+    await p.click('.dlg button:has-text("Save as a spreadsheet")'); await p.waitForTimeout(250);
+    { const csv = (await p.evaluate(() => window.__calls.filter(c => c[0] === "save_file").map(c => c[1]).pop()))?.data ?? "";
+      check("the spreadsheet has the design support loads with their cases", csv.includes("Design support loads") && csv.includes("Resultant force") && csv.includes("SUS+WIN"), csv.slice(-300)); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.click('.side button[title="Report"]').catch(() => {}); await p.waitForTimeout(400);
+    check("the report has the design support loads", ((await p.textContent("body")) ?? "").includes("Design support loads"));
+    await p.click('.side button[title="Route"]').catch(() => {}); await p.waitForTimeout(200); }
+
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();
   console.log(failed ? `\n${failed} UI check(s) failed` : "\nAll UI checks passed");

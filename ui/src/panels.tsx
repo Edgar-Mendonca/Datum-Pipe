@@ -100,6 +100,7 @@ const NodeResults = (p: { num: number }) => {
         <For each={st().slice(0, 2)}>{s => <tr><td>Stress / allowable</td><td class="r" classList={{ bad: !s.pass }}>{fmt("stress", s.stress)} / {fmt("stress", s.allow)} · {num(s.ratio, 3)} {s.pass ? "PASS" : "FAIL"}</td></tr>}</For>
         <Show when={st().length}><tr><td>SIF in, out</td><td class="r">{num(st()[0].ii, 3)}, {num(st()[0].io, 3)}</td></tr></Show>
         <For each={re()}>{x => <tr><td>Support load {m_tag(x.support)}</td><td class="r">{fmt("force", Math.hypot(x.f[0], x.f[1], x.f[2]))}</td></tr>}</For>
+        <For each={(r()?.design ?? []).filter(x => x.node === p.num)}>{x => <tr><td>Design load {m_tag(x.support)}</td><td class="r">{fmt("force", x.force)} · {r()!.cases.find(c => c.id === x.force_case)?.name}</td></tr>}</For>
       </tbody></table>
       <p class="muted small">Pick another case in the bar above the view.</p>
     </Sec>

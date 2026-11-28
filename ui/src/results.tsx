@@ -14,7 +14,7 @@ import { Icon } from "./ui";
 import { outputDialog } from "./output";
 
 export const [tableKind, setTableKind] = createSignal("summary");
-const TABLES: [string, string][] = [["summary", "Summary"], ["stress", "Code stresses"], ["disp", "Displacements"], ["forces", "Forces and moments"], ["supports", "Support loads"], ["nozzles", "Nozzle loads"], ["wall", "Minimum wall"], ["hangers", "Hangers"], ["equip", "Equipment"], ["flanges", "Flanges"], ["relief", "Relief"], ["soil", "Soil"], ["modes", "Modes"], ["equilibrium", "Equilibrium"]];
+const TABLES: [string, string][] = [["summary", "Summary"], ["stress", "Code stresses"], ["disp", "Displacements"], ["forces", "Forces and moments"], ["supports", "Support loads"], ["design", "Design loads"], ["nozzles", "Nozzle loads"], ["wall", "Minimum wall"], ["hangers", "Hangers"], ["equip", "Equipment"], ["flanges", "Flanges"], ["relief", "Relief"], ["soil", "Soil"], ["modes", "Modes"], ["equilibrium", "Equilibrium"]];
 const KIND: Record<string, string> = { sus: "Sustained", ope: "Operating", exp: "Expansion range", hyd: "Hydrotest", occ: "Occasional" };
 const CHECK0: Record<string, string> = { sus: "Sustained stress ≤ Sh", exp: "Stress range ≤ SA", ope: "Loads only", hyd: "Loads only" };
 /** What each kind of case is checked against; the occasional factor is the model's. */
@@ -77,7 +77,7 @@ export const ResultsPage = () => {
         <Show when={stale()}><p class="warnline">The model changed since this analysis. Press F5 to analyze again.</p></Show>
         <Show when={r()!.warnings.length}><p class="warnline">{r()!.warnings.join(" ")}</p></Show>
         <div class="rtabs"><For each={TABLES}>{([k, l]) => <button classList={{ on: tableKind() === k }} onClick={() => setTableKind(k)}>{l}</button>}</For></div>
-        <Show when={!["summary", "wall", "equilibrium", "relief", "modes"].includes(tableKind())}>
+        <Show when={!["summary", "wall", "equilibrium", "relief", "modes", "design"].includes(tableKind())}>
           <div class="ctabs"><For each={r()!.cases}>{x => <button classList={{ on: x.id === c()?.id }} onClick={() => setCaseId(x.id)}><b>{x.name}</b><small>{KIND[x.kind]}</small><Badge pass={casePass(x)} /></button>}</For></div>
         </Show>
         <div class="rtable">
@@ -87,6 +87,7 @@ export const ResultsPage = () => {
           <Show when={tableKind() === "forces" && c()}><Forces r={r()!} c={c()!} /></Show>
           <Show when={tableKind() === "supports" && c()}><Supports r={r()!} c={c()!} /></Show>
           <Show when={tableKind() === "nozzles" && c()}><Nozzles r={r()!} c={c()!} /></Show>
+          <Show when={tableKind() === "design"}><DesignTable r={r()!} /></Show>
           <Show when={tableKind() === "wall"}><Walls r={r()!} /></Show>
           <Show when={tableKind() === "hangers"}><Hangers r={r()!} /></Show>
           <Show when={tableKind() === "equip" && c()}><EquipTable c={c()!} /></Show>
@@ -165,6 +166,26 @@ export const Supports = (p: { r: Results; c: CaseResult }) => {
     <table class="tbl"><thead><tr><Th>Node</Th><Th>Support</Th><Th>Tag</Th><Th>State</Th><Th r>FX {u("force")}</Th><Th r>FY</Th><Th r>FZ</Th><Th r>MX {u("moment")}</Th><Th r>MY</Th><Th r>MZ</Th></tr></thead><tbody>
       <For each={p.c.reactions} fallback={<tr><td colSpan={10} class="muted">No supports.</td></tr>}>{x => { const s = m()?.supports.find(y => y.id === x.support); return <tr class="f" onClick={() => jump(x.node)}><td>{x.node}</td><td>{s ? supName(s.kind) : ""}</td><td>{s?.tag}</td><td>{contactText(p.c, x.support)}</td><For each={[0, 1, 2]}>{k => <td class="r">{v("force", x.f[k])}</td>}</For><For each={[3, 4, 5]}>{k => <td class="r">{v("moment", x.f[k])}</td>}</For></tr>; }}</For></tbody></table>
   </>;
+};
+
+/** Design support loads (0.7.7): for each support, the largest and smallest of each force and
+ *  moment over the load cases, each with its case, and the largest resultant force and moment. */
+export const DesignTable = (p: { r: Results }) => {
+  const m = () => model();
+  const cname = (id: number) => p.r.cases.find(c => c.id === id)?.name ?? "";
+  const taken = () => (p.r.design_cases ?? []).map(cname).join(", ");
+  // A value that is nought in every case (a rest's moments) has no case to name.
+  const cell = (q: "force" | "moment", val: number, id: number) => <td class="r">{Math.abs(val) < 1e-9 ? "0" : v(q, val)}<small class="dcase">{Math.abs(val) < 1e-9 ? "" : cname(id)}</small></td>;
+  return <Show when={(p.r.design ?? []).length} fallback={<p class="muted">No supports, or no load cases to design for (sustained, operating, occasional, hydrotest or a combination).</p>}>
+    <p class="muted small">For each support, the largest and smallest of each force and moment over the load cases {taken()}, with the case each comes from; and the largest resultant force and moment. The loads are what the support puts on the pipe, in global axes (Y up), as in Support Loads: the steel carries the same the other way. Expansion ranges and occasional ranges are not loads and are left out; so are the spectrum's and the harmonic case's amplitudes (add the operating case to them in a combination to design for them).</p>
+    <table class="tbl design"><thead><tr><Th>Node</Th><Th>Support</Th><Th>Tag</Th><th /><Th r>FX {u("force")}</Th><Th r>FY</Th><Th r>FZ</Th><Th r>MX {u("moment")}</Th><Th r>MY</Th><Th r>MZ</Th><Th r>Largest force</Th><Th r>Largest moment</Th></tr></thead><tbody>
+      <For each={p.r.design}>{d => { const s = m()?.supports.find(y => y.id === d.support); return <>
+        <tr class="f" onClick={() => jump(d.node)}><td rowSpan={2}>{d.node}</td><td rowSpan={2}>{s ? supName(s.kind) : ""}</td><td rowSpan={2}>{s?.tag}</td><td class="muted">largest</td>
+          <For each={[0, 1, 2]}>{k => cell("force", d.max[k], d.max_case[k])}</For><For each={[3, 4, 5]}>{k => cell("moment", d.max[k], d.max_case[k])}</For>
+          <td class="r" rowSpan={2}>{v("force", d.force)}<small class="dcase">{cname(d.force_case)}</small></td><td class="r" rowSpan={2}>{d.moment < 1e-9 ? "0" : v("moment", d.moment)}<small class="dcase">{d.moment < 1e-9 ? "" : cname(d.moment_case)}</small></td></tr>
+        <tr class="f lo" onClick={() => jump(d.node)}><td class="muted">smallest</td>
+          <For each={[0, 1, 2]}>{k => cell("force", d.min[k], d.min_case[k])}</For><For each={[3, 4, 5]}>{k => cell("moment", d.min[k], d.min_case[k])}</For></tr></>; }}</For></tbody></table>
+  </Show>;
 };
 
 export const Nozzles = (p: { r: Results; c: CaseResult }) => (
@@ -253,6 +274,7 @@ setResultBlocks(m => {
     ...(sus ? [() => <div><h4>Highest sustained stresses ({sus.name})</h4><TopStresses r={r} c={sus} /></div>] : []),
     ...(exp && exp.stresses.length ? [() => <div><h4>Highest expansion stress ranges ({exp.name})</h4><TopStresses r={r} c={exp} /></div>] : []),
     () => <div><h3>4. Support loads ({ope.name})</h3><Supports r={r} c={ope} /></div>,
+    ...((r.design ?? []).length ? [() => <div><h4>Design support loads</h4><DesignTable r={r} /></div>] : []),
     ...(r.hangers?.length ? [() => <div><h4>Spring hangers</h4><Hangers r={r} /></div>] : []),
     ...(ope.equipment?.length ? [() => <div><h4>Rotating equipment ({ope.name})</h4><EquipTable c={ope} /></div>] : []),
     ...(ope.flanges?.length ? [() => <div><h4>Flange leakage ({ope.name})</h4><FlangeTable c={ope} /></div>] : []),

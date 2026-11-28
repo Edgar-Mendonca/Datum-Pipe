@@ -9,7 +9,7 @@
 //! thermal growth, a steam turbine's nozzle criteria with its nozzle loads by statics, a
 //! flange's equivalent pressure, a relief valve's thrust at an open end, a cantilever from a
 //! flexible nozzle (springs in series), an expansion joint's rates and pressure thrust, wind that changes with height in both
-//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, and load combinations by each rule. `run()` gives the rows of Help › Verification; the test fails on any row
+//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, and design support loads over the load cases. `run()` gives the rows of Help › Verification; the test fails on any row
 //! over its tolerance, so the report is always true for the version that runs it.
 
 use crate::doc::{Item, Op};
@@ -1024,6 +1024,35 @@ pub fn run() -> Vec<Check> {
         out.push(row(41, name, "Largest value of SUS, OPE1 and −2 EXP1: node 20's movement X", "disp", a[0].max(b[0]).max(-2.0 * e[0]), disp(&r, "C-SIGNMAX", 20)[0], 1e-9, "max(SUS, OPE1, −2 EXP1)"));
         out.push(row(41, name, "Smallest value of SUS, OPE1 and −2 EXP1: node 20's movement X", "disp", a[0].min(b[0]).min(-2.0 * e[0]), disp(&r, "C-SIGNMIN", 20)[0], 1e-9, "min(SUS, OPE1, −2 EXP1)"));
         out.push(row(41, name, "An algebraic combination balances", "ratio", 0.0, case(&r, "C-2SUS").imbalance, 1e-9, "Statics: Σ reactions + Σ loads = 0"));
+    }
+    // 42. Design support loads (0.7.7) on the steam line: each support's largest and smallest
+    // loads are those of its load cases, listed here by hand (the operating cases with and without
+    // the occasional loads, SUS and the combination SUS+WIN; not the ranges EXP1 and OCC …, nor the
+    // spectrum and harmonic cases), with the case each comes from.
+    {
+        let m = crate::examples::get("steam").expect("steam");
+        let r = analyze(&m).expect("steam");
+        let name = "Design support loads on the steam line";
+        let loads = ["OPE1", "SUS", "OPE1+WIN", "OPE1−WIN", "OPE1+SEIS", "OPE1−SEIS", "SUS+WIN"];
+        let names: Vec<&str> = r.design_cases.iter().map(|id| r.cases.iter().find(|c| c.id == *id).expect("case").name.as_str()).collect();
+        out.push(row(42, name, "The load cases taken (the seven listed)", "ratio", 1.0, if names == loads { 1.0 } else { 0.0 }, 0.0, "OPE1, SUS, OPE1±WIN, OPE1±SEIS, SUS+WIN"));
+        for (node, k, what, top) in [(20u32, 1usize, "Rest S-20: largest FY", true), (20, 1, "Rest S-20: smallest FY", false), (70, 0, "Anchor T-301 inlet: largest FX", true), (70, 0, "Anchor T-301 inlet: smallest FX", false), (70, 4, "Anchor T-301 inlet: smallest MY", false)] {
+            let sup = m.supports.iter().find(|x| x.node == node && matches!(x.kind, SupKind::Rest | SupKind::Anchor)).expect("support").id;
+            let sg = if top { 1.0 } else { -1.0 };
+            let (mut best, mut at) = (f64::NEG_INFINITY, "");
+            for c in loads {
+                let f = sg * case(&r, c).reactions.iter().find(|x| x.support == sup).expect("reaction").f[k];
+                if f > best {
+                    (best, at) = (f, c);
+                }
+            }
+            let d = r.design.iter().find(|x| x.support == sup).expect("design");
+            let src = format!("{} over the seven cases: {at}", if top { "max" } else { "min" });
+            let (val, cid) = if top { (d.max[k], d.max_case[k]) } else { (d.min[k], d.min_case[k]) };
+            out.push(row(42, name, what, if k < 3 { "force" } else { "moment" }, sg * best, val, 1e-12, &src));
+            let got = r.cases.iter().find(|c| c.id == cid).map_or("", |c| c.name.as_str());
+            out.push(row(42, name, &format!("{what}: its case"), "ratio", 1.0, if got == at { 1.0 } else { 0.0 }, 0.0, &src));
+        }
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {

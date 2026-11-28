@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.8 — 2026-11-28
+
+The sustained case with the operating support states.
+
+**Sustained, hot supports.** A one-way rest the heat lifts off carries nothing while the plant runs, so the weight it carried cold goes to the supports around it, and the sustained stress there rises. Tick Loads › Sustained, hot supports and, when the model has one-way rests or gapped supports, the cases include SUS-OPE1: weight and pressure, like SUS, solved with every one-way and gapped support as operating case 1 left it, and checked against Sh like SUS. A rest lifted off stays off; a gap that closed holds the pipe where it is; friction is left out (it comes from the thermal movement, which the sustained case does not have). SUS stays as it is, and the expansion range is still from it.
+
+**Any case.** In Load Cases, the Range · supports column gives every sum case its own supports, or the supports as a case above it left them.
+
+**In the examples.** The safety valve vent stack: hot, the stack's growth lifts the line off its rest; SUS-OPE1 shows the sustained ratio at 0.114 where SUS, with the rest touching, has 0.008.
+
+**Verified.** Benchmark 43: a riser and a run whose rest lifts off at 250 °C; SUS-OPE1's support loads and worst sustained stress are those of the same model without that rest, solved on its own, and it balances.
+
+**Checked.** Engine tests for the case, its checks and the delete; nine new window checks; the real app.
+
 ## 0.7.7 — 2026-11-28
 
 Design support loads.

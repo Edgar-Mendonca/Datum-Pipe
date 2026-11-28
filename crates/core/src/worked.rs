@@ -259,7 +259,7 @@ fn an_occasional_case_is_checked_against_a_third_more() {
     // 1.33 Sh and its stress the sustained stress.
     let mut m = crate::examples::get("lbend").unwrap();
     let mut cs = m.cases.clone();
-    cs.push(crate::model::LoadCase { id: 0, name: "OCC".into(), kind: crate::model::CaseKind::Occ, recipe: crate::model::Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false } });
+    cs.push(crate::model::LoadCase { id: 0, name: "OCC".into(), kind: crate::model::CaseKind::Occ, recipe: crate::model::Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false }, states: 0 });
     let mut d = Doc::new(m.clone());
     d.apply(Op::SetCases { cases: cs }).unwrap();
     m = d.m;

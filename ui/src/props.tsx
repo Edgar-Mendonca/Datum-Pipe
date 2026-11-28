@@ -164,7 +164,8 @@ export const recipeText = (c: LoadCase, all: LoadCase[]) => {
     const body = r.rule === "algebraic" ? r.parts.map((p, i) => term(p, i === 0)).join("") : r.parts.map(p => term(p, true)).join(", ");
     return r.rule === "algebraic" ? body : `${RULES.find(x => x[0] === r.rule)?.[1] ?? r.rule} of ${body}`;
   }
-  return [r.w ? (r.water ? "W (full of water)" : "W") : "", r.t ? `T${r.t}` : "", r.d ? `D${r.d}` : "", r.p ? (r.p === 4 ? "HP" : `P${r.p}`) : "", r.wind ? (r.neg ? "−WIN" : "WIN") : "", r.seis ? (r.neg ? "−SEIS" : "SEIS") : "", r.relief ? "RV" : "", r.cs ? "CS" : ""].filter(Boolean).join(" + ") || "nothing";
+  const st = c.states ? `; supports as ${all.find(x => x.id === c.states)?.name ?? "?"} left them` : "";
+  return [r.w ? (r.water ? "W (full of water)" : "W") : "", r.t ? `T${r.t}` : "", r.d ? `D${r.d}` : "", r.p ? (r.p === 4 ? "HP" : `P${r.p}`) : "", r.wind ? (r.neg ? "−WIN" : "WIN") : "", r.seis ? (r.neg ? "−SEIS" : "SEIS") : "", r.relief ? "RV" : "", r.cs ? "CS" : ""].filter(Boolean).join(" + ") + st || "nothing";
 };
 
 /** A combination's row (0.7.6): its rule, and its cases with their factors (only cases above it). */
@@ -190,7 +191,7 @@ export const cases = () => openDialog(() => {
   return (
     <Dialog title="Load cases" wide help="cases">
       <p class="muted">{model()?.settings.auto_cases ? "Built from the model, and kept up to date as you edit. Changing a case here turns that off; adding or changing a combination does not." : "Your own load cases. Recommend builds them from the model again."}</p>
-      <div class="tscroll"><table class="tbl cases"><thead><tr><th>Name</th><th>Kind</th><th>Weight</th><th>Temperature</th><th>Displacements</th><th>Pressure</th><th>Occasional</th><th title="The cold spring pulled in">Cold spring</th><th>Range</th><th>Made of</th><th /></tr></thead><tbody>
+      <div class="tscroll"><table class="tbl cases"><thead><tr><th>Name</th><th>Kind</th><th>Weight</th><th>Temperature</th><th>Displacements</th><th>Pressure</th><th>Occasional</th><th title="The cold spring pulled in">Cold spring</th><th title="A range's two cases; for a sum, whose one-way and gapped supports it is solved with">Range · supports</th><th>Made of</th><th /></tr></thead><tbody>
         <For each={list()}>{(c, i) => <tr classList={{ combo: c.recipe.kind === "combo" }}>
           <td><input value={c.name} onChange={e => put(c.id, { name: e.currentTarget.value })} /></td>
           <td><select onChange={e => put(c.id, { kind: e.currentTarget.value as any })}><For each={KINDS}>{k => <option value={k[0]} selected={k[0] === c.kind}>{k[1]}</option>}</For></select></td>
@@ -198,7 +199,8 @@ export const cases = () => openDialog(() => {
           <Show when={c.recipe.kind === "sum"} fallback={<><td colSpan={6} class="muted">The range between two cases</td><td>{c.recipe.kind === "range" && <span class="inline">{sel(c.recipe.a, a => putR(c, { a } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))} − {sel(c.recipe.b, b => putR(c, { b } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))}</span>}</td></>}>{_ => { const r = c.recipe as Extract<Recipe, { kind: "sum" }>; return <>
             <td><select onChange={e => putR(c, { w: e.currentTarget.value !== "0", water: e.currentTarget.value === "2" } as any)}><option value="0" selected={!r.w}>—</option><option value="1" selected={r.w && !r.water}>W</option><option value="2" selected={r.w && r.water}>W full of water</option></select></td>
             <td>{sel(r.t, t => putR(c, { t } as any), n03)}</td><td>{sel(r.d, d => putR(c, { d } as any), n03)}</td><td>{sel(r.p, p => putR(c, { p } as any), [...n03, [4, "Hydrotest"]])}</td>
-            <td>{sel((r.wind ? 1 : 0) + (r.seis ? 2 : 0) + (r.relief ? 4 : 0) + (r.neg ? 8 : 0), o => putR(c, { wind: !!(o & 1), seis: !!(o & 2), relief: !!(o & 4), neg: !!(o & 8) } as any), [[0, "—"], [1, "Wind"], [2, "Seismic"], [3, "Wind and seismic"], [9, "Wind, reversed"], [10, "Seismic, reversed"], [11, "Both, reversed"], [4, "Relief thrust"]])}</td><td><input type="checkbox" class="cs" checked={!!r.cs} onChange={e => putR(c, { cs: e.currentTarget.checked } as any)} /></td><td /></>; }}</Show></Show>
+            <td>{sel((r.wind ? 1 : 0) + (r.seis ? 2 : 0) + (r.relief ? 4 : 0) + (r.neg ? 8 : 0), o => putR(c, { wind: !!(o & 1), seis: !!(o & 2), relief: !!(o & 4), neg: !!(o & 8) } as any), [[0, "—"], [1, "Wind"], [2, "Seismic"], [3, "Wind and seismic"], [9, "Wind, reversed"], [10, "Seismic, reversed"], [11, "Both, reversed"], [4, "Relief thrust"]])}</td><td><input type="checkbox" class="cs" checked={!!r.cs} onChange={e => putR(c, { cs: e.currentTarget.checked } as any)} /></td>
+            <td><select class="states" title="Solve it with the one-way and gapped supports as this case left them (a rest lifted off stays off, a closed gap holds the pipe; no friction)" onChange={e => put(c.id, { states: +e.currentTarget.value })}><option value="0" selected={!c.states}>Own supports</option><For each={list().slice(0, i()).filter(x => x.recipe.kind === "sum")}>{o => <option value={o.id} selected={o.id === c.states}>As {o.name}</option>}</For></select></td></>; }}</Show></Show>
           <td class="muted">{recipeText(c, list())}</td>
           <td><button class="x" title="Remove this case" onClick={() => set(list().filter(x => x.id !== c.id))}>×</button></td></tr>}</For></tbody></table></div>
       <p class="ibtns"><button class="btn sm" onClick={() => set([...list(), { id: 0, name: `L${list().length + 1}`, kind: "ope", recipe: { kind: "sum", w: true, water: false, t: 1, d: 1, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false } }])}>Add a case</button>

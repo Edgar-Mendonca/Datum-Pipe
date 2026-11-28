@@ -29,11 +29,11 @@ export interface Load { id: number; node: number; f: V3; m: V3 }
 export type CaseKind = "sus" | "ope" | "exp" | "hyd" | "occ";
 export type ComboRule = "algebraic" | "scalar" | "srss" | "max" | "signmax" | "signmin";
 export type Recipe = { kind: "sum"; w: boolean; water: boolean; t: number; d: number; p: number; wind?: boolean; seis?: boolean; relief?: boolean; neg?: boolean; cs?: boolean } | { kind: "range"; a: number; b: number } | { kind: "combo"; rule: ComboRule; parts: { case: number; factor: number }[] };
-export interface LoadCase { id: number; name: string; kind: CaseKind; recipe: Recipe }
+export interface LoadCase { id: number; name: string; kind: CaseKind; recipe: Recipe; states?: number }
 export interface Project { project: string; line: string; calc: string; by: string; checked: string; rev: string; client: string }
 export interface HarmonicLoad { node: number; f: V3; m: V3; freq: number }
 export type PipingCode = "b31.3" | "b31.1" | "en13480";
-export interface Settings { ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number }
+export interface Settings { sus_ope?: boolean; ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number }
 export interface Model {
   format: number; name: string; notes: string; units: "SI" | "US"; project: Project; settings: Settings;
   nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[];

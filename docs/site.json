@@ -501,11 +501,19 @@
       ]
     },
     {
+      "v": "0.7.8",
+      "title": "Sustained with the hot supports",
+      "when": "Done",
+      "items": [
+        "SUS-OPE1: the sustained stress with the rests the heat lifted off carrying nothing",
+        "Any case can take another case's support states"
+      ]
+    },
+    {
       "v": "0.8",
       "title": "More options",
       "when": "Next",
       "items": [
-        "A sustained case with the operating support states",
         "More operating cases",
         "Pipe sizes to other national standards",
         "Jacketed pipe",

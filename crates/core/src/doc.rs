@@ -300,6 +300,12 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                     }
                 }
                 m.cases.retain(|c| !matches!(&c.recipe, crate::model::Recipe::Combo { parts, .. } if parts.is_empty()));
+                // A case that took a deleted case's support states takes its own again.
+                for c in &mut m.cases {
+                    if gone.contains(&c.states) {
+                        c.states = 0;
+                    }
+                }
                 if m.cases.len() == before.len() {
                     break;
                 }

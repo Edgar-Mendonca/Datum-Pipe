@@ -280,7 +280,7 @@ pub fn analyze(m: &Model) -> Result<Results, String> {
                 s.kind = kind_of(s.id);
             }
         }
-        mm.cases = vec![LoadCase { id: mm.next, name: "DESIGN".into(), kind: CaseKind::Ope, recipe }];
+        mm.cases = vec![LoadCase { id: mm.next, name: "DESIGN".into(), kind: CaseKind::Ope, recipe, states: 0 }];
         mm.next += 1;
         solve_model(&mm).map_err(|e| format!("Sizing the spring hangers: {e}"))
     };
@@ -633,12 +633,17 @@ struct CondSolve {
 /// is wrong (and every sliding force that moved), until none changes. If the open supports leave the
 /// piping free to move, they keep a light stiffness (K_OPEN).
 #[allow(clippy::too_many_arguments)]
-fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], conds: &[Cond], frics: &[Fric], soils: &[SoilSp], lin: &Linear, dcase: u8) -> Result<CondSolve, String> {
-    let mut state: Vec<i8> = conds.iter().map(|c| if c.gap == 0.0 { -1 } else { 0 }).collect();
+fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], conds: &[Cond], frics: &[Fric], soils: &[SoilSp], lin: &Linear, dcase: u8, locked: Option<&[i8]>) -> Result<CondSolve, String> {
+    // Locked (0.7.8): the states another case left, kept; a closed gap holds the pipe where it is.
+    let mut state: Vec<i8> = match locked {
+        Some(st) => st.to_vec(),
+        None => conds.iter().map(|c| if c.gap == 0.0 { -1 } else { 0 }).collect(),
+    };
     // Soil springs start elastic on their minus side (the pipe's weight presses down on the soil).
     let mut sstate: Vec<i8> = vec![-1; soils.len()];
     let mut fstate: Vec<FState> = vec![FState::Stick; frics.len()];
     let u0 = |c: &Cond| if dcase > 0 { c.u0[dcase as usize - 1] } else { 0.0 };
+    let gap_of = |c: &Cond| if locked.is_some() { 0.0 } else { c.gap };
     let fscale = f.iter().map(|v| v.abs()).fold(0.0, f64::max).max(1.0);
     let (mut iter, mut soft) = (0, false);
     // A sliding force is found from the support's flexibility. Exactly (one extra solve per sliding
@@ -655,7 +660,7 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
             if state[i] == 0 && !soft {
                 continue;
             }
-            let target = state[i] as f64 * c.gap + u0(c);
+            let target = state[i] as f64 * gap_of(c) + u0(c);
             match (axis_of(c.dir), c.k == 0.0, state[i]) {
                 (Some(ax), true, s) if s != 0 && !held[6 * c.pt + ax] => {
                     let dof = 6 * c.pt + ax;
@@ -788,14 +793,14 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
         }
         for (i, c) in conds.iter().enumerate() {
             let v = dot(c.dir, disp(&u, c.pt)) - u0(c);
-            let r = conds_reaction(c, state[i], spring_k[i], share[i], &u, &ku, &f2, u0(c));
-            let next = match state[i] {
+            let r = conds_reaction(c, state[i], spring_k[i], share[i], &u, &ku, &f2, u0(c), gap_of(c));
+            let next = if locked.is_some() { state[i] } else { match state[i] {
                 0 if v < -c.gap - 1e-9 => -1,
                 0 if v > c.gap + 1e-9 && !c.one_way => 1,
                 -1 if r < -1e-9 * fscale => 0,
                 1 if r > 1e-9 * fscale => 0,
                 s => s,
-            };
+            } };
             if next != state[i] {
                 state[i] = next;
                 changed = true;
@@ -827,7 +832,7 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
                 press = add(press, scale(sp.dir, -sp.k * (dot(sp.dir, disp(&u, sp.pt)) - su0)));
             }
             for (i, c) in conds.iter().enumerate().filter(|(_, c)| c.support == fr.support) {
-                press = add(press, scale(c.dir, conds_reaction(c, used[i], spring_k[i], share[i], &u, &ku, &f2, u0(c))));
+                press = add(press, scale(c.dir, conds_reaction(c, used[i], spring_k[i], share[i], &u, &ku, &f2, u0(c), gap_of(c))));
             }
             let limit = fr.mu * norm(press);
             let tol = 1e-9 * (limit + 1.0);
@@ -909,10 +914,12 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
 
 /// The force a support puts on the pipe along its direction: held exactly (K u − f at its unknown),
 /// as a spring (−k (u − target)), or nothing when open.
-fn conds_reaction(c: &Cond, state: i8, spring_k: f64, share: f64, u: &[f64], ku: &[f64], f: &[f64], u0: f64) -> f64 {
+/// `gap`: the support's gap, or 0 in a case with locked states (a closed gap holds the pipe where it is).
+#[allow(clippy::too_many_arguments)]
+fn conds_reaction(c: &Cond, state: i8, spring_k: f64, share: f64, u: &[f64], ku: &[f64], f: &[f64], u0: f64, gap: f64) -> f64 {
     if spring_k > 0.0 {
         let v = dot(c.dir, [u[6 * c.pt], u[6 * c.pt + 1], u[6 * c.pt + 2]]);
-        return -spring_k * (v - (state as f64 * c.gap + u0));
+        return -spring_k * (v - (state as f64 * gap + u0));
     }
     if state == 0 {
         return 0.0;
@@ -1373,6 +1380,8 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     // Linear supports only: every case with one factorisation. With one-way or gapped supports,
     // each case is solved by iteration with its own support states.
     let dcases: Vec<u8> = sums.iter().map(|c| match c.recipe { Recipe::Sum { d, .. } => d, _ => 0 }).collect();
+    // The cases solved with another case's support states (0.7.8): that case comes before them.
+    let locked_case: Vec<bool> = sums.iter().enumerate().map(|(k, c)| c.states != 0 && sums.iter().position(|x| x.id == c.states).is_some_and(|j| j < k) && !(conds.is_empty() && frics.is_empty() && soils.is_empty())).collect();
     let (sols, ku, rhs_f, states, springs_k, shares, iters, frout, soilout, stats) = if conds.is_empty() && frics.is_empty() && soils.is_empty() {
         let (sols, stats) = sys.solve_many(&held, &rhs).map_err(|e| locate_free(e, &g))?;
         let ku: Vec<Vec<f64>> = sols.iter().map(|u| sys.mul(u)).collect();
@@ -1383,7 +1392,11 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let lin = Linear { owners: &hold_owner, springs: &springs };
         let mut stats = Stats::default();
         for (k, (f, fixed)) in rhs.iter().enumerate() {
-            let cs = solve_conditional(&sys, &held, f, fixed, &conds, &frics, &soils, &lin, dcases[k]).map_err(|e| {
+            // A case solved with another's support states (0.7.8): those states, and no friction.
+            let from = (sums[k].states != 0).then(|| sums.iter().position(|x| x.id == sums[k].states)).flatten().filter(|&j| j < k);
+            let locked: Option<Vec<i8>> = from.map(|j| { let st: &Vec<i8> = &sts[j]; st.clone() });
+            let no_fric: Vec<Fric> = vec![];
+            let cs = solve_conditional(&sys, &held, f, fixed, &conds, if locked.is_some() { &no_fric } else { &frics }, &soils, &lin, dcases[k], locked.as_deref()).map_err(|e| {
                 let e = locate_free(e, &g);
                 if e.contains("without resistance") && !e.contains(" at node ") {
                     format!("In case {}, with the one-way rests that lift off, the gaps that stay open and the supports that slide, the piping can move without resistance. Add a support that holds it both ways, such as a guide or an anchor.", sums[k].name)
@@ -1528,7 +1541,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     if sh < 1.0 && !shared.contains(&cd.node) {
                         shared.push(cd.node);
                     }
-                    let r = conds_reaction(cd, s, springs_k[k][i], sh, u, &ku[k], f, u0);
+                    let r = conds_reaction(cd, s, springs_k[k][i], sh, u, &ku[k], f, u0, if locked_case[k] { 0.0 } else { cd.gap });
                     let e = reac.entry(cd.support).or_insert([0.0; 6]);
                     for d in 0..3 {
                         e[d] += r * cd.dir[d];
@@ -1540,7 +1553,8 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 // Friction: its force is part of the support's load.
                 let mut friction = vec![];
                 for (j, fr) in frics.iter().enumerate() {
-                    let (force, normal, state) = frout[k][j];
+                    // A case with locked support states has no friction (0.7.8).
+                    let Some(&(force, normal, state)) = frout[k].get(j) else { continue };
                     let e = reac.entry(fr.support).or_insert([0.0; 6]);
                     for d in 0..3 {
                         e[d] += force[d];
@@ -1770,7 +1784,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let glob: Vec<[[f64; 6]; 2]> = f2.iter().map(|x| x.map(|y| y.map(f64::sqrt))).collect();
         let reactions: Vec<Reaction> = m.supports.iter().filter_map(|sp| r2.get(&sp.id).map(|f| Reaction { support: sp.id, node: sp.node, f: f.map(f64::sqrt) })).filter(|r| r.f.iter().any(|v| *v > 0.0)).collect();
         let spec_id = m.max_id() + 1_000_000;
-        cases.push(LoadCase { id: spec_id, name: "OCC SPEC".into(), kind: CaseKind::Occ, recipe: Recipe::Range { a: o1, b: o1 } });
+        cases.push(LoadCase { id: spec_id, name: "OCC SPEC".into(), kind: CaseKind::Occ, recipe: Recipe::Range { a: o1, b: o1 }, states: 0 });
         raw.insert(spec_id, glob);
         results.push(CaseResult { id: spec_id, name: "OCC SPEC".into(), kind: CaseKind::Occ, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied: [0.0; 6], reacted: [0.0; 6], imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: true, combined: false, soil: vec![] });
     }
@@ -1851,7 +1865,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 Some(Reaction { support: sp.id, node: sp.node, f: std::array::from_fn(|c| amp(a[c], b[c])) })
             }).collect();
             let hid = m.max_id() + 1_000_001;
-            cases.push(LoadCase { id: hid, name: "HARM".into(), kind: CaseKind::Ope, recipe: Recipe::Range { a: o1, b: o1 } });
+            cases.push(LoadCase { id: hid, name: "HARM".into(), kind: CaseKind::Ope, recipe: Recipe::Range { a: o1, b: o1 }, states: 0 });
             raw.insert(hid, glob);
             results.push(CaseResult { id: hid, name: "HARM".into(), kind: CaseKind::Ope, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied: [0.0; 6], reacted: [0.0; 6], imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: true, combined: false, soil: vec![] });
         } else {

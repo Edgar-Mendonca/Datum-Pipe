@@ -776,6 +776,35 @@ const shots = process.env.SHOTS;
     check("the report has the design support loads", ((await p.textContent("body")) ?? "").includes("Design support loads"));
     await p.click('.side button[title="Route"]').catch(() => {}); await p.waitForTimeout(200); }
 
+  // 0.7.8: the sustained case with the hot supports: the option, the vent stack's SUS-OPE1, the
+  // supports column in Load Cases, and the results.
+  { await open("pump"); await p.waitForTimeout(200);
+    await p.click('.tabs > button:text-is("Loads")'); await p.waitForTimeout(100);
+    await p.click(".ribbon input.susope"); await p.waitForTimeout(250);
+    check("the ribbon's 'Sustained, hot supports' turns the option on", (await lastOp())?.SetSettings?.s?.sus_ope === true, JSON.stringify((await lastOp())?.SetSettings?.s?.sus_ope));
+    await open("relief"); await p.waitForTimeout(300);
+    await p.click('.tabs > button:text-is("Loads")'); await p.waitForTimeout(100);
+    check("the option shows on for the vent stack", await p.$eval(".ribbon input.susope", e => e.checked));
+    await p.click('.ribbon button[title="Load Cases"]'); await p.waitForTimeout(300);
+    const t = (await p.textContent(".dlg .tbl.cases")) ?? "";
+    check("the vent stack has SUS-OPE1, solved with the supports as OPE1 left them", t.includes("supports as OPE1 left them"), t.slice(0, 300));
+    const sel = await p.$$eval(".dlg .tbl.cases select.states", els => els.map(e => e.options[e.selectedIndex].text));
+    check("each sum case has its supports: its own, or as a case above it", sel.includes("As OPE1") && sel[0] === "Own supports", JSON.stringify(sel));
+    { const opts = await p.$$eval(".dlg .tbl.cases select.states", els => els.map(e => [...e.options].map(o => o.text))); check("only sum cases above it are offered", opts[0].length === 1 && !opts.flat().some(o => /EXP|OCC/.test(o)), JSON.stringify(opts)); }
+    const ss = await p.$$(".dlg .tbl.cases select.states");
+    await ss[1].selectOption({ label: "As OPE1" }); await p.waitForTimeout(250);
+    { const cs = (await lastOp())?.SetCases?.cases ?? []; check("choosing the supports sends them", cs[1]?.states === cs[0]?.id && cs[0]?.name === "OPE1", JSON.stringify(cs.slice(0, 2))); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    await open("relief"); await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(300);
+    await p.click('.rtabs button:text-is("Summary")'); await p.waitForTimeout(200);
+    const body = (await p.textContent(".rtable")) ?? "";
+    check("SUS-OPE1 is checked against Sh in the results", body.includes("SUS-OPE1") && /SUS-OPE1Sustained/.test(body.replace(/\s+/g, "")), body.slice(0, 300));
+    await p.click('.rtabs button:text-is("Support loads")'); await p.waitForTimeout(200);
+    await p.click('.ctabs button:has-text("SUS-OPE1")'); await p.waitForTimeout(200);
+    check("SUS-OPE1's support loads show the rest lifted off", ((await p.textContent(".rtable")) ?? "").includes("lifted off"));
+    await p.click('.side button[title="Route"]').catch(() => {}); await p.waitForTimeout(200); }
+
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();
   console.log(failed ? `\n${failed} UI check(s) failed` : "\nAll UI checks passed");

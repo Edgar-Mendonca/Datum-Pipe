@@ -509,11 +509,20 @@ pub struct LoadCase {
     pub name: String,
     pub kind: CaseKind,
     pub recipe: Recipe,
+    /// A sum case solved with the one-way and gapped supports as another case left them (0.7.8):
+    /// that case's id (0: its own states). Their states are kept as they are: a rest that lifted off
+    /// stays off, a gap that closed holds the pipe where it is; friction is left out.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub states: u32,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 impl Default for LoadCase {
     fn default() -> Self {
-        LoadCase { id: 0, name: "SUS".into(), kind: CaseKind::Sus, recipe: Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false } }
+        LoadCase { id: 0, name: "SUS".into(), kind: CaseKind::Sus, recipe: Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false }, states: 0 }
     }
 }
 
@@ -551,6 +560,9 @@ pub struct Settings {
     pub bend_pressure: bool,
     /// Build the load cases from the model after every edit.
     pub auto_cases: bool,
+    /// Also check the sustained stress with the supports as operating case 1 left them (0.7.8):
+    /// the case SUS-OPE1, when the model has one-way or gapped supports.
+    pub sus_ope: bool,
     /// Add the axial growth of straight pipe under pressure to the operating cases.
     pub pressure_elongation: bool,
     /// Use the effective section modulus Ze = π r² Ts at a tee's branch (earlier code editions);
@@ -626,7 +638,7 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, harmonic: None, springs: typical_springs(), variability: 0.25 }
+        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, harmonic: None, springs: typical_springs(), variability: 0.25 }
     }
 }
 
@@ -977,6 +989,9 @@ impl Model {
         // Ranges may only use cases listed before them, so they can be worked out in order.
         let mut before = HashSet::new();
         for c in &self.cases {
+            if c.states != 0 && (!matches!(c.recipe, Recipe::Sum { .. }) || !before.contains(&c.states) || !self.cases.iter().any(|x| x.id == c.states && matches!(x.recipe, Recipe::Sum { .. }))) {
+                return Err(format!("Load case {}: the support states must be those of a load case (a sum) above it.", c.name));
+            }
             if let Recipe::Range { a, b } = c.recipe {
                 if !before.contains(&a) || !before.contains(&b) {
                     return Err(format!("Load case {}: a range must come after the two cases it uses.", c.name));

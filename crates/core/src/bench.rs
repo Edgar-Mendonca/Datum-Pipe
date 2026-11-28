@@ -9,7 +9,7 @@
 //! thermal growth, a steam turbine's nozzle criteria with its nozzle loads by statics, a
 //! flange's equivalent pressure, a relief valve's thrust at an open end, a cantilever from a
 //! flexible nozzle (springs in series), an expansion joint's rates and pressure thrust, wind that changes with height in both
-//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, and design support loads over the load cases. `run()` gives the rows of Help › Verification; the test fails on any row
+//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, and the sustained case with the operating support states. `run()` gives the rows of Help › Verification; the test fails on any row
 //! over its tolerance, so the report is always true for the version that runs it.
 
 use crate::doc::{Item, Op};
@@ -1005,7 +1005,7 @@ pub fn run() -> Vec<Check> {
             ("C-SIGNMAX", CaseKind::Ope, ComboRule::Signmax, vec![(sus, 1.0), (ope, 1.0), (exp, -2.0)]),
             ("C-SIGNMIN", CaseKind::Ope, ComboRule::Signmin, vec![(sus, 1.0), (ope, 1.0), (exp, -2.0)]),
         ] {
-            m.cases.push(LoadCase { id: next, name: name.into(), kind, recipe: Recipe::Combo { rule, parts: parts.into_iter().map(|(case, factor)| ComboPart { case, factor }).collect() } });
+            m.cases.push(LoadCase { id: next, name: name.into(), kind, recipe: Recipe::Combo { rule, parts: parts.into_iter().map(|(case, factor)| ComboPart { case, factor }).collect() }, states: 0 });
             next += 1;
         }
         m.next = next;
@@ -1053,6 +1053,41 @@ pub fn run() -> Vec<Check> {
             let got = r.cases.iter().find(|c| c.id == cid).map_or("", |c| c.name.as_str());
             out.push(row(42, name, &format!("{what}: its case"), "ratio", 1.0, if got == at { 1.0 } else { 0.0 }, 0.0, &src));
         }
+    }
+    // 43. The sustained case with the operating support states (0.7.8): a riser 3 m up to a bend and
+    // 8 m along to an anchor, a one-way rest at the middle of the run; at 250 °C the riser's growth
+    // lifts the run off the rest. SUS-OPE1 (the rest as OPE1 left it, lifted off) must be the same
+    // as the sustained case of the model without that rest, solved on its own.
+    {
+        let build = |rest: bool, sus_ope: bool| {
+            let mut d = table("Lift-off", &[(10, 20, 0.0, 3.0, 0.0), (20, 25, 4.0, 0.0, 0.0), (25, 30, 4.0, 0.0, 0.0)]);
+            let mut e = d.m.elements.iter().find(|e| e.to == 20).expect("bend").clone();
+            e.comp = Comp::Bend { bend: BendKind::Long, r: 0.0 };
+            d.apply(Op::Set { item: Item::Element(e) }).expect("bend");
+            let mut c = d.m.conds[0].clone();
+            c.t = [K0 + 250.0, K0 + 21.0, K0 + 21.0];
+            d.apply(Op::Set { item: Item::Cond(c) }).expect("hot");
+            anchor(&mut d, 10);
+            anchor(&mut d, 30);
+            if rest {
+                add(&mut d, Item::Support(Support { node: 25, kind: SupKind::Rest, one_way: true, ..Default::default() }));
+            }
+            let mut st = d.m.settings.clone();
+            st.sus_ope = sus_ope;
+            d.apply(Op::SetSettings { s: st, units: "SI".into() }).expect("settings");
+            analyze(&d.m).expect("lift-off")
+        };
+        let (r, bare) = (build(true, true), build(false, false));
+        let name = "The sustained case with the operating support states";
+        let state = |c: &str| case(&r, c).contacts.first().map_or("", |x| x.state);
+        out.push(row(43, name, "OPE1: the rest has lifted off", "ratio", 1.0, if state("OPE1") == "lifted off" { 1.0 } else { 0.0 }, 0.0, "The riser's growth lifts the run"));
+        out.push(row(43, name, "SUS: the rest carries the pipe", "ratio", 1.0, if state("SUS") == "touching" { 1.0 } else { 0.0 }, 0.0, "Cold, it touches"));
+        out.push(row(43, name, "SUS-OPE1: the rest stays off, carrying nothing", "force", 0.0, reaction(&r, "SUS-OPE1", 25)[1], 1e-9, "As OPE1 left it"));
+        out.push(row(43, name, "SUS-OPE1: anchor 10's vertical load", "force", reaction(&bare, "SUS", 10)[1], reaction(&r, "SUS-OPE1", 10)[1], 1e-9, "The sustained case without the rest"));
+        out.push(row(43, name, "SUS-OPE1: anchor 30's vertical load", "force", reaction(&bare, "SUS", 30)[1], reaction(&r, "SUS-OPE1", 30)[1], 1e-9, "The sustained case without the rest"));
+        let worst = |r: &Results, c: &str| case(r, c).stresses.iter().map(|s| s.stress).fold(0.0, f64::max);
+        out.push(row(43, name, "SUS-OPE1: worst sustained stress", "stress", worst(&bare, "SUS"), worst(&r, "SUS-OPE1"), 1e-9, "The sustained case without the rest"));
+        out.push(row(43, name, "SUS-OPE1 balances", "ratio", 0.0, case(&r, "SUS-OPE1").imbalance, 1e-9, "Statics: Σ reactions + Σ loads = 0"));
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {

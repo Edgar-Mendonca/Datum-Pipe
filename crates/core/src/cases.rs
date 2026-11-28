@@ -34,7 +34,7 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
     let mut id = 1_000_000;
     let mut push = |out: &mut Vec<LoadCase>, name: String, kind: CaseKind, recipe: Recipe| {
         id += 1;
-        out.push(LoadCase { id, name, kind, recipe });
+        out.push(LoadCase { id, name, kind, recipe, states: 0 });
         id
     };
     // With a cold spring it is pulled in for every case but the sustained ones (their stress is
@@ -53,6 +53,14 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
         if u[i] && m.conds.iter().any(|c| c.p[i] != c.p[0]) {
             let n = i as u8 + 1;
             push(&mut out, format!("SUS{n}"), CaseKind::Sus, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: n, wind: false, seis: false, relief: false, neg: false, cs: false });
+        }
+    }
+    // With one-way or gapped supports, and when asked: the sustained stress again with the supports
+    // as operating case 1 left them (a rest lifted off by the heat carries nothing).
+    if m.settings.sus_ope && m.supports.iter().any(|s| s.one_way || s.gap > 0.0) {
+        let k = push(&mut out, "SUS-OPE1".into(), CaseKind::Sus, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false });
+        if let Some(c) = out.iter_mut().find(|c| c.id == k) {
+            c.states = ope[0];
         }
     }
     let base = if cs { push(&mut out, "COLD".into(), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: true }) } else { sus };
@@ -111,6 +119,9 @@ pub fn rebuild(m: &mut Model) {
             *a = map[a];
             *b = map[b];
         }
+        if c.states != 0 {
+            c.states = map[&c.states];
+        }
     }
     // Your combinations (0.7.6) are kept, after the cases: each part found again by its case's
     // name; a combination whose cases are all gone goes too.
@@ -132,7 +143,7 @@ pub fn rebuild(m: &mut Model) {
         } else {
             c.id
         };
-        kept.push(LoadCase { id, name: c.name.clone(), kind: c.kind, recipe: Recipe::Combo { rule: *rule, parts } });
+        kept.push(LoadCase { id, name: c.name.clone(), kind: c.kind, recipe: Recipe::Combo { rule: *rule, parts }, states: 0 });
     }
     new.extend(kept);
     m.cases = new;
@@ -161,6 +172,43 @@ mod tests {
     }
 
     #[test]
+    fn sustained_with_operating_states() {
+        use crate::model::{SupKind, Support};
+        let mut m = crate::examples::table("t", &[(10, 20, 1.0, 0.0, 0.0)]).m;
+        m.conds[0].t[0] = K0 + 250.0;
+        m.settings.sus_ope = true;
+        rebuild(&mut m);
+        // Only with one-way or gapped supports.
+        assert!(!m.cases.iter().any(|c| c.name == "SUS-OPE1"));
+        m.supports.push(Support { id: 500, node: m.nodes[0].num, kind: SupKind::Rest, one_way: true, ..Default::default() });
+        m.next = m.next.max(501);
+        rebuild(&mut m);
+        let ope = m.cases.iter().find(|c| c.name == "OPE1").unwrap().id;
+        let c = m.cases.iter().find(|c| c.name == "SUS-OPE1").expect("SUS-OPE1");
+        assert_eq!((c.kind, c.states), (CaseKind::Sus, ope));
+        assert!(m.check().is_ok(), "{:?}", m.check());
+        // Rebuilt, it still points at OPE1; saved and read back the same.
+        rebuild(&mut m);
+        assert_eq!(m.cases.iter().find(|c| c.name == "SUS-OPE1").unwrap().states, m.cases.iter().find(|c| c.name == "OPE1").unwrap().id);
+        let (back, w) = crate::model::from_json(&crate::model::to_json(&m)).unwrap();
+        assert!(w.is_empty() && back == m);
+        // States of a case below it, of a range, or on a range are refused.
+        let mut bad = m.clone();
+        let i = bad.cases.iter().position(|c| c.name == "OPE1").unwrap();
+        bad.cases[i].states = bad.cases.iter().find(|c| c.name == "SUS").unwrap().id;
+        assert!(bad.check().unwrap_err().contains("support states"));
+        let mut bad = m.clone();
+        let exp = bad.cases.iter().find(|c| c.name == "EXP1").unwrap().id;
+        bad.cases.iter_mut().find(|c| c.name == "SUS-OPE1").unwrap().states = exp;
+        assert!(bad.check().is_err());
+        // Deleting OPE1 gives SUS-OPE1 its own states back.
+        let mut d = crate::doc::Doc::new(m);
+        d.m.settings.auto_cases = false;
+        d.apply(crate::doc::Op::Delete { ids: vec![ope] }).unwrap();
+        assert_eq!(d.m.cases.iter().find(|c| c.name == "SUS-OPE1").unwrap().states, 0);
+    }
+
+    #[test]
     fn combinations_are_kept_checked_and_cascaded() {
         use crate::model::{ComboPart, ComboRule};
         let mut m = Model::new();
@@ -168,7 +216,7 @@ mod tests {
         rebuild(&mut m);
         let id = |m: &Model, n: &str| m.cases.iter().find(|c| c.name == n).unwrap().id;
         let (sus, ope2) = (id(&m, "SUS"), id(&m, "OPE2"));
-        let combo = LoadCase { id: 900, name: "SUS+OPE2".into(), kind: CaseKind::Ope, recipe: Recipe::Combo { rule: ComboRule::Scalar, parts: vec![ComboPart { case: sus, factor: 1.0 }, ComboPart { case: ope2, factor: 1.5 }] } };
+        let combo = LoadCase { id: 900, name: "SUS+OPE2".into(), kind: CaseKind::Ope, recipe: Recipe::Combo { rule: ComboRule::Scalar, parts: vec![ComboPart { case: sus, factor: 1.0 }, ComboPart { case: ope2, factor: 1.5 }] }, states: 0 };
         m.cases.push(combo.clone());
         m.next = m.next.max(901);
         assert!(m.check().is_ok(), "{:?}", m.check());
@@ -202,7 +250,7 @@ mod tests {
         let mut d = crate::doc::Doc::new(Model::new());
         assert!(d.m.settings.auto_cases);
         let mut cs = d.m.cases.clone();
-        cs.push(LoadCase { id: 0, name: "2 SUS".into(), kind: CaseKind::Ope, recipe: Recipe::Combo { rule: ComboRule::Algebraic, parts: vec![ComboPart { case: id(&d.m, "SUS"), factor: 2.0 }] } });
+        cs.push(LoadCase { id: 0, name: "2 SUS".into(), kind: CaseKind::Ope, recipe: Recipe::Combo { rule: ComboRule::Algebraic, parts: vec![ComboPart { case: id(&d.m, "SUS"), factor: 2.0 }] }, states: 0 });
         d.apply(crate::doc::Op::SetCases { cases: cs.clone() }).unwrap();
         assert!(d.m.settings.auto_cases && d.m.cases.iter().any(|c| c.name == "2 SUS" && c.id != 0));
         cs[0].name = "OPE".into();

@@ -105,7 +105,12 @@ fn relief() -> Model {
     // stack's open end; the bore of the 4" pipe is the exit; a dynamic load factor of 2.
     let rv = crate::relief::Relief { name: "PSV-1".into(), node: 40, flow: 3.0, k: 1.3, temp: K0 + 200.0, mw: 18.015, ..Default::default() };
     d.apply(Op::SetReliefs { list: vec![rv] }).expect("relief valve");
-    meta(&mut d, "Safety valve vent stack", "4\"-SV-01", "A safety valve on a steam header, its 4\" Sch 40 outlet running east and then up a 3 m vent stack to the open air. When the valve lifts, the steam leaving the stack pushes it back down: 3 kg/s at 200 °C (example values) with a dynamic load factor of 2. OPE1+RV adds the thrust to the hot operating case; OCC RV checks the sustained stress plus the thrust's own stress against 1.33 Sh.");
+    // The stack's growth lifts the pipe off the rest S-30 when hot: check the sustained stress with
+    // it lifted off too (SUS-OPE1, 0.7.8).
+    let mut st = d.m.settings.clone();
+    st.sus_ope = true;
+    d.apply(Op::SetSettings { s: st, units: "SI".into() }).expect("sustained with hot supports");
+    meta(&mut d, "Safety valve vent stack", "4\"-SV-01", "A safety valve on a steam header, its 4\" Sch 40 outlet running east and then up a 3 m vent stack to the open air. When the valve lifts, the steam leaving the stack pushes it back down: 3 kg/s at 200 °C (example values) with a dynamic load factor of 2. OPE1+RV adds the thrust to the hot operating case; OCC RV checks the sustained stress plus the thrust's own stress against 1.33 Sh. Hot, the stack's growth lifts the line off the rest S-30: SUS-OPE1 checks the sustained stress with it lifted off.");
     d.m
 }
 
@@ -473,7 +478,7 @@ fn steam() -> Model {
     // checked as occasional.
     let (sus, win) = (d.m.cases.iter().find(|c| c.name == "SUS").expect("SUS").id, d.m.cases.iter().find(|c| c.name == "OCC WIN").expect("OCC WIN").id);
     let mut cs = d.m.cases.clone();
-    cs.push(crate::model::LoadCase { id: 0, name: "SUS+WIN".into(), kind: crate::model::CaseKind::Occ, recipe: crate::model::Recipe::Combo { rule: crate::model::ComboRule::Scalar, parts: vec![crate::model::ComboPart { case: sus, factor: 1.0 }, crate::model::ComboPart { case: win, factor: 1.0 }] } });
+    cs.push(crate::model::LoadCase { id: 0, name: "SUS+WIN".into(), kind: crate::model::CaseKind::Occ, recipe: crate::model::Recipe::Combo { rule: crate::model::ComboRule::Scalar, parts: vec![crate::model::ComboPart { case: sus, factor: 1.0 }, crate::model::ComboPart { case: win, factor: 1.0 }] }, states: 0 });
     d.apply(Op::SetCases { cases: cs }).expect("combination");
     nozzle(&mut d, 70, "T-301 inlet", [0.0, 0.0, -1.0], [12000.0, 9000.0, 12000.0, 12000.0]);
     machine(&mut d, "T-301", crate::equip::EquipKind::Turbine, 1.0, [1.0, 0.0, 0.0]);

@@ -33,7 +33,16 @@ export interface LoadCase { id: number; name: string; kind: CaseKind; recipe: Re
 export interface Project { project: string; line: string; calc: string; by: string; checked: string; rev: string; client: string }
 export interface HarmonicLoad { node: number; f: V3; m: V3; freq: number }
 export type PipingCode = "b31.3" | "b31.1" | "en13480";
-export interface Settings { sus_ope?: boolean; ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number }
+/** The most operating cases (0.7.10), and the hydrotest's pressure index in a recipe. */
+export const N_OPE = 9, HYDRO_P = 10;
+/** The operating case numbers the window shows: 1 to the model's n_ope (3 by default), and at least
+ *  to the last case any line or support uses. */
+export const opeCases = (m?: { settings: { n_ope?: number; ambient: number }; conds: { t: number[]; p: number[] }[]; supports: { disp: number[][] }[] } | null) => {
+  let last = 0;
+  for (let i = 0; i < N_OPE; i++) if (m && (m.conds.some(c => Math.abs((c.t[i] ?? m.settings.ambient) - m.settings.ambient) > 1e-6 || (c.p[i] ?? 0) !== 0) || m.supports.some(s => (s.disp[i] ?? []).some(v => v !== 0)))) last = i + 1;
+  return Array.from({ length: Math.min(N_OPE, Math.max(3, m?.settings.n_ope ?? 3, last)) }, (_, i) => i);
+};
+export interface Settings { n_ope?: number; sus_ope?: boolean; ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number }
 export interface Model {
   format: number; name: string; notes: string; units: "SI" | "US"; project: Project; settings: Settings;
   nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[]; thermowells?: Thermowell[];

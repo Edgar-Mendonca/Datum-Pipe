@@ -519,11 +519,18 @@
       ]
     },
     {
+      "v": "0.7.10",
+      "title": "Up to nine operating cases",
+      "when": "Done",
+      "items": [
+        "Nine operating temperatures, pressures and imposed movements; the hottest-to-coldest range"
+      ]
+    },
+    {
       "v": "0.8",
       "title": "More options",
       "when": "Next",
       "items": [
-        "More operating cases",
         "Pipe sizes to other national standards",
         "Jacketed pipe",
         "Broken into small 0.x.y steps before it starts"

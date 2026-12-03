@@ -9,7 +9,7 @@
 //! thermal growth, a steam turbine's nozzle criteria with its nozzle loads by statics, a
 //! flange's equivalent pressure, a relief valve's thrust at an open end, a cantilever from a
 //! flexible nozzle (springs in series), an expansion joint's rates and pressure thrust, wind that changes with height in both
-//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, and a thermowell's frequencies and stresses. `run()` gives the rows of Help › Verification; the test fails on any row
+//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, and up to nine operating cases. `run()` gives the rows of Help › Verification; the test fails on any row
 //! over its tolerance, so the report is always true for the version that runs it.
 
 use crate::doc::{Item, Op};
@@ -574,7 +574,7 @@ pub fn run() -> Vec<Check> {
         let src = "The maker's rates by definition, and statics with springs in series";
         let mut d = setup(&[(10, 20, 0.3, 0.0, 0.0)], 20);
         anchor(&mut d, 10);
-        add(&mut d, Item::Support(Support { node: 20, kind: SupKind::Anchor, disp: [[0.0, 0.005, 0.0, 0.0, 0.0, 0.0], [0.0; 6], [0.0; 6]], ..Default::default() }));
+        add(&mut d, Item::Support(Support { node: 20, kind: SupKind::Anchor, disp: { let mut d = [[0.0; 6]; crate::model::N_OPE]; d[0] = [0.0, 0.005, 0.0, 0.0, 0.0, 0.0]; d }, ..Default::default() }));
         let r = analyze(&d.m).unwrap();
         out.push(row(23, name, "Lateral force for a 5 mm offset", "force", 1e6 * 0.005, reaction(&r, "OPE1", 20)[1], TOL, src));
         let mut d = setup(&[(10, 20, 0.3, 0.0, 0.0)], 20);
@@ -585,7 +585,7 @@ pub fn run() -> Vec<Check> {
         let mut d = setup(&[(10, 20, 3.0, 0.0, 0.0), (20, 21, 0.3, 0.0, 0.0), (21, 30, 3.0, 0.0, 0.0)], 21);
         let mut c = d.m.conds[0].clone();
         c.p[0] = 1e6;
-        c.t = [d.m.settings.ambient; 3];
+        c.t = [d.m.settings.ambient; crate::model::N_OPE];
         d.apply(Op::Set { item: Item::Cond(c) }).unwrap();
         anchor(&mut d, 10);
         anchor(&mut d, 30);
@@ -1065,7 +1065,8 @@ pub fn run() -> Vec<Check> {
             e.comp = Comp::Bend { bend: BendKind::Long, r: 0.0 };
             d.apply(Op::Set { item: Item::Element(e) }).expect("bend");
             let mut c = d.m.conds[0].clone();
-            c.t = [K0 + 250.0, K0 + 21.0, K0 + 21.0];
+            c.t = [K0 + 21.0; crate::model::N_OPE];
+            c.t[0] = K0 + 250.0;
             d.apply(Op::Set { item: Item::Cond(c) }).expect("hot");
             anchor(&mut d, 10);
             anchor(&mut d, 30);
@@ -1148,6 +1149,30 @@ pub fn run() -> Vec<Check> {
         out.push(row(44, name, "Tapered well: steady drag stress at the root", "stress", mt * 0.032 / 2.0 / ir, check(&tap).steady_root, 1e-6, "M = q Cd (A L²/2 + (B − A) L²/3)"));
         let p = 20e5;
         out.push(row(44, name, "Hoop stress from 20 bar outside", "stress", 2.0 * p * d * d / (d * d - bo * bo), check(&Thermowell { pressure: p, ..base.clone() }).hoop, 1e-12, "Lamé at the bore: 2 P D² / (D² − d²)"));
+    }
+    // 45. Up to nine operating cases (0.7.10): the L-bend of benchmark 3 with case 1 at 80 °C, case 4
+    // at −20 °C, case 5 at 120 °C and case 9 at 200 °C. Each operating case's end force is the hand
+    // flexibility method's for its own strain (the material's mean coefficient from 21 °C); with
+    // four cases in use the cases are each one's range and the one between the hottest (9) and the
+    // coldest (4), whose end force is the hand method's for the difference of their strains.
+    {
+        let mut m = heated("Nine cases", &[(4.0, 0.0), (0.0, 3.0)], 80.0);
+        for (k, t) in [(3usize, -20.0), (4, 120.0), (8, 200.0)] {
+            m.conds[0].t[k] = K0 + t;
+        }
+        crate::cases::rebuild(&mut m);
+        let h = hand(&m);
+        let r = analyze(&m).expect("nine cases");
+        let name = "Up to nine operating cases on the L-bend";
+        let frame = |st: f64| plane_frame(&[[0.0, 0.0], [4.0, 0.0], [4.0, 3.0]], (h.e * h.a, crate::elements::KAPPA * h.g * h.a, h.e * h.i), st);
+        let st = |t: f64| crate::solve::strain(&m.materials[0].alpha, K0 + t, m.settings.ambient);
+        let src = "Flexibility (elastic centre) method by hand";
+        out.push(row(45, name, "OPE9 at 200 °C: end force along X", "force", frame(STRAIN_200)[0], reaction(&r, "OPE9", 30)[0], TOL, src));
+        out.push(row(45, name, "OPE5 at 120 °C: end force along X", "force", frame(st(120.0))[0], reaction(&r, "OPE5", 30)[0], TOL, src));
+        out.push(row(45, name, "OPE4 at −20 °C: end moment", "moment", frame(st(-20.0))[2], reaction(&r, "OPE4", 30)[5], TOL, src));
+        out.push(row(45, name, "EXP4–9, the hottest to the coldest: end force along X", "force", frame(STRAIN_200 - st(-20.0))[0], reaction(&r, "EXP4–9", 30)[0], TOL, "The hand method for the difference of the two strains"));
+        let exps: Vec<&str> = r.cases.iter().filter(|c| c.kind == crate::model::CaseKind::Exp).map(|c| c.name.as_str()).collect();
+        out.push(row(45, name, "The ranges: EXP1, EXP4, EXP5, EXP9 and EXP4–9", "ratio", 1.0, if exps == ["EXP1", "EXP4", "EXP5", "EXP9", "EXP4–9"] { 1.0 } else { 0.0 }, 0.0, "Each case's own range, and the hottest to the coldest"));
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {

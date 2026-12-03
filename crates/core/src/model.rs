@@ -9,7 +9,16 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// The `.dpipe` format version; older files are migrated when read.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
+/// The most operating cases (0.7.10: nine; three before).
+pub const N_OPE: usize = 9;
+/// The pressure index of the hydrotest in a load case's recipe (4 before 0.7.10, now after the
+/// operating cases).
+pub const HYDRO_P: u8 = 10;
+/// The first operating cases' values, the rest `fill` (cases unused): `nine(&[t1, t2], ambient)`.
+pub fn nine<T: Copy>(first: &[T], fill: T) -> [T; N_OPE] {
+    std::array::from_fn(|i| first.get(i).copied().unwrap_or(fill))
+}
 /// Kelvin at 0 °C.
 pub const K0: f64 = 273.15;
 /// A support with stiffness 0 is rigid: this stiffness (N/m and N·m/rad).
@@ -228,22 +237,22 @@ impl Material {
     }
 }
 
-/// Line conditions: up to three operating temperatures and pressures, and the hydrotest pressure.
+/// Line conditions: up to nine operating temperatures and pressures, and the hydrotest pressure.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Cond {
     pub id: u32,
     pub name: String,
-    /// T1–T3 (K) and P1–P3 (Pa, gauge). A temperature equal to the installed temperature, and a
+    /// T1–T9 (K) and P1–P9 (Pa, gauge). A temperature equal to the installed temperature, and a
     /// pressure of 0, mean the case is not used by this line.
-    pub t: [f64; 3],
-    pub p: [f64; 3],
+    pub t: [f64; N_OPE],
+    pub p: [f64; N_OPE],
     pub hydro: f64,
 }
 
 impl Default for Cond {
     fn default() -> Self {
-        Cond { id: 0, name: "Operating".into(), t: [K0 + 21.0; 3], p: [0.0; 3], hydro: 0.0 }
+        Cond { id: 0, name: "Operating".into(), t: [K0 + 21.0; N_OPE], p: [0.0; N_OPE], hydro: 0.0 }
     }
 }
 
@@ -322,9 +331,9 @@ pub struct Support {
     pub kind: SupKind,
     /// Stiffness of a restraint (N/m; 0 = rigid).
     pub k: f64,
-    /// Imposed displacements for cases 1–3 (equipment growth, settlement): dx, dy, dz (m) and
+    /// Imposed displacements for cases 1–9 (equipment growth, settlement): dx, dy, dz (m) and
     /// rx, ry, rz (rad). Anchors use all six; directional restraints the part along their direction.
-    pub disp: [[f64; 6]; 3],
+    pub disp: [[f64; 6]; N_OPE],
     /// A tag for the support loads table ("PS-101").
     pub tag: String,
     /// A rest that only pushes up: the pipe can lift off it (rests only).
@@ -339,7 +348,7 @@ pub struct Support {
 
 impl Default for Support {
     fn default() -> Self {
-        Support { id: 0, node: 10, kind: SupKind::Anchor, k: 0.0, disp: [[0.0; 6]; 3], tag: String::new(), one_way: false, gap: 0.0, mu: 0.0 }
+        Support { id: 0, node: 10, kind: SupKind::Anchor, k: 0.0, disp: [[0.0; 6]; N_OPE], tag: String::new(), one_way: false, gap: 0.0, mu: 0.0 }
     }
 }
 
@@ -431,8 +440,8 @@ pub enum CaseKind {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Recipe {
     /// W weight (pipe, contents, insulation, extra loads, constant supports); `water` fills with
-    /// water instead of the contents; `t` thermal case 1–3 (0 none); `d` imposed displacements of
-    /// case 1–3; `p` pressure of case 1–3, or 4 for the hydrotest pressure; `wind` and `seis` the
+    /// water instead of the contents; `t` thermal case 1–9 (0 none); `d` imposed displacements of
+    /// case 1–9; `p` pressure of case 1–9, or HYDRO_P (10) for the hydrotest pressure; `wind` and `seis` the
     /// occasional wind and static seismic loads of the settings; `relief` the relief valves' thrust.
     Sum {
         w: bool,
@@ -560,6 +569,9 @@ pub struct Settings {
     pub bend_pressure: bool,
     /// Build the load cases from the model after every edit.
     pub auto_cases: bool,
+    /// How many operating cases the window shows (0.7.10: 3 to 9); cases past the last one used are
+    /// unused.
+    pub n_ope: u8,
     /// Also check the sustained stress with the supports as operating case 1 left them (0.7.8):
     /// the case SUS-OPE1, when the model has one-way or gapped supports.
     pub sus_ope: bool,
@@ -638,7 +650,7 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, harmonic: None, springs: typical_springs(), variability: 0.25 }
+        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, n_ope: 3, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, harmonic: None, springs: typical_springs(), variability: 0.25 }
     }
 }
 
@@ -989,7 +1001,7 @@ impl Model {
         let cases: HashSet<u32> = self.cases.iter().map(|c| c.id).collect();
         for c in &self.cases {
             match &c.recipe {
-                Recipe::Sum { t, d, p, .. } if *t > 3 || *d > 3 || *p > 4 => return Err(format!("Load case {}: cases are numbered 1 to 3.", c.name)),
+                Recipe::Sum { t, d, p, .. } if *t as usize > N_OPE || *d as usize > N_OPE || (*p as usize > N_OPE && *p != HYDRO_P) => return Err(format!("Load case {}: operating cases are numbered 1 to {N_OPE}.", c.name)),
                 Recipe::Range { a, b } if !cases.contains(a) || !cases.contains(b) || a == b || *a == c.id || *b == c.id => return Err(format!("Load case {}: a range needs two other load cases.", c.name)),
                 Recipe::Combo { parts, .. } if parts.is_empty() || parts.iter().any(|p| !cases.contains(&p.case) || p.case == c.id || !fin(p.factor)) => return Err(format!("Load case {}: a combination needs one or more other load cases, each with a factor.", c.name)),
                 _ => {}
@@ -1037,10 +1049,49 @@ pub fn to_json(m: &Model) -> String {
 }
 
 /// Older files are brought up to the current format here.
-fn migrate(v: Value) -> Result<Value, String> {
+fn migrate(mut v: Value) -> Result<Value, String> {
     let f = v.get("format").and_then(Value::as_u64).unwrap_or(1);
     if f > FORMAT as u64 {
         return Err(format!("This model was saved by a newer Datum Pipe (format {f}). Update Datum Pipe to open it."));
+    }
+    // Format 1 (before 0.7.10): three operating cases, the hydrotest pressure as case 4. The lists
+    // are padded to nine (the new cases unused: the installed temperature, no pressure, no
+    // movement) and the hydrotest gets its new number.
+    let ambient = v.pointer("/settings/ambient").and_then(Value::as_f64).unwrap_or(K0 + 21.0);
+    let pad = |a: &mut Value, with: Value| {
+        if let Some(l) = a.as_array_mut() {
+            while l.len() < N_OPE {
+                l.push(with.clone());
+            }
+        }
+    };
+    if let Some(cs) = v.get_mut("conds").and_then(Value::as_array_mut) {
+        for c in cs {
+            if let Some(t) = c.get_mut("t") {
+                pad(t, Value::from(ambient));
+            }
+            if let Some(p) = c.get_mut("p") {
+                pad(p, Value::from(0.0));
+            }
+        }
+    }
+    if let Some(ss) = v.get_mut("supports").and_then(Value::as_array_mut) {
+        for sp in ss {
+            if let Some(d) = sp.get_mut("disp") {
+                pad(d, serde_json::json!([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+            }
+        }
+    }
+    if f < 2 {
+        if let Some(cs) = v.get_mut("cases").and_then(Value::as_array_mut) {
+            for c in cs {
+                if let Some(r) = c.get_mut("recipe") {
+                    if r.get("kind").and_then(Value::as_str) == Some("sum") && r.get("p").and_then(Value::as_u64) == Some(4) {
+                        r["p"] = Value::from(HYDRO_P);
+                    }
+                }
+            }
+        }
     }
     Ok(v)
 }
@@ -1342,6 +1393,8 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         m.settings.rs_dir = [0.0; 3];
     }
     m.settings.modes = m.settings.modes.min(200);
+    // Three to nine operating cases shown (the window also shows every case that is used).
+    m.settings.n_ope = m.settings.n_ope.clamp(3, N_OPE as u8);
     let nt = m.thermowells.len();
     m.thermowells.retain(|w| w.check_data().is_ok());
     if m.thermowells.len() < nt {

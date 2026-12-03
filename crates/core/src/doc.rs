@@ -6,8 +6,10 @@ use crate::model::{Cond, Element, Load, LoadCase, Material, Model, Nozzle, Pipe,
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-/// One item of the model, for adding or replacing.
+/// One item of the model, for adding or replacing. A support carries nine cases' movements
+/// (0.7.10), so its variant is the large one; an item is one edit at a time, not stored in bulk.
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[allow(clippy::large_enum_variant)]
 pub enum Item {
     Element(Element),
     Pipe(Pipe),

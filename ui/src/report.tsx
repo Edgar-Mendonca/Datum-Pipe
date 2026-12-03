@@ -2,7 +2,7 @@
 // supports, nozzles), the load cases, and once analysed the results sections. Each block is a
 // function so the print page can lay the report out on as many pages as it needs.
 import { For, Show, JSX, onMount } from "solid-js";
-import { Model, num, codeName, codeBody } from "./api";
+import { Model, num, codeName, codeBody, opeCases } from "./api";
 import { checkText } from "./results";
 import { call, setBackstage, model } from "./store";
 import { Help } from "./help";
@@ -44,8 +44,8 @@ export const ReportBody = (p: { m: Model }): Block[] => {
           <tr><td>S ({unit("stress")})</td><For each={x.allow}>{r => <td class="r">{v("stress", r[1])}</td>}</For></tr></tbody></table>
         <p class="muted small">{x.source}</p></div>}</For></div>,
     () => <div><h4>Line conditions</h4>
-      <table class="tbl"><thead><tr><th>Conditions</th><th class="r">T1</th><th class="r">T2</th><th class="r">T3</th><th class="r">P1</th><th class="r">P2</th><th class="r">P3</th><th class="r">Hydrotest</th></tr></thead><tbody>
-        <For each={m.conds}>{c => <tr><td>{c.name}</td><For each={c.t}>{t => <td class="r">{fmt("temp", t)}</td>}</For><For each={c.p}>{q => <td class="r">{fmt("press", q)}</td>}</For><td class="r">{fmt("press", c.hydro)}</td></tr>}</For></tbody></table>
+      <table class="tbl"><thead><tr><th>Conditions</th><For each={opeCases(m)}>{i => <th class="r">T{i + 1}</th>}</For><For each={opeCases(m)}>{i => <th class="r">P{i + 1}</th>}</For><th class="r">Hydrotest</th></tr></thead><tbody>
+        <For each={m.conds}>{c => <tr><td>{c.name}</td><For each={opeCases(m)}>{i => <td class="r">{fmt("temp", c.t[i])}</td>}</For><For each={opeCases(m)}>{i => <td class="r">{fmt("press", c.p[i])}</td>}</For><td class="r">{fmt("press", c.hydro)}</td></tr>}</For></tbody></table>
       <p class="muted small">Installed temperature {fmt("temp", m.settings.ambient)}; {m.settings.cycles} displacement cycles; {m.settings.liberal ? "liberal" : "basic"} allowable stress range; bend pressure correction {m.settings.bend_pressure ? "on" : "off"}; pressure elongation {m.settings.pressure_elongation ? "on" : "off"}; branch section modulus {m.settings.branch_ze ? "effective (Ze)" : "of the branch pipe"}; wind {(m.settings.wind_profile ?? []).length ? `by height (${(m.settings.wind_profile ?? []).map(r => `${fmt("wpress", r[1])} at ${fmt("coord", r[0])}`).join(", ")}) × Cd ${m.settings.wind_cd} towards (${m.settings.wind_dir.join(", ")})` : m.settings.wind_q > 0 ? `${fmt("wpress", m.settings.wind_q)} × Cd ${m.settings.wind_cd} towards (${m.settings.wind_dir.join(", ")})` : "none"}; static seismic {m.settings.seis.some(v => v !== 0) ? `(${m.settings.seis.join(", ")}) g` : "none"}{m.settings.occ_both ? "; wind and seismic in both directions" : ""}.</p>
       <Show when={(m.settings.modes ?? 0) > 0}><p class="muted small">Dynamics: {m.settings.modes} natural modes; damping ratio {m.settings.damping ?? 0.05}{(m.settings.spectrum ?? []).length ? `; response spectrum ${(m.settings.spectrum ?? []).map(r => `${num(r[0], 4)} Hz ${num(r[1], 4)} g`).join(", ")} with factors (${(m.settings.rs_dir ?? [0, 0, 0]).join(", ")}) in X, Y, Z` : ""}{m.settings.harmonic ? `; harmonic load at node ${m.settings.harmonic.node}: force ${m.settings.harmonic.f.map(x => v("force", x)).join(", ")} ${unit("force")}, moment ${m.settings.harmonic.m.map(x => v("moment", x)).join(", ")} ${unit("moment")} at ${num(m.settings.harmonic.freq, 4)} Hz` : ""}.</p></Show></div>,
     () => <div><h4>Elements</h4>

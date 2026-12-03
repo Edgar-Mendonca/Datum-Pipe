@@ -835,6 +835,30 @@ const shots = process.env.SHOTS;
     check("the report has the thermowells", ((await p.textContent("body")) ?? "").includes("Wake frequency and stress check by beam theory"));
     await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
 
+  // 0.7.10: up to nine operating cases: the boiler line's four, adding one, the cases they make.
+  { await open("pump"); await p.waitForTimeout(200);
+    await p.click('.tabs > button:text-is("Loads")'); await p.waitForTimeout(100);
+    await p.click('.ribbon button[title="Line Conditions"]'); await p.waitForTimeout(300);
+    check("a model shows three operating cases to start", (await p.$$(".dlg .ptbl.conds tbody tr")).length === 3 + 1);
+    await p.click(".dlg button.addope"); await p.waitForTimeout(250);
+    check("Add an operating case shows a fourth", (await lastOp())?.SetSettings?.s?.n_ope === 4 && (await p.$$(".dlg .ptbl.conds tbody tr")).length === 4 + 1, String((await lastOp())?.SetSettings?.s?.n_ope));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    await open("power"); await p.waitForTimeout(300);
+    await p.click('.tabs > button:text-is("Loads")'); await p.waitForTimeout(100);
+    await p.click('.ribbon button[title="Line Conditions"]'); await p.waitForTimeout(300);
+    const rows = await p.$$eval(".dlg .ptbl.conds tbody tr", trs => trs.map(t => [t.querySelector("td")?.textContent, t.querySelector("input")?.value]));
+    check("the boiler line's four cases are shown, case 4 at 100 °C", rows.length === 5 && rows[3][0] === "Case 4" && rows[3][1] === "100", JSON.stringify(rows));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    await p.click('.ribbon button[title="Load Cases"]'); await p.waitForTimeout(300);
+    const names = await p.$$eval(".dlg .tbl.cases tbody tr td:first-child input", els => els.map(e => e.value));
+    check("four cases make OPE1–4, EXP1–4 and the hottest to the coldest, EXP3–4", ["OPE4", "EXP4", "EXP3–4"].every(n => names.includes(n)) && !names.includes("EXP1–2"), JSON.stringify(names));
+    const popts = await p.$$eval(".dlg .tbl.cases tbody tr:first-child td:nth-child(6) select option", os => os.map(o => [o.value, o.textContent]));
+    check("a case's pressure is one of the four, or the hydrotest", popts.map(o => o[0]).join(",") === "0,1,2,3,4,10" && popts.at(-1)[1] === "Hydrotest", JSON.stringify(popts));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(400);
+    check("the report lists T1–T4 and P1–P4", await p.evaluate(() => [...document.querySelectorAll("th")].some(t => t.textContent === "T4") && [...document.querySelectorAll("th")].some(t => t.textContent === "P4")));
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
+
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();
   console.log(failed ? `\n${failed} UI check(s) failed` : "\nAll UI checks passed");

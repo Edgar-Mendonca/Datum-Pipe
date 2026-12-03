@@ -76,8 +76,13 @@ pub(crate) fn support(d: &mut Doc, node: u32, kind: SupKind, tag: &str) {
 fn conditions(d: &mut Doc, name: &str, t: [f64; 3], p: [f64; 3], hydro: f64) {
     let mut c = d.m.conds[0].clone();
     c.name = name.into();
-    c.t = t.map(|x| K0 + x);
-    c.p = p.map(|x| x * 1e5);
+    // Cases 1–3 as given; 4–9 unused (the installed temperature, no pressure).
+    c.t = [d.m.settings.ambient; crate::model::N_OPE];
+    c.p = [0.0; crate::model::N_OPE];
+    for i in 0..3 {
+        c.t[i] = K0 + t[i];
+        c.p[i] = p[i] * 1e5;
+    }
     c.hydro = hydro * 1e5;
     d.apply(Op::Set { item: Item::Cond(c) }).expect("conditions");
 }
@@ -254,7 +259,11 @@ fn power() -> Model {
     ]);
     pipe(&mut d, "6", "80", 0.08, 15.0);
     bends(&mut d, &[20, 40, 50]);
-    conditions(&mut d, "Steam 300 °C", [300.0, 21.0, 21.0], [40.0, 0.0, 0.0], 60.0);
+    conditions(&mut d, "Steam 300 °C", [300.0, 150.0, 330.0], [40.0, 10.0, 45.0], 60.0);
+    // Four operating conditions (0.7.10): normal, start-up, upset, and hot standby without pressure.
+    let mut c = d.m.conds[0].clone();
+    c.t[3] = K0 + 100.0;
+    d.apply(Op::Set { item: Item::Cond(c) }).expect("standby");
     support(&mut d, 10, SupKind::Anchor, "Boiler outlet");
     support(&mut d, 30, SupKind::Rest, "S-30");
     support(&mut d, 60, SupKind::Anchor, "Header");
@@ -264,7 +273,7 @@ fn power() -> Model {
     st.wind_q = 700.0;
     st.wind_dir = [0.0, 0.0, -1.0];
     d.apply(Op::SetSettings { s: st, units: "SI".into() }).expect("power piping settings");
-    meta(&mut d, "Boiler steam to a header", "6\"-MS-101", "6\" Sch 80 carbon steel steam at 300 °C and 40 bar with 80 mm of insulation, from a boiler outlet (anchor) up 4 m and along to a header (anchor), with a rest at 30 and a design wind of 0.7 kPa. Checked with the power piping code's equations: sustained P Do/4t + 0.75 i M/Z, occasional against 1.2 Sh, range i Mc/Z.");
+    meta(&mut d, "Boiler steam to a header", "6\"-MS-101", "6\" Sch 80 carbon steel steam at 300 °C and 40 bar with 80 mm of insulation, from a boiler outlet (anchor) up 4 m and along to a header (anchor), with a rest at 30 and a design wind of 0.7 kPa. Checked with the power piping code's equations: sustained P Do/4t + 0.75 i M/Z, occasional against 1.2 Sh, range i Mc/Z. Four operating cases: 1 normal (300 °C, 40 bar), 2 start-up (150 °C, 10 bar), 3 upset (330 °C, 45 bar) and 4 hot standby (100 °C, no pressure); with four, the range between the hottest (3) and the coldest (4) is checked too.");
     d.m
 }
 

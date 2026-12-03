@@ -26,7 +26,7 @@ use crate::elements::{Elem, Line, Props, Section};
 use crate::geom::{Geom, Shape};
 use crate::library::interp;
 use crate::mat::*;
-use crate::model::{CaseKind, ComboRule, Comp, LoadCase, Model, Recipe, RigidKind, SupKind, RIGID};
+use crate::model::{CaseKind, ComboRule, Comp, LoadCase, Model, Recipe, RigidKind, SupKind, HYDRO_P, N_OPE, RIGID};
 use crate::sparse::{Stats, System};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -333,17 +333,17 @@ struct Part {
     /// Weight per length with the contents and with water (N/m, down).
     w: f64,
     w_water: f64,
-    /// Thermal strain in cases 1–3.
-    strain: [f64; 3],
+    /// Thermal strain in cases 1–9.
+    strain: [f64; N_OPE],
     /// The cold spring's strain (negative: the pipe is made short), in the cases that pull it in.
     cs: f64,
     e_cold: f64,
     mat: u32,
     /// Corrosion allowance at the start and the end (a reducer's ends may differ).
     corrosion: [f64; 2],
-    /// Pressures in cases 1–3 and the hydrotest.
-    p: [f64; 4],
-    t: [f64; 3],
+    /// Pressures in cases 1–9 and the hydrotest (index HYDRO_P − 1).
+    p: [f64; N_OPE + 1],
+    t: [f64; N_OPE],
     sif: [Sif; 2],
     /// The plane normal for in-plane moments (bends and tees); none on straight pipe.
     plane: [Option<V>; 2],
@@ -495,7 +495,7 @@ struct Cond {
     k: f64,
     gap: f64,
     one_way: bool,
-    u0: [f64; 3],
+    u0: [f64; N_OPE],
 }
 
 /// A soil spring at a buried point (0.5.4): along `dir`, elastic with stiffness k up to the ultimate
@@ -935,8 +935,8 @@ struct Spring {
     dir: V,
     rot: bool,
     k: f64,
-    /// Imposed displacement along the direction, cases 1–3.
-    u0: [f64; 3],
+    /// Imposed displacement along the direction, cases 1–9.
+    u0: [f64; N_OPE],
 }
 
 /// Analyse the model as it is (hangers with their rate and cold load): every load case, with
@@ -1028,17 +1028,17 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         }
         w += s.extra;
         ww += s.extra;
-        let mut strain3 = [0, 1, 2].map(|i| strain(&mat.alpha, cond.t[i], amb));
+        let mut strain3: [f64; N_OPE] = std::array::from_fn(|i| strain(&mat.alpha, cond.t[i], amb));
         // Pressure elongation of straight pipe (not bends, rigid parts or reducers), when chosen.
         let is_reducer = s.pipe_b != s.pipe;
         if m.settings.pressure_elongation && matches!(s.shape, Shape::Straight) && !rigid && !is_reducer {
-            for i in 0..3 {
+            for i in 0..N_OPE {
                 strain3[i] += code::pressure_strain(cond.p[i], pipe.od, pipe.wall, e_cold, mat.nu);
             }
         }
         let _ = si;
         let cs = m.elements.iter().find(|e| e.id == s.element).filter(|e| e.cold > 0.0).map_or(0.0, |e| -e.cold / e.length());
-        parts.push(Part { el, sec: (secf(0.0), secf(1.0)), w, w_water: ww, strain: strain3, cs, e_cold, mat: mat.id, corrosion: [pipe.corrosion, m.pipe(s.pipe_b).map_or(pipe.corrosion, |q| q.corrosion)], p: [cond.p[0], cond.p[1], cond.p[2], cond.hydro], t: cond.t, sif, plane, ze: [None; 2], over, mass_len });
+        parts.push(Part { el, sec: (secf(0.0), secf(1.0)), w, w_water: ww, strain: strain3, cs, e_cold, mat: mat.id, corrosion: [pipe.corrosion, m.pipe(s.pipe_b).map_or(pipe.corrosion, |q| q.corrosion)], p: std::array::from_fn(|i| if i < N_OPE { cond.p[i] } else { cond.hydro }), t: cond.t, sif, plane, ze: [None; 2], over, mass_len });
     }
     // Tees: their SIF at every segment end on the tee's point.
     for t in &g.tees {
@@ -1079,7 +1079,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     // (the split between rigid supports in the same direction cannot be calculated).
     let mut hold_owner: HashMap<usize, Vec<u32>> = HashMap::new();
     let mut shared: Vec<u32> = vec![];
-    let mut prescribed: [Vec<f64>; 3] = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+    let mut prescribed: Vec<Vec<f64>> = vec![vec![0.0; n]; N_OPE];
     let mut springs: Vec<Spring> = vec![];
     let mut conds: Vec<Cond> = vec![];
     let mut frics: Vec<Fric> = vec![];
@@ -1112,7 +1112,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             frics.push(Fric { support: sp.id, node: sp.node, pt, across: across(&normals), mu: sp.mu });
         }
         for (dir, rot, k) in list {
-            let u0 = [0, 1, 2].map(|c| { let d = &sp.disp[c]; dot(dir, if rot { [d[3], d[4], d[5]] } else { [d[0], d[1], d[2]] }) });
+            let u0: [f64; N_OPE] = std::array::from_fn(|c| { let d = &sp.disp[c]; dot(dir, if rot { [d[3], d[4], d[5]] } else { [d[0], d[1], d[2]] }) });
             if sp.conditional() && !rot {
                 conds.push(Cond { support: sp.id, node: sp.node, pt, dir, k, gap: sp.gap, one_way: sp.one_way && sp.kind == SupKind::Rest, u0 });
                 continue;
@@ -1128,7 +1128,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     if owners.len() > 1 && !shared.contains(&sp.node) {
                         shared.push(sp.node);
                     }
-                    for c in 0..3 {
+                    for c in 0..N_OPE {
                         prescribed[c][dof] = u0[c] * dir[ax];
                     }
                 }
@@ -1205,13 +1205,13 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         }
     }
     // Untied expansion joints: the pressure on the bellows' effective area pushes its two ends apart
-    // (pressure cases 1–3 and the hydrotest).
-    let mut thrust_rhs = [vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+    // (pressure cases 1–9 and the hydrotest).
+    let mut thrust_rhs = vec![vec![0.0; n]; N_OPE + 1];
     for (i, s) in g.segs.iter().enumerate() {
         let Some(b) = s.bellows.filter(|b| !b.tied) else { continue };
         let area = if b.area > 0.0 { b.area } else { m.pipe(s.pipe).map_or(0.0, |p| std::f64::consts::PI / 4.0 * p.od * p.od) };
         let t = unit(sub(parts[i].el.line.end(), parts[i].el.line.start()));
-        for c in 0..4 {
+        for c in 0..N_OPE + 1 {
             let f = parts[i].p[c] * area;
             for d in 0..3 {
                 thrust_rhs[c][6 * s.a + d] -= f * t[d];
@@ -1256,9 +1256,9 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             const_loads[6 * pt + 1] += load;
         }
     }
-    let mut t_rhs = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+    let mut t_rhs = vec![vec![0.0; n]; N_OPE];
     for (i, s) in g.segs.iter().enumerate() {
-        for c in 0..3 {
+        for c in 0..N_OPE {
             let st = parts[i].strain[c];
             if st == 0.0 {
                 continue;
@@ -1290,10 +1290,10 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             cs_rhs[6 * s.b + k] += kd[k];
         }
     }
-    let mut d_rhs = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+    let mut d_rhs = vec![vec![0.0; n]; N_OPE];
     for sp in &springs {
         let off = if sp.rot { 3 } else { 0 };
-        for c in 0..3 {
+        for c in 0..N_OPE {
             for i in 0..3 {
                 d_rhs[c][6 * sp.pt + off + i] += sp.k * sp.u0[c] * sp.dir[i];
             }
@@ -1335,7 +1335,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let Recipe::Sum { w, water, t, d, p, wind, seis, relief, neg, cs } = c.recipe else { unreachable!() };
         let sg = if neg { -1.0 } else { 1.0 };
         let mut f = vec![0.0; n];
-        if (1..=4).contains(&p) {
+        if (1..=HYDRO_P).contains(&p) {
             for i in 0..n {
                 f[i] += thrust_rhs[p as usize - 1][i];
             }
@@ -1590,7 +1590,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                         }
                     }
                 }
-                if (1..=4).contains(&pcase) {
+                if (1..=HYDRO_P).contains(&pcase) {
                     for pt in 0..np {
                         let tr = &thrust_rhs[pcase as usize - 1];
                         let f3 = [tr[6 * pt], tr[6 * pt + 1], tr[6 * pt + 2]];
@@ -1879,7 +1879,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     let temp_of = |c: &LoadCase| -> f64 {
         match c.recipe {
             Recipe::Sum { t, p, .. } => {
-                let i = if t > 0 { t } else if (1..=3).contains(&p) { p } else { 0 };
+                let i = if t > 0 { t } else if (1..=N_OPE as u8).contains(&p) { p } else { 0 };
                 if i > 0 { i as f64 } else { 0.0 }
             }
             Recipe::Range { .. } | Recipe::Combo { .. } => 0.0,
@@ -2048,14 +2048,14 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             // pressure. Not in a hydrotest, which is judged against a test rating, not the rating at
             // temperature entered here.
             let pidx = m.cases.iter().find(|c| c.id == res.id).map_or(0, |c| match c.recipe { Recipe::Sum { p, .. } => p, _ => 0 });
-            let hydro = res.kind == CaseKind::Hyd || pidx == 4;
+            let hydro = res.kind == CaseKind::Hyd || pidx == HYDRO_P;
             for fl in m.flanges.iter().filter(|_| !hydro) {
                 let Some(e) = m.elements.iter().find(|e| e.id == fl.element) else { continue };
                 if fl.gasket <= 0.0 {
                     continue;
                 }
                 let cond = m.cond(e.cond);
-                let p = match (pidx, cond) { (1..=3, Some(c)) => c.p[pidx as usize - 1], (4, Some(c)) => c.hydro, _ => 0.0 };
+                let p = match (pidx, cond) { (1..=9, Some(c)) => c.p[pidx as usize - 1], (HYDRO_P, Some(c)) => c.hydro, _ => 0.0 };
                 let mut best: Option<crate::flange::FlangeCheck> = None;
                 for (i, s) in g.segs.iter().enumerate().filter(|(_, s)| s.element == fl.element) {
                     for end in 0..2 {
@@ -2102,7 +2102,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
             _ => checks.push((p, 1.0, "pipe")),
         }
-        for c in 0..3 {
+        for c in 0..N_OPE {
             if cond.p[c] > 0.0 {
                 let s = interp(&mat.allow, cond.t[c].max(m.settings.ambient));
                 for &(q, i, at) in &checks {

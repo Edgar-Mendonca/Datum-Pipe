@@ -1,9 +1,11 @@
 //! The load cases: built automatically from the model (and editable), and what each one is made of.
 //!
 //! - SUS: weight and pressure (W + P1), checked against the hot allowable.
-//! - OPE1–3: weight, temperature, pressure and imposed displacements of each operating case.
-//! - EXP1–3: the range between each operating case and the installed state (OPE − SUS), checked
-//!   against the allowable stress range; with more than one operating case, also the range between them.
+//! - OPE1–9: weight, temperature, pressure and imposed displacements of each operating case used.
+//! - EXP1–9: the range between each operating case and the installed state (OPE − SUS), checked
+//!   against the allowable stress range; with two or three operating cases, also the range between
+//!   each pair; with four or more (0.7.10), the range between the hottest and the coldest of them
+//!   (the pairs would be up to 36 ranges).
 //! - With a cold spring: COLD (W + P1 with the cold spring pulled in, the installed state's loads);
 //!   the operating, occasional and hydrotest cases have it too, SUS does not, and EXP is OPE − COLD.
 //! - HYD: weight full of water and the hydrotest pressure, when the settings ask for it.
@@ -12,14 +14,14 @@
 //!   and for the relief valves' thrust (OPE1+RV, OCC RV). With the occasional loads in both
 //!   directions, also OPE1−WIN and OCC −WIN (and the same for seismic).
 
-use crate::model::{CaseKind, LoadCase, Model, Recipe};
+use crate::model::{CaseKind, LoadCase, Model, Recipe, HYDRO_P, N_OPE};
 use std::collections::HashMap;
 
-/// Which operating cases 1–3 the model uses: a temperature away from the installed one, a pressure,
+/// Which operating cases 1–9 the model uses: a temperature away from the installed one, a pressure,
 /// or an imposed displacement.
-pub fn used(m: &Model) -> [bool; 3] {
-    let mut u = [false; 3];
-    for i in 0..3 {
+pub fn used(m: &Model) -> [bool; N_OPE] {
+    let mut u = [false; N_OPE];
+    for i in 0..N_OPE {
         u[i] = m.conds.iter().any(|c| (c.t[i] - m.settings.ambient).abs() > 1e-6 || c.p[i] != 0.0) || m.supports.iter().any(|s| s.disp[i].iter().any(|v| *v != 0.0));
     }
     // Case 1 is always there, so a cold model still has its operating and sustained cases.
@@ -40,16 +42,16 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
     // With a cold spring it is pulled in for every case but the sustained ones (their stress is
     // weight and pressure only), and the expansion ranges start from COLD, the installed state with it.
     let cs = m.elements.iter().any(|e| e.cold > 0.0);
-    let mut ope = [0u32; 3];
-    for i in 0..3 {
+    let mut ope = [0u32; N_OPE];
+    for i in 0..N_OPE {
         if u[i] {
             let n = i as u8 + 1;
             ope[i] = push(&mut out, format!("OPE{n}"), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: n, d: n, p: n, wind: false, seis: false, relief: false, neg: false, cs });
         }
     }
     let sus = push(&mut out, "SUS".into(), CaseKind::Sus, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false });
-    // A second or third sustained case where those cases' pressures differ from case 1's.
-    for i in 1..3 {
+    // A sustained case for each other case whose pressures differ from case 1's.
+    for i in 1..N_OPE {
         if u[i] && m.conds.iter().any(|c| c.p[i] != c.p[0]) {
             let n = i as u8 + 1;
             push(&mut out, format!("SUS{n}"), CaseKind::Sus, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: n, wind: false, seis: false, relief: false, neg: false, cs: false });
@@ -64,16 +66,30 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
         }
     }
     let base = if cs { push(&mut out, "COLD".into(), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: true }) } else { sus };
-    for i in 0..3 {
+    for i in 0..N_OPE {
         if u[i] {
             push(&mut out, format!("EXP{}", i + 1), CaseKind::Exp, Recipe::Range { a: ope[i], b: base });
         }
     }
-    for i in 0..3 {
-        for j in i + 1..3 {
-            if u[i] && u[j] {
-                push(&mut out, format!("EXP{}–{}", i + 1, j + 1), CaseKind::Exp, Recipe::Range { a: ope[i], b: ope[j] });
+    let n_used = u.iter().filter(|x| **x).count();
+    if n_used <= 3 {
+        for i in 0..N_OPE {
+            for j in i + 1..N_OPE {
+                if u[i] && u[j] {
+                    push(&mut out, format!("EXP{}–{}", i + 1, j + 1), CaseKind::Exp, Recipe::Range { a: ope[i], b: ope[j] });
+                }
             }
+        }
+    } else {
+        // The range between the hottest and the coldest operating case (by the highest metal
+        // temperature of any line in each), the largest of the ranges between them.
+        let hot = |i: usize| m.conds.iter().map(|c| c.t[i]).fold(f64::NEG_INFINITY, f64::max);
+        let cases: Vec<usize> = (0..N_OPE).filter(|&i| u[i]).collect();
+        let hi = *cases.iter().max_by(|&&a, &&b| hot(a).total_cmp(&hot(b))).unwrap_or(&0);
+        let lo = *cases.iter().min_by(|&&a, &&b| hot(a).total_cmp(&hot(b))).unwrap_or(&0);
+        if hi != lo {
+            let (a, b) = (hi.min(lo), hi.max(lo));
+            push(&mut out, format!("EXP{}–{}", a + 1, b + 1), CaseKind::Exp, Recipe::Range { a: ope[hi], b: ope[lo] });
         }
     }
     // Occasional loads act with operating case 1: the case with them, and the range they add.
@@ -90,7 +106,7 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
         }
     }
     if m.settings.hydro {
-        push(&mut out, "HYD".into(), CaseKind::Hyd, Recipe::Sum { w: true, water: true, t: 0, d: 0, p: 4, wind: false, seis: false, relief: false, neg: false, cs });
+        push(&mut out, "HYD".into(), CaseKind::Hyd, Recipe::Sum { w: true, water: true, t: 0, d: 0, p: HYDRO_P, wind: false, seis: false, relief: false, neg: false, cs });
     }
     out
 }
@@ -160,8 +176,8 @@ mod tests {
         let mut m = Model::new();
         let names = |m: &Model| m.cases.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
         assert_eq!(names(&m), ["OPE1", "SUS", "EXP1"]);
-        m.conds[0].t = [K0 + 250.0, K0 + 120.0, K0 + 21.0];
-        m.conds[0].p = [10e5, 10e5, 0.0];
+        m.conds[0].t = crate::model::nine(&[K0 + 250.0, K0 + 120.0], K0 + 21.0);
+        m.conds[0].p = crate::model::nine(&[10e5, 10e5], 0.0);
         m.settings.hydro = true;
         rebuild(&mut m);
         assert_eq!(names(&m), ["OPE1", "OPE2", "SUS", "EXP1", "EXP2", "EXP1–2", "HYD"]);
@@ -169,6 +185,33 @@ mod tests {
         rebuild(&mut m);
         assert_eq!(ids, m.cases.iter().map(|c| c.id).collect::<Vec<_>>(), "rebuilding keeps ids");
         assert!(m.check().is_ok(), "{:?}", m.check());
+    }
+
+    #[test]
+    fn a_file_with_three_operating_cases_opens_with_nine() {
+        // The tank example (case 2 settles) with its hydrotest, saved as format 1 would have it:
+        // three entries per list and the hydrotest pressure as case 4.
+        let mut m = crate::examples::get("tank").unwrap();
+        m.settings.hydro = true;
+        rebuild(&mut m);
+        let mut v: serde_json::Value = serde_json::from_str(&crate::model::to_json(&m)).unwrap();
+        v["format"] = 1.into();
+        for c in v["conds"].as_array_mut().unwrap() {
+            c["t"].as_array_mut().unwrap().truncate(3);
+            c["p"].as_array_mut().unwrap().truncate(3);
+        }
+        for sp in v["supports"].as_array_mut().unwrap() {
+            sp["disp"].as_array_mut().unwrap().truncate(3);
+        }
+        for c in v["cases"].as_array_mut().unwrap() {
+            if c["recipe"]["p"] == crate::model::HYDRO_P {
+                c["recipe"]["p"] = 4.into();
+            }
+        }
+        let (back, w) = crate::model::from_json(&v.to_string()).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(back, m);
+        assert!(back.cases.iter().any(|c| c.name == "HYD" && matches!(c.recipe, Recipe::Sum { p: crate::model::HYDRO_P, .. })));
     }
 
     #[test]
@@ -212,7 +255,7 @@ mod tests {
     fn combinations_are_kept_checked_and_cascaded() {
         use crate::model::{ComboPart, ComboRule};
         let mut m = Model::new();
-        m.conds[0].t = [K0 + 250.0, K0 + 120.0, K0 + 21.0];
+        m.conds[0].t = crate::model::nine(&[K0 + 250.0, K0 + 120.0], K0 + 21.0);
         rebuild(&mut m);
         let id = |m: &Model, n: &str| m.cases.iter().find(|c| c.name == n).unwrap().id;
         let (sus, ope2) = (id(&m, "SUS"), id(&m, "OPE2"));

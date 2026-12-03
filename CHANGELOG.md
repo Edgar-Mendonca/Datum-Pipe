@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.10 — 2026-12-03
+
+Up to nine operating cases.
+
+**Nine operating conditions.** Each line can have up to nine operating temperatures and pressures (start-up, normal, upset, steam-out, standby…), and each anchor or restraint up to nine imposed movements. Line Conditions › Add an operating case shows one more (three to start); every case that is used is shown.
+
+**The cases they make.** Each case used gets its OPE and EXP case, and a SUS case of its own where its pressure differs from case 1's. With two or three cases, the range between each pair is checked as before; with four or more, the range between the hottest and the coldest of them (the pairs would be up to 36 ranges).
+
+**Your files.** A model saved by an earlier Datum Pipe opens as it was: its three cases, the others unused, and its hydrotest case kept (the hydrotest's number in a case's recipe moved from 4 to 10, past the operating cases; the file format is now 2). A model saved now opens only in this version or later.
+
+**In the examples.** The boiler steam line has four: normal (300 °C, 40 bar), start-up (150 °C, 10 bar), upset (330 °C, 45 bar) and hot standby (100 °C, no pressure), with EXP3–4 between the hottest and the coldest.
+
+**Verified.** Every benchmark gives exactly what it gave with three cases. Benchmark 45: the L-bend with cases 1, 4, 5 and 9 at 80, −20, 120 and 200 °C: each case's end loads by the hand flexibility method for its strain, the range between the hottest and the coldest by the method for the difference of their strains, and the ranges the cases make. An engine test opens a model saved with three cases and its hydrotest.
+
+**Checked.** Six new window checks; the real app.
+
 ## 0.7.9 — 2026-12-03
 
 The Instruments workspace, and thermowells.

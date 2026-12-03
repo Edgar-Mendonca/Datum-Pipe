@@ -1,7 +1,7 @@
 // The Inspector: the selected element, node, support, nozzle or load, in display units; with
 // nothing selected, the model's name, title block and analysis settings.
 import { For, Show, Switch, Match, JSX } from "solid-js";
-import { Element, Support, Nozzle, Load, SupKind, V3, HarmonicLoad, CODES, num } from "./api";
+import { Element, Support, Nozzle, Load, SupKind, V3, HarmonicLoad, CODES, num, opeCases } from "./api";
 import { model, sel, setSel, act, toast } from "./store";
 import { setCardOpen } from "./tree";
 import { results, stale, curCase } from "./rstate";
@@ -128,7 +128,7 @@ const SupportPanel = (p: { s: Support }) => {
       <F l="Friction coefficient μ (0 = none)" q="ratio" v={s().mu ?? 0} set={mu => put({ mu })} />
       <p class="muted small">Typical μ: 0.3 steel on steel, 0.1 on PTFE slide plates. It acts across the support's direction.</p></Show>
     <Show when={k().kind === "anchor" || k().kind === "restraint"}><Sec t="Imposed displacements" h="disp">
-      <For each={[0, 1, 2]}>{c => <><V3In l={`Case ${c + 1}: movement`} q="disp" v={s().disp[c].slice(0, 3) as V3} set={v => put({ disp: s().disp.map((d, i) => i === c ? [...v, ...d.slice(3)] : d) as any })} />
+      <For each={opeCases(model())}>{c => <><V3In l={`Case ${c + 1}: movement`} q="disp" v={s().disp[c].slice(0, 3) as V3} set={v => put({ disp: s().disp.map((d, i) => i === c ? [...v, ...d.slice(3)] : d) as any })} />
         <Show when={k().kind === "anchor"}><V3In l={`Case ${c + 1}: rotation`} q="rot" v={s().disp[c].slice(3) as V3} set={v => put({ disp: s().disp.map((d, i) => i === c ? [...d.slice(0, 3), ...v] : d) as any })} /></Show></>}</For>
       <p class="muted small">{k().kind === "anchor" ? "Equipment growth or settlement in each operating case." : "The part along the restraint's direction is used."}</p></Sec></Show>
     <p class="ibtns"><button class="btn sm" onClick={() => setSel({ kind: "node", id: s().node })}>Node {s().node}</button><button class="btn sm" onClick={C.del}>Delete</button></p>

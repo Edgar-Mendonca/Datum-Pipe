@@ -2,7 +2,7 @@
 // against temperature and allowables, with sources), line conditions (T1–T3, P1–P3, hydrotest)
 // and the load cases. Each edit goes to the engine as one operation.
 import { For, Show, createSignal, createResource, JSX } from "solid-js";
-import { Pipe, Material, Cond, LoadCase, Library, Recipe, ComboRule, Check, SpringSize, Equipment, EquipKind, FlangeSpec, Relief, Soil, SAND, V3, num, parseNum } from "./api";
+import { Pipe, Material, Cond, LoadCase, Library, Recipe, ComboRule, N_OPE, HYDRO_P, opeCases, Check, SpringSize, Equipment, EquipKind, FlangeSpec, Relief, Soil, SAND, V3, num, parseNum } from "./api";
 import { openDialog, act, call, model, toast } from "./store";
 import { C } from "./cmds";
 import { Dialog, Icon } from "./ui";
@@ -135,11 +135,12 @@ export const conds = (focus?: number) => openDialog(() => {
         extra={<p class="muted small">Installed temperature: {num(toU("temp", model()?.settings.ambient ?? 294.15), 4)} {unit("temp")} (in the Inspector with nothing selected).</p>}>{c => <>
         <T l="Name" v={c.name} set={name => put({ name })} />
         <table class="ptbl conds"><thead><tr><th /><th>Temperature ({unit("temp")})</th><th>Pressure ({unit("press")})</th></tr></thead><tbody>
-          <For each={[0, 1, 2]}>{i => <tr><td>Case {i + 1}</td>
+          <For each={opeCases(model())}>{i => <tr><td>Case {i + 1}</td>
             <td><input class="mono" value={num(toU("temp", c.t[i]), 5)} onChange={numIn(v => put({ t: c.t.map((x, k) => k === i ? fromU("temp", v) : x) as any }), () => num(toU("temp", c.t[i]), 5))} /></td>
             <td><input class="mono" value={num(toU("press", c.p[i]), 5)} onChange={numIn(v => put({ p: c.p.map((x, k) => k === i ? fromU("press", v) : x) as any }), () => num(toU("press", c.p[i]), 5))} /></td></tr>}</For>
           <tr><td>Hydrotest</td><td class="muted">ambient</td><td><input class="mono" value={num(toU("press", c.hydro), 5)} onChange={numIn(v => put({ hydro: fromU("press", v) }), () => num(toU("press", c.hydro), 5))} /></td></tr></tbody></table>
-        <p class="muted small">Pressures are gauge. A case whose temperature is the installed temperature and whose pressure is 0 is not used by these elements.</p>
+        <p class="ibtns"><Show when={opeCases(model()).length < N_OPE}><button class="btn sm addope" title="Another operating condition (start-up, upset, steam-out…): up to nine" onClick={() => C.settings({ n_ope: opeCases(model()).length + 1 })}>Add an operating case</button></Show></p>
+        <p class="muted small">Pressures are gauge. A case whose temperature is the installed temperature and whose pressure is 0 is not used by these elements. Up to nine operating cases: each one used gets its OPE and EXP case; with four or more, the range between the hottest and the coldest is checked too.</p>
       </>}</Manager>
     </Dialog>
   );
@@ -165,7 +166,7 @@ export const recipeText = (c: LoadCase, all: LoadCase[]) => {
     return r.rule === "algebraic" ? body : `${RULES.find(x => x[0] === r.rule)?.[1] ?? r.rule} of ${body}`;
   }
   const st = c.states ? `; supports as ${all.find(x => x.id === c.states)?.name ?? "?"} left them` : "";
-  return [r.w ? (r.water ? "W (full of water)" : "W") : "", r.t ? `T${r.t}` : "", r.d ? `D${r.d}` : "", r.p ? (r.p === 4 ? "HP" : `P${r.p}`) : "", r.wind ? (r.neg ? "−WIN" : "WIN") : "", r.seis ? (r.neg ? "−SEIS" : "SEIS") : "", r.relief ? "RV" : "", r.cs ? "CS" : ""].filter(Boolean).join(" + ") + st || "nothing";
+  return [r.w ? (r.water ? "W (full of water)" : "W") : "", r.t ? `T${r.t}` : "", r.d ? `D${r.d}` : "", r.p ? (r.p === HYDRO_P ? "HP" : `P${r.p}`) : "", r.wind ? (r.neg ? "−WIN" : "WIN") : "", r.seis ? (r.neg ? "−SEIS" : "SEIS") : "", r.relief ? "RV" : "", r.cs ? "CS" : ""].filter(Boolean).join(" + ") + st || "nothing";
 };
 
 /** A combination's row (0.7.6): its rule, and its cases with their factors (only cases above it). */
@@ -187,7 +188,7 @@ export const cases = () => openDialog(() => {
   const put = (id: number, x: Partial<LoadCase>) => set(list().map(c => c.id === id ? { ...c, ...x } : c));
   const putR = (c: LoadCase, x: Partial<Recipe>) => put(c.id, { recipe: { ...c.recipe, ...x } as Recipe });
   const sel = (v: number, set: (n: number) => void, opts: [number, string][]) => <select onChange={e => set(+e.currentTarget.value)}><For each={opts}>{o => <option value={o[0]} selected={o[0] === v}>{o[1]}</option>}</For></select>;
-  const n03: [number, string][] = [[0, "—"], [1, "1"], [2, "2"], [3, "3"]];
+  const n03 = (): [number, string][] => [[0, "—"], ...opeCases(model()).map(i => [i + 1, String(i + 1)] as [number, string])];
   return (
     <Dialog title="Load cases" wide help="cases">
       <p class="muted">{model()?.settings.auto_cases ? "Built from the model, and kept up to date as you edit. Changing a case here turns that off; adding or changing a combination does not." : "Your own load cases. Recommend builds them from the model again."}</p>
@@ -198,7 +199,7 @@ export const cases = () => openDialog(() => {
           <Show when={c.recipe.kind !== "combo"} fallback={<ComboEdit c={c} before={list().slice(0, i())} put={r => put(c.id, { recipe: r })} />}>
           <Show when={c.recipe.kind === "sum"} fallback={<><td colSpan={6} class="muted">The range between two cases</td><td>{c.recipe.kind === "range" && <span class="inline">{sel(c.recipe.a, a => putR(c, { a } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))} − {sel(c.recipe.b, b => putR(c, { b } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))}</span>}</td></>}>{_ => { const r = c.recipe as Extract<Recipe, { kind: "sum" }>; return <>
             <td><select onChange={e => putR(c, { w: e.currentTarget.value !== "0", water: e.currentTarget.value === "2" } as any)}><option value="0" selected={!r.w}>—</option><option value="1" selected={r.w && !r.water}>W</option><option value="2" selected={r.w && r.water}>W full of water</option></select></td>
-            <td>{sel(r.t, t => putR(c, { t } as any), n03)}</td><td>{sel(r.d, d => putR(c, { d } as any), n03)}</td><td>{sel(r.p, p => putR(c, { p } as any), [...n03, [4, "Hydrotest"]])}</td>
+            <td>{sel(r.t, t => putR(c, { t } as any), n03())}</td><td>{sel(r.d, d => putR(c, { d } as any), n03())}</td><td>{sel(r.p, p => putR(c, { p } as any), [...n03(), [HYDRO_P, "Hydrotest"]])}</td>
             <td>{sel((r.wind ? 1 : 0) + (r.seis ? 2 : 0) + (r.relief ? 4 : 0) + (r.neg ? 8 : 0), o => putR(c, { wind: !!(o & 1), seis: !!(o & 2), relief: !!(o & 4), neg: !!(o & 8) } as any), [[0, "—"], [1, "Wind"], [2, "Seismic"], [3, "Wind and seismic"], [9, "Wind, reversed"], [10, "Seismic, reversed"], [11, "Both, reversed"], [4, "Relief thrust"]])}</td><td><input type="checkbox" class="cs" checked={!!r.cs} onChange={e => putR(c, { cs: e.currentTarget.checked } as any)} /></td>
             <td><select class="states" title="Solve it with the one-way and gapped supports as this case left them (a rest lifted off stays off, a closed gap holds the pipe; no friction)" onChange={e => put(c.id, { states: +e.currentTarget.value })}><option value="0" selected={!c.states}>Own supports</option><For each={list().slice(0, i()).filter(x => x.recipe.kind === "sum")}>{o => <option value={o.id} selected={o.id === c.states}>As {o.name}</option>}</For></select></td></>; }}</Show></Show>
           <td class="muted">{recipeText(c, list())}</td>

@@ -274,7 +274,7 @@ fn an_occasional_case_is_checked_against_a_third_more() {
 fn a_range_takes_sh_at_the_hotter_case() {
     // Found by review: EXP1–2 took Sh at case 2 even when case 1 was hotter. T1 = 400 °C, T2 = 100 °C.
     let mut m = crate::examples::get("zbend").unwrap();
-    m.conds[0].t = [K0 + 400.0, K0 + 100.0, K0 + 21.0];
+    m.conds[0].t = crate::model::nine(&[K0 + 400.0, K0 + 100.0], K0 + 21.0);
     crate::cases::rebuild(&mut m);
     let r = analyze(&m).unwrap();
     let mat = &m.materials[0];
@@ -739,7 +739,7 @@ fn a_hanger_on_a_moving_attachment_carries_its_hot_load() {
     let mut d = table("moving hanger", &[(10, 20, 6.0, 0.0, 0.0)]);
     no_g(&mut d);
     sup(&mut d, 10, SupKind::Anchor);
-    d.apply(Op::Add { item: Item::Support(Support { node: 20, kind: SupKind::Hanger { k: 0.0, cold: 0.0 }, disp: [[0.0, 0.01, 0.0, 0.0, 0.0, 0.0], [0.0; 6], [0.0; 6]], ..Default::default() }), after: None }).unwrap();
+    d.apply(Op::Add { item: Item::Support(Support { node: 20, kind: SupKind::Hanger { k: 0.0, cold: 0.0 }, disp: crate::model::nine(&[[0.0, 0.01, 0.0, 0.0, 0.0, 0.0]], [0.0; 6]), ..Default::default() }), after: None }).unwrap();
     load(&mut d, 20, [0.0, -5e3, 0.0]);
     let r = analyze(&d.m).unwrap();
     let h = &r.hangers[0];

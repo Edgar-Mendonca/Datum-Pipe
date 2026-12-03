@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.9 — 2026-12-03
+
+The Instruments workspace, and thermowells.
+
+**Instruments.** A new workspace on the left bar for the instruments in the line, each kind a module of its own: thermowells now; orifice plates, restriction orifices, relief valve sizing and control valve sizing are shown as planned.
+
+**Thermowells.** A wake frequency and stress check by beam theory and the Strouhal relation:
+
+- the vortex shedding frequency f_s = St V / B (B the tip diameter);
+- the well's lowest natural frequency f_n from a beam model of its real shape (straight, tapered or stepped, hollow), with the sensor's mass at the tip, the fluid's added mass on the wetted part (Ca) and the mounting as a rotational spring;
+- f_s / f_n against your limit (0.4 by default, which keeps the in-line resonance at 2 f_s below 0.8 f_n as well);
+- the steady stress from the drag along the well (its largest, and where), the cyclic stress from the lift at f_s and the fluctuating drag at 2 f_s with their dynamic factors, and the hoop stress from the outside pressure by Lamé;
+- the Reynolds and Scruton numbers for information, and notes when it fails, nears resonance, or reaches past the pipe's bore.
+
+The coefficients (St, Cd, Cl, Cd′, Ca, ζ), the frequency limit, the allowable and the fatigue limit are your inputs, filled with typical values to check against your standard and material. A well stands on its own, or at a node of the piping, where it takes the line's pressure and fluid density and is drawn on the pipe in the 3D view. The report has a page for them.
+
+**In the examples.** The steam line on a pipe rack has TW-301 at node 40: 140 mm, tapered 32 to 22 mm, in 30 m/s of steam: f_s 300 Hz, f_n 1099 Hz, ratio 0.273, it passes.
+
+**Verified.** Benchmark 44 against beam theory: a straight well's natural frequency (the clamped-free beam), with a sensor at the tip and on a flexible mounting (each by its frequency equation, solved independently), wetted (the added-mass ratio), the shedding frequency, the steady drag stress (straight with a shielded length, and tapered), the cyclic lift stress with its dynamic factor, and Lamé's hoop stress. Engine tests: a stepped well's largest stress just past its step, and bad data refused.
+
+**Checked.** Thirteen new window checks; the real app.
+
 ## 0.7.8 — 2026-11-28
 
 The sustained case with the operating support states.

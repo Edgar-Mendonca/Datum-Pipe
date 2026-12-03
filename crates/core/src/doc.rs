@@ -54,6 +54,8 @@ pub enum Op {
     SetSoils { list: Vec<crate::soil::Soil> },
     /// Replace the pressure vessels.
     SetVessels { list: Vec<crate::vessel::Vessel> },
+    /// Replace the thermowells (0.7.9).
+    SetThermowells { list: Vec<crate::thermowell::Thermowell> },
     /// Build the recommended load cases again (turns automatic cases on).
     RecommendCases,
     Batch(Vec<Op>),
@@ -491,6 +493,9 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
         }
         Op::SetVessels { list } => {
             m.vessels = list;
+        }
+        Op::SetThermowells { list } => {
+            m.thermowells = list;
         }
         Op::SetCases { cases } => {
             // Changing the cases themselves turns their automatic building off; adding, editing or

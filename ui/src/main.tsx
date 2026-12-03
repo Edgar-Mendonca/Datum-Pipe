@@ -19,16 +19,18 @@ import { Inspector } from "./panels";
 import { View3D, CtxBar } from "./view3d";
 import { ResultsPage } from "./results";
 import { IsoPage } from "./iso";
-import { ReportPage, setVesselBlocks } from "./report";
+import { ReportPage, setVesselBlocks, setInstrumentBlocks } from "./report";
+import { InstrumentsPage, instrumentReport } from "./instruments";
 import { VesselPage, vesselReport } from "./vessel";
 setVesselBlocks(vesselReport);
+setInstrumentBlocks(instrumentReport);
 import { Menu, Toast, Icon } from "./ui";
 import { setUnitTable } from "./units";
 import * as D from "./dialogs";
 import { solving, results, stale } from "./rstate";
 import { Tree, cardOpen, setCardOpen } from "./tree";
 
-const SIDE: ([View, string, string] | "-")[] = [["model", "model", "Model"], "-", ["results", "table", "Results"], ["iso", "iso", "Isometric"], ["vessel", "vessel", "Vessels"], ["report", "report", "Report"]];
+const SIDE: ([View, string, string] | "-")[] = [["model", "model", "Model"], "-", ["results", "table", "Results"], ["iso", "iso", "Isometric"], ["vessel", "vessel", "Vessels"], ["instruments", "temp", "Instruments"], ["report", "report", "Report"]];
 
 /** The workflow bar (0.6.1, after Datum Mesh): the steps of a piping analysis down the left, each
  *  icon green once done, no numbers (the owner's choice). A click opens the step's ribbon tab and
@@ -45,6 +47,7 @@ const STEPS: (Step | "-")[] = [
   "-",
   { k: "iso", i: "iso", l: "Isometric", go: () => { setView("iso"); setTab("isometric"); }, done: () => false, on: () => view() === "iso" },
   { k: "vessel", i: "vessel", l: "Vessels", go: () => setView("vessel"), done: () => !!model()?.vessels?.length, on: () => view() === "vessel" },
+  { k: "instruments", i: "temp", l: "Instruments", go: () => setView("instruments"), done: () => !!model()?.thermowells?.length, on: () => view() === "instruments" },
 ];
 const Flow = () => <nav class="flow side"><For each={STEPS}>{s => s === "-" ? <hr /> : <button classList={{ on: s.on(), done: s.done() }} onClick={s.go} title={s.l}><Icon n={s.i} /><span>{s.l}</span></button>}</For></nav>;
 
@@ -111,6 +114,7 @@ const App = () => {
               <Match when={view() === "iso"}><IsoPage /></Match>
               <Match when={view() === "report"}><ReportPage /></Match>
               <Match when={view() === "vessel"}><VesselPage /></Match>
+              <Match when={view() === "instruments"}><InstrumentsPage /></Match>
             </Switch>
           </Show>
         </div>

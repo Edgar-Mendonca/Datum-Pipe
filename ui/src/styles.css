@@ -1028,3 +1028,9 @@ textarea.paste { width: 100%; box-sizing: border-box; min-height: 160px; font: 1
 /* 0.7.7: design support loads: each value with its case under it. */
 .tbl.design small.dcase { display: block; font-size: 10px; color: var(--muted); font-family: var(--mono); }
 .tbl.design tr.lo td { border-bottom: 1px solid var(--line); }
+
+/* 0.7.9: the Instruments workspace. */
+.modtabs button.planned { opacity: .5; cursor: default; }
+.twdraw .lbl { font: 10px var(--mono); fill: var(--muted); }
+.tbl.twres td:first-child { width: 46%; }
+.tbl.twres tr.tot td { border-top: 1px solid var(--line3); }

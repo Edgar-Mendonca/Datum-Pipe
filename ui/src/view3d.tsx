@@ -402,6 +402,19 @@ const View3DInner = () => {
       const eq = new THREE.Mesh(new RoundedBoxGeometry(B, B, B, 3, B * 0.12), eqMat);
       eq.position.copy(V(addv(pt, mul(ax, -neck - B / 2 - Math.max(r * 0.6, 0.02))))); group.add(eq);
     }
+    // Thermowells at nodes (0.7.9): the nozzle on top of the pipe (across it on a vertical line),
+    // its flange and the sensor's head, in proportion to the well.
+    for (const tw of m.thermowells ?? []) {
+      if (!tw.node || drawMode() === "centre") continue;
+      const pi = g.node_point[String(tw.node)]; if (pi === undefined) continue;
+      const pt = g.points[pi].p as Vec, t = dirAt(pi), [, ro] = radAt(pi);
+      const up: Vec = Math.abs(t[1]) > 0.9 ? across(t)[0] : [0, 1, 0];
+      const rn = tw.root * 0.8, neck = Math.max(tw.root * 3, 0.08);
+      part(new THREE.CylinderGeometry(rn, rn, neck, 24), FM!.forged, addv(pt, mul(up, ro + neck / 2)), up, null);
+      flangeJoint(addv(pt, mul(up, ro + neck)), up, rn, 0, true, {}, true);
+      part(new THREE.CylinderGeometry(tw.root * 1.5, tw.root * 1.5, tw.root * 2.4, 24), FM!.body, addv(pt, mul(up, ro + neck + tw.root * 2)), up, null);
+      count("thermowell");
+    }
     for (const l of m.loads) {
       const pi = g.node_point[String(l.node)]; if (pi === undefined) continue;
       const f = l.f as Vec; if (len(f) === 0) continue;

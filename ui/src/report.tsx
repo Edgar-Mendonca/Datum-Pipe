@@ -20,6 +20,8 @@ export const setIsoPages = (f: (m: Model, w: number, h: number) => JSX.Element[]
 export const reportExtras = (m: Model, w: number, h: number) => isoPages(m, w, h);
 let vesselBlocks: () => Block[] = () => [];
 export const setVesselBlocks = (f: () => Block[]) => { vesselBlocks = f; };
+let instrumentBlocks: () => Block[] = () => [];
+export const setInstrumentBlocks = (f: () => Block[]) => { instrumentBlocks = f; };
 
 const v = (q: Parameters<typeof fmt>[0], x: number) => num(toU(q, x), 4);
 
@@ -64,6 +66,7 @@ export const ReportBody = (p: { m: Model }): Block[] => {
       <p class="muted small">W weight (pipe, contents, insulation, cladding, components, extra loads); T thermal; D imposed displacements; P pressure; HP hydrotest pressure; CS cold spring.</p></div>,
     ...(m.elements.length ? resultBlocks(m) : []),
     ...vesselBlocks(),
+    ...instrumentBlocks(),
     () => <p class="muted small">Datum Pipe {version()} · free and open source (MIT) · https://github.com/Edgar-Mendonca/Datum-Pipe</p>,
   ];
 };

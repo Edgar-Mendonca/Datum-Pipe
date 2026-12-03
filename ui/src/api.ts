@@ -36,8 +36,11 @@ export type PipingCode = "b31.3" | "b31.1" | "en13480";
 export interface Settings { sus_ope?: boolean; ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number }
 export interface Model {
   format: number; name: string; notes: string; units: "SI" | "US"; project: Project; settings: Settings;
-  nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[];
+  nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[]; thermowells?: Thermowell[];
 }
+/** A thermowell (0.7.9): shape, material, flow, and the check's coefficients and limits (SI). */
+export interface Thermowell { name: string; node: number; shape: "straight" | "tapered" | "stepped"; length: number; root: number; tip: number; bore: number; step: number; shield: number; e: number; rho_m: number; allow: number; fatigue: number; sensor: number; mount_k: number; velocity: number; rho_f: number; visc: number; pressure: number; st: number; cd: number; cl: number; cdi: number; ca: number; damping: number; limit: number }
+export interface ThermowellCheck { name: string; node: number; pressure: number; rho_f: number; reynolds: number; fs: number; fn_: number; ratio: number; freq_pass: boolean; steady: number; steady_at: number; steady_root: number; cyclic_lift: number; cyclic_drag: number; amp_lift: number; amp_drag: number; hoop: number; scruton: number; allow: number; fatigue: number; pass: boolean; notes: string[] }
 export interface Out { m: Model; path: string | null; dirty: boolean; undo: boolean; redo: boolean; created: number[]; warnings: string[]; geom: Geom | null; geom_error: string | null }
 
 // ---------- analysis geometry and results (crates/core/src/geom.rs, solve.rs) ----------

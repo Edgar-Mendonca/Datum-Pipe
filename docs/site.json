@@ -510,6 +510,15 @@
       ]
     },
     {
+      "v": "0.7.9",
+      "title": "Instruments: thermowells",
+      "when": "Done",
+      "items": [
+        "An Instruments workspace, each kind of instrument a module",
+        "Thermowells: wake frequency against a beam model's natural frequency; steady, cyclic and pressure stresses"
+      ]
+    },
+    {
       "v": "0.8",
       "title": "More options",
       "when": "Next",

@@ -41,6 +41,7 @@ const shots = process.env.SHOTS;
             if (a.op.Add?.item?.Support) nx.m.supports.push({ ...a.op.Add.item.Support, id: 999 });
             if (a.op.SetReliefs) nx.m.reliefs = a.op.SetReliefs.list;
             if (a.op.SetVessels) nx.m.vessels = a.op.SetVessels.list;
+            if (a.op.SetThermowells) nx.m.thermowells = a.op.SetThermowells.list;
             if (a.op.SetCases) nx.m.cases = a.op.SetCases.cases.map((c, i) => ({ ...c, id: c.id || 8000 + i }));
             window.__cur = nx; return nx;
           }
@@ -49,6 +50,9 @@ const shots = process.env.SHOTS;
           if (c === "analyze") { const r = f.results?.[curKey()]; if (r) return r; throw "The piping can move without resistance: add supports."; }
           if (c === "isometric") return f.iso?.[curKey()] ?? { sheets: [] };
           if (c === "vessel_check") return f.vessels?.[curKey()] ?? [];
+          // A thermowell's check, from the engine's fixture for the example, or worked out from the
+          // well's frequency ratio as the engine would (the mock has no engine) for ones added here.
+          if (c === "thermowell_check") return (window.__cur.m.thermowells ?? []).map((w, i) => f.thermowells?.[curKey()]?.[i] ?? { name: w.name, node: w.node, pressure: w.pressure, rho_f: w.rho_f, reynolds: 0, fs: w.st * w.velocity / w.tip, fn_: 1000, ratio: w.st * w.velocity / w.tip / 1000, freq_pass: w.st * w.velocity / w.tip / 1000 <= w.limit, steady: 1e6, steady_at: 0, steady_root: 1e6, cyclic_lift: 1e5, cyclic_drag: 1e4, amp_lift: 1, amp_drag: 1, hoop: 1e6, scruton: 1, allow: w.allow, fatigue: w.fatigue, pass: true, notes: [] });
           if (c in m) return m[c];
           return null;
         },
@@ -501,7 +505,7 @@ const shots = process.env.SHOTS;
   // 0.6.1: the workflow bar (no numbers), the title bar's facts, Messages and the solver log.
   await open("steam");
   { const steps = await p.$$eval(".flow button", els => els.map(e => e.textContent.trim()));
-    check("the workflow bar has the steps in order, without numbers", JSON.stringify(steps) === JSON.stringify(["Route", "Pipes", "Supports", "Loads", "Analyze", "Results", "Report", "Isometric", "Vessels"]) && !steps.some(t => /[0-9]/.test(t)), JSON.stringify(steps)); }
+    check("the workflow bar has the steps in order, without numbers", JSON.stringify(steps) === JSON.stringify(["Route", "Pipes", "Supports", "Loads", "Analyze", "Results", "Report", "Isometric", "Vessels", "Instruments"]) && !steps.some(t => /[0-9]/.test(t)), JSON.stringify(steps)); }
   check("finished steps are marked done", (await p.$$(".flow button.done")).length >= 3);
   check("the title bar says what the file is", ((await p.textContent(".top .title .facts")) ?? "").includes("B31.3 · SI · 7 elements"));
   await p.click('.flow button[title="Supports"]'); await p.waitForTimeout(150);
@@ -804,6 +808,32 @@ const shots = process.env.SHOTS;
     await p.click('.ctabs button:has-text("SUS-OPE1")'); await p.waitForTimeout(200);
     check("SUS-OPE1's support loads show the rest lifted off", ((await p.textContent(".rtable")) ?? "").includes("lifted off"));
     await p.click('.side button[title="Route"]').catch(() => {}); await p.waitForTimeout(200); }
+
+  // 0.7.9: the Instruments workspace and its first module, thermowells.
+  { await open("steam"); await p.waitForTimeout(300);
+    check("the 3D view draws the thermowell on the pipe at its node", JSON.parse(await p.$eval(".v3d", e => e.dataset.parts ?? "{}")).thermowell === 1);
+    check("the tree counts the instruments", ((await p.textContent(".tree")) ?? "").includes("Instruments"));
+    await p.click('.side button[title="Instruments"]'); await p.waitForTimeout(400);
+    check("Instruments opens with its modules, the planned ones shown but not usable", !!(await p.$('.modtabs button:has-text("Thermowells")')) && (await p.$$(".modtabs button[disabled]")).length === 4);
+    const t = (await p.textContent(".ipage")) ?? "";
+    check("the steam line's TW-301 is at node 40, checked: f_s/f_n 0.273, PASS", t.includes("TW-301") && t.includes("node 40") && t.includes("0.273") && t.includes("PASS"), t.slice(0, 300));
+    check("the well is drawn from the side, with the flow", !!(await p.$("svg.twdraw polygon")));
+    check("linked, it takes the line's pressure and fluid density", t.includes("Pressure and fluid density from the line at node 40"));
+    await open("pump"); await p.waitForTimeout(200);
+    await p.click('.side button[title="Instruments"]'); await p.waitForTimeout(300);
+    await p.click('.ipage .emptypage button:has-text("Add a thermowell")'); await p.waitForTimeout(300);
+    { const l = (await lastOp())?.SetThermowells?.list ?? []; check("Add a thermowell adds a tapered well with example values", l.length === 1 && l[0].shape === "tapered" && l[0].st === 0.22 && l[0].limit === 0.4, JSON.stringify(l[0])); }
+    await p.waitForTimeout(200);
+    { const f = await p.$('.ipage .iprow:has(label:text-is("Velocity")) input'); await f.fill("35"); await f.press("Tab"); await p.waitForTimeout(250); }
+    check("the velocity is sent in SI", Math.abs(((await lastOp())?.SetThermowells?.list?.[0]?.velocity ?? 0) - 35) < 1e-9);
+    await p.selectOption(".ipage select.twnode", "60"); await p.waitForTimeout(250);
+    check("a well can be put at a node", (await lastOp())?.SetThermowells?.list?.[0]?.node === 60);
+    await p.selectOption(".ipage select.twshape", "stepped"); await p.waitForTimeout(250);
+    check("a stepped well asks for its step", !!(await p.$('.ipage .iprow:has(label:text-is("Step from the root"))')));
+    await open("steam"); await p.waitForTimeout(300);
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(500);
+    check("the report has the thermowells", ((await p.textContent("body")) ?? "").includes("Wake frequency and stress check by beam theory"));
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

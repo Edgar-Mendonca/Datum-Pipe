@@ -669,6 +669,8 @@ pub struct Model {
     pub reliefs: Vec<crate::relief::Relief>,
     /// Pressure vessels (0.3.1), checked on their own.
     pub vessels: Vec<crate::vessel::Vessel>,
+    /// Thermowells (0.7.9), in the Instruments workspace: on their own or at a node of the piping.
+    pub thermowells: Vec<crate::thermowell::Thermowell>,
     pub loads: Vec<Load>,
     pub cases: Vec<LoadCase>,
     /// The next id for any item.
@@ -696,6 +698,7 @@ impl Default for Model {
             reliefs: vec![],
             soils: vec![],
             vessels: vec![],
+            thermowells: vec![],
             loads: vec![],
             cases: vec![],
             next: 4,
@@ -946,6 +949,12 @@ impl Model {
         for v in &self.vessels {
             v.check_data()?;
         }
+        for w in &self.thermowells {
+            w.check_data()?;
+            if w.node != 0 && !nodes.contains(&w.node) {
+                return Err(format!("The thermowell {} is at node {}, which is not in the model.", w.name, w.node));
+            }
+        }
         let mut soil_ids = HashSet::new();
         for s in &self.soils {
             if s.id == 0 || !soil_ids.insert(s.id) || !s.valid() {
@@ -1046,7 +1055,7 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
     }
     let mut v = migrate(v)?;
     let mut warn = vec![];
-    let lists = ["nodes", "elements", "pipes", "materials", "conds", "supports", "nozzles", "loads", "cases", "equipment", "flanges", "reliefs", "vessels", "soils"];
+    let lists = ["nodes", "elements", "pipes", "materials", "conds", "supports", "nozzles", "loads", "cases", "equipment", "flanges", "reliefs", "vessels", "soils", "thermowells"];
     let mut keep: Vec<(String, Vec<Value>)> = vec![];
     if let Some(o) = v.as_object_mut() {
         for k in lists {
@@ -1102,6 +1111,7 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
             "reliefs" => m.reliefs = read(a, "relief valves", &mut warn),
             "soils" => m.soils = read(a, "soils", &mut warn),
             "vessels" => m.vessels = read(a, "vessels", &mut warn),
+            "thermowells" => m.thermowells = read(a, "thermowells", &mut warn),
             _ => {}
         }
     }
@@ -1332,6 +1342,16 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         m.settings.rs_dir = [0.0; 3];
     }
     m.settings.modes = m.settings.modes.min(200);
+    let nt = m.thermowells.len();
+    m.thermowells.retain(|w| w.check_data().is_ok());
+    if m.thermowells.len() < nt {
+        warn.push("Thermowells with damaged values were left out.".into());
+    }
+    for w in &mut m.thermowells {
+        if w.node != 0 && !nodes.contains(&w.node) {
+            w.node = 0;
+        }
+    }
     let nv = m.vessels.len();
     m.vessels.retain(|v| v.check_data().is_ok());
     if m.vessels.len() < nv {

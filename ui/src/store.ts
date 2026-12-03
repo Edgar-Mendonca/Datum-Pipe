@@ -25,7 +25,7 @@ darkMq?.addEventListener("change", () => theme() === "auto" && applyTheme());
 export const setTheme = (t: string) => { setThemeRaw(t); applyTheme(); const o = { ...opts(), theme: t }; setOpts(o); invoke("set_options", { opts: o }).catch(() => {}); };
 export const [opts, setOpts] = createSignal<Options>({ autosave: 5, beta: false, theme: "auto", openLast: false, units: "SI", contours: "rainbow", labels: true, deform: 0, paper: "A4", landscape: false, company: "", autoAnalyze: true });
 
-export type View = "model" | "results" | "iso" | "report" | "vessel";
+export type View = "model" | "results" | "iso" | "report" | "vessel" | "instruments";
 export const [view, setView] = createSignal<View>("model");
 export const [backstage, setBackstage] = createSignal<string | null>("home");
 export const [tab, setTab] = createSignal("home");

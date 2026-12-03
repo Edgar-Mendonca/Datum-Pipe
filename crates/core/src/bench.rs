@@ -9,7 +9,7 @@
 //! thermal growth, a steam turbine's nozzle criteria with its nozzle loads by statics, a
 //! flange's equivalent pressure, a relief valve's thrust at an open end, a cantilever from a
 //! flexible nozzle (springs in series), an expansion joint's rates and pressure thrust, wind that changes with height in both
-//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, and the sustained case with the operating support states. `run()` gives the rows of Help › Verification; the test fails on any row
+//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, and a thermowell's frequencies and stresses. `run()` gives the rows of Help › Verification; the test fails on any row
 //! over its tolerance, so the report is always true for the version that runs it.
 
 use crate::doc::{Item, Op};
@@ -1088,6 +1088,66 @@ pub fn run() -> Vec<Check> {
         let worst = |r: &Results, c: &str| case(r, c).stresses.iter().map(|s| s.stress).fold(0.0, f64::max);
         out.push(row(43, name, "SUS-OPE1: worst sustained stress", "stress", worst(&bare, "SUS"), worst(&r, "SUS-OPE1"), 1e-9, "The sustained case without the rest"));
         out.push(row(43, name, "SUS-OPE1 balances", "ratio", 0.0, case(&r, "SUS-OPE1").imbalance, 1e-9, "Statics: Σ reactions + Σ loads = 0"));
+    }
+    // 44. Thermowells (0.7.9), against beam theory and the Strouhal relation: a straight hollow
+    // well's natural frequency (the clamped-free beam, λ = 1.8751); with a sensor at the tip
+    // (1 + cos λ cosh λ + μ λ (cos λ sinh λ − sin λ cosh λ) = 0, μ = M / m L); on a flexible
+    // mounting (a rotational spring k at the root: the 3 × 3 determinant of the free end's
+    // conditions and EI w″(0) = k w′(0)); wetted (the frequency falls by √(m / (m + Ca ρ π D²/4)));
+    // the shedding frequency St V / B; the steady drag stress at the root (straight with a shielded
+    // length s: M = q Cd D (L² − s²) / 2; tapered: M = q Cd (A L²/2 + (B − A) L²/3)); the cyclic lift
+    // stress with its dynamic factor; and Lamé's hoop stress 2 P D² / (D² − d²).
+    {
+        use crate::thermowell::{check, natural_frequency, Thermowell, WellShape};
+        let pi = std::f64::consts::PI;
+        let name = "Thermowell: frequencies and stresses";
+        let base = Thermowell { name: "TW".into(), shape: WellShape::Straight, length: 0.2, root: 0.025, tip: 0.025, bore: 0.0066, shield: 0.0, e: 186e9, rho_m: 8000.0, rho_f: 0.0, velocity: 10.0, visc: 1e-3, sensor: 0.0, mount_k: 0.0, ..Default::default() };
+        let (l, d, bo) = (0.2f64, 0.025f64, 0.0066f64);
+        let i = pi / 64.0 * (d.powi(4) - bo.powi(4));
+        let mpl = 8000.0 * pi / 4.0 * (d * d - bo * bo);
+        let f_of = |lam: f64| lam * lam / (2.0 * pi * l * l) * (186e9 * i / mpl).sqrt();
+        // The first root of g on (0.05, 1.876] by bisection after a scan for the sign change.
+        let root = |g: &dyn Fn(f64) -> f64| -> f64 {
+            let (mut a, mut b) = (0.05, 0.05);
+            while b < 1.876 && g(a).signum() == g(b + 0.01).signum() {
+                b += 0.01;
+                a = b;
+            }
+            let (mut lo, mut hi) = (a, b + 0.01);
+            for _ in 0..200 {
+                let mid = 0.5 * (lo + hi);
+                if g(lo).signum() == g(mid).signum() { lo = mid } else { hi = mid }
+            }
+            0.5 * (lo + hi)
+        };
+        out.push(row(44, name, "Straight well, rigid mounting: natural frequency", "freq", f_of(1.875_104_068_711_96), natural_frequency(&base, 0.0), 1e-6, "Clamped-free beam: f = λ² / (2π L²) √(EI / m), λ = 1.8751"));
+        let mu = 0.15 / (mpl * l);
+        let lam = root(&|x: f64| 1.0 + x.cos() * x.cosh() + mu * x * (x.cos() * x.sinh() - x.sin() * x.cosh()));
+        out.push(row(44, name, "With a 0.15 kg sensor at the tip", "freq", f_of(lam), natural_frequency(&Thermowell { sensor: 0.15, ..base.clone() }, 0.0), 1e-6, "1 + cos λ cosh λ + μ λ (cos λ sinh λ − sin λ cosh λ) = 0"));
+        let kap = 2.0;
+        let k = kap * 186e9 * i / l;
+        let det = |x: f64| {
+            let r = [[-2.0 * x / kap, -1.0, -1.0], [-x.cos() - x.cosh(), -x.sin(), x.sinh()], [x.sin() - x.sinh(), -x.cos(), x.cosh()]];
+            r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1]) - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0]) + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0])
+        };
+        out.push(row(44, name, "On a flexible mounting (k = 2 EI / L)", "freq", f_of(root(&det)), natural_frequency(&Thermowell { mount_k: k, ..base.clone() }, 0.0), 1e-6, "The free end's conditions with EI w″(0) = k w′(0): a 3 × 3 determinant"));
+        let ma = 1000.0 * pi * d * d / 4.0;
+        out.push(row(44, name, "Wetted by water (Ca 1)", "freq", f_of(1.875_104_068_711_96) * (mpl / (mpl + ma)).sqrt(), natural_frequency(&base, 1000.0), 1e-6, "f √(m / (m + Ca ρ π D²/4))"));
+        let wet = Thermowell { rho_f: 1000.0, shield: 0.05, ..base.clone() };
+        let c = check(&wet);
+        out.push(row(44, name, "Vortex shedding frequency, 10 m/s on 25 mm", "freq", 0.22 * 10.0 / d, c.fs, 1e-12, "f_s = St V / B, St 0.22"));
+        let q = 0.5 * 1000.0 * 100.0;
+        let m_root = q * 1.4 * d * (l * l - 0.05 * 0.05) / 2.0;
+        out.push(row(44, name, "Steady drag stress at the root, 50 mm shielded", "stress", m_root * d / 2.0 / i, c.steady_root, 1e-6, "M = q Cd D (L² − s²) / 2; σ = M c / I"));
+        let r = c.fs / c.fn_;
+        let f_amp = 1.0 / ((1.0 - r * r).powi(2) + (2.0 * 0.0005 * r).powi(2)).sqrt();
+        out.push(row(44, name, "Cyclic lift stress with its dynamic factor", "stress", q * 1.0 * d * (l * l - 0.05 * 0.05) / 2.0 * d / 2.0 / i * f_amp, c.cyclic_lift, 1e-6, "Cl in place of Cd, times 1 / √((1 − r²)² + (2ζr)²)"));
+        let tap = Thermowell { shape: WellShape::Tapered, root: 0.032, tip: 0.022, rho_f: 1000.0, ..base.clone() };
+        let ir = pi / 64.0 * (0.032f64.powi(4) - bo.powi(4));
+        let mt = q * 1.4 * (0.032 * l * l / 2.0 + (0.022 - 0.032) * l * l / 3.0);
+        out.push(row(44, name, "Tapered well: steady drag stress at the root", "stress", mt * 0.032 / 2.0 / ir, check(&tap).steady_root, 1e-6, "M = q Cd (A L²/2 + (B − A) L²/3)"));
+        let p = 20e5;
+        out.push(row(44, name, "Hoop stress from 20 bar outside", "stress", 2.0 * p * d * d / (d * d - bo * bo), check(&Thermowell { pressure: p, ..base.clone() }).hoop, 1e-12, "Lamé at the bore: 2 P D² / (D² − d²)"));
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {

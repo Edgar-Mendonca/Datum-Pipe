@@ -303,6 +303,8 @@ pub const QUANTITIES: &[(&str, &str, &str, &str)] = &[
     ("mflow", "mass flows", "kg/s", "lb/h"),
     ("area", "flow areas", "mm^2", "in^2"),
     ("speed", "velocities", "m/s", "ft/s"),
+    ("visc", "viscosities", "cP", "cP"),
+    ("freq", "frequencies", "Hz", "Hz"),
     ("vol", "volumes", "m^3", "ft^3"),
     ("uweight", "soil unit weights", "kN/m^3", "lbf/ft^3"),
 ];

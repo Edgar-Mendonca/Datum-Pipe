@@ -9,7 +9,7 @@
 //! thermal growth, a steam turbine's nozzle criteria with its nozzle loads by statics, a
 //! flange's equivalent pressure, a relief valve's thrust at an open end, a cantilever from a
 //! flexible nozzle (springs in series), an expansion joint's rates and pressure thrust, wind that changes with height in both
-//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, and a spring hanger sized over two of them. `run()` gives the rows of Help › Verification; the test fails on any row
+//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, a spring hanger sized over two of them, and metric sizes. `run()` gives the rows of Help › Verification; the test fails on any row
 //! over its tolerance, so the report is always true for the version that runs it.
 
 use crate::doc::{Item, Op};
@@ -1212,6 +1212,37 @@ pub fn run() -> Vec<Check> {
         d.apply(Op::Set { item: Item::Element(e) }).unwrap();
         let rc = analyze(&d.m).unwrap();
         out.push(row(46, name, "With a 5 mm cold spring in the riser: travel in case 1", "disp", d1, rc.hangers[0].travel, TOL, "From the installed state (the cold spring pulled in): the free growth"));
+    }
+    // 47. Metric sizes (0.7.12): a 3 m cantilever of DN 65 Sch 40 (76.1 mm outside, the 2-1/2"
+    // schedule's 5.16 mm wall) with 2 kN at its tip, by beam theory on that section; a DN 150
+    // long-radius bend's radius 1.5 × 6" = 228.6 mm (as the metric 3D elbow); and the .pcf export's
+    // bore, the DN.
+    {
+        let mut d = table("DN 65", &[(10, 20, 1.0, 0.0, 0.0), (20, 30, 1.0, 0.0, 0.0), (30, 40, 1.0, 0.0, 0.0)]);
+        let mut st = d.m.settings.clone();
+        st.g = 0.0;
+        d.apply(Op::SetSettings { s: st, units: "SI".into() }).unwrap();
+        let p = Pipe::std(d.m.pipes[0].id, "DN65", "40");
+        d.apply(Op::Set { item: Item::Pipe(p) }).unwrap();
+        anchor(&mut d, 10);
+        add(&mut d, Item::Load(Load { node: 40, f: [0.0, -2e3, 0.0], m: [0.0; 3], ..Default::default() }));
+        let h = hand(&d.m);
+        let r = analyze(&d.m).unwrap();
+        let (od, t) = (0.0761f64, 0.203 * 0.0254);
+        let pi = std::f64::consts::PI;
+        let (i, a) = (pi / 64.0 * (od.powi(4) - (od - 2.0 * t).powi(4)), pi / 4.0 * (od * od - (od - 2.0 * t).powi(2)));
+        let name = "Metric sizes: DN 65 and DN 150";
+        out.push(row(47, name, "DN 65 Sch 40 cantilever: tip deflection under 2 kN", "disp", -(2e3 * 27.0 / (3.0 * h.e * i) + 2e3 * 3.0 / (crate::elements::KAPPA * h.g * a)), disp(&r, "OPE1", 40)[1], TOL, "Beam theory on 76.1 × 5.16 mm: PL³/3EI + PL/κGA"));
+        let mut d2 = table("DN 150 bend", &[(10, 20, 2.0, 0.0, 0.0), (20, 30, 0.0, 0.0, 2.0)]);
+        let p = Pipe::std(d2.m.pipes[0].id, "DN150", "40");
+        d2.apply(Op::Set { item: Item::Pipe(p) }).unwrap();
+        let mut e = d2.m.elements.iter().find(|e| e.to == 20).expect("bend").clone();
+        e.comp = Comp::Bend { bend: BendKind::Long, r: 0.0 };
+        d2.apply(Op::Set { item: Item::Element(e) }).unwrap();
+        let rb = crate::geom::Geom::build(&d2.m).ok().and_then(|g| g.segs.iter().find_map(|s| match s.shape { crate::geom::Shape::Arc { r, .. } => Some(r), _ => None })).unwrap_or(f64::NAN);
+        out.push(row(47, name, "DN 150 long-radius bend: radius", "len", 1.5 * 6.0 * 0.0254, rb, 1e-12, "1.5 × the inch size of DN 150 (6\")"));
+        let pcf = crate::export::pcf(&d2.m).unwrap_or_default();
+        out.push(row(47, name, "The .pcf file gives DN 150's bore as 150", "ratio", 1.0, if pcf.lines().any(|l| l.trim().starts_with("END-POINT") && l.trim().ends_with(" 150")) { 1.0 } else { 0.0 }, 0.0, "The DN is the bore of a metric line"));
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {

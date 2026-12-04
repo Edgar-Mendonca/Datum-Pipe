@@ -36,7 +36,7 @@ fn main() {
         "thermowells": wells,
         "verification": bench::run(),
         "unit_table": (units::shown(false), units::shown(true), units::typed()),
-        "library": { "sizes": library::sizes(), "materials": library::materials(), "source": library::SIZE_SOURCE, "springs": datum_core::model::typical_springs() },
+        "library": { "sizes": library::sizes(), "dn": library::dn_sizes(), "dn_source": library::DN_SOURCE, "materials": library::materials(), "source": library::SIZE_SOURCE, "springs": datum_core::model::typical_springs() },
     });
     println!("{}", serde_json::to_string(&fix).unwrap());
 }

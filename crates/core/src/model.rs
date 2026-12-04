@@ -198,7 +198,8 @@ impl Pipe {
     /// A library size, without insulation and empty.
     pub fn std(id: u32, nps: &str, sched: &str) -> Pipe {
         let (od, wall) = crate::library::pipe(nps, sched).unwrap_or((0.168_275, 0.007_112));
-        Pipe { id, name: format!("{nps}\" Sch {sched}"), nps: nps.into(), sched: sched.into(), od, wall, corrosion: 0.0, mill: 0.125, ins_t: 0.0, ins_rho: 0.0, clad_t: 0.0, clad_rho: 0.0, fluid_rho: 0.0 }
+        let name = match crate::library::parse_dn(nps) { Some(dn) => format!("DN {dn} Sch {sched}"), None => format!("{nps}\" Sch {sched}") };
+        Pipe { id, name, nps: nps.into(), sched: sched.into(), od, wall, corrosion: 0.0, mill: 0.125, ins_t: 0.0, ins_rho: 0.0, clad_t: 0.0, clad_rho: 0.0, fluid_rho: 0.0 }
     }
 }
 

@@ -51,16 +51,31 @@ export const pipes = (focus?: number) => openDialog(() => {
   const [L] = createResource(library);
   const put = (x: Partial<Pipe>) => { const p = list().find(y => y.id === cur()); if (p) act({ Set: { item: { Pipe: { ...p, ...x } } } }); };
   const add = async () => { const p = list().find(y => y.id === cur()) ?? list()[0]; const o = await act({ Add: { item: { Pipe: { ...p, id: 0, name: `${p.name} (copy)` } }, after: null } }); if (o?.created.length) setCur(o.created[0]); };
-  const pick = (nps: string, sched: string) => { const s = L()?.sizes.find(z => z.nps === nps); const w = s?.schedules.find(z => z[0] === sched) ?? s?.schedules.find(z => z[0] === "STD"); if (s && w) put({ nps, sched: w[0], od: s.od, wall: w[1], name: `${nps}" Sch ${w[0]}` }); };
+  // A metric size (0.7.12) is "DN100": its own outside diameter, its inch size's schedules, or your
+  // own wall ("DN 100 × 6.3"); an inch size as before.
+  const dnOf = (nps: string) => /^DN\s*\d+$/i.test(nps) ? L()?.dn?.find(z => z.dn === +nps.replace(/\D/g, "")) : undefined;
+  const schedulesOf = (nps: string) => dnOf(nps)?.schedules ?? L()?.sizes.find(s => s.nps === nps)?.schedules ?? [];
+  const dnName = (dn: number, sched: string, wall: number) => sched ? `DN ${dn} Sch ${sched}` : `DN ${dn} × ${num(wall * 1000, 3)}`;
+  const pick = (nps: string, sched: string) => {
+    const d = dnOf(nps);
+    if (d) {
+      const w = d.schedules.find(z => z[0] === sched) ?? (sched === "" ? undefined : d.schedules.find(z => z[0] === "STD"));
+      const now = list().find(y => y.id === cur()), wall = w ? w[1] : now?.wall ?? d.schedules[0][1];
+      return put({ nps: `DN${d.dn}`, sched: w ? w[0] : "", od: d.od, wall, name: dnName(d.dn, w ? w[0] : "", wall) });
+    }
+    const s = L()?.sizes.find(z => z.nps === nps); const w = s?.schedules.find(z => z[0] === sched) ?? s?.schedules.find(z => z[0] === "STD"); if (s && w) put({ nps, sched: w[0], od: s.od, wall: w[1], name: `${nps}" Sch ${w[0]}` });
+  };
   return (
     <Dialog title="Pipes" wide help="pipes">
       <Manager list={list} cur={cur} setCur={setCur} add={add} del={() => act({ Delete: { ids: [cur()] } }).then(o => o && setCur(list()[0]?.id ?? 0))} used={usedBy("pipe")}
-        extra={<p class="muted small">{L()?.source}.</p>}>{p => <>
+        extra={<p class="muted small">{L()?.source}. {L()?.dn_source}.</p>}>{p => <>
         <T l="Name" v={p.name} set={name => put({ name })} />
         <div class="iprow"><label>Nominal size and schedule</label><span class="inline">
-          <select onChange={e => pick(e.currentTarget.value, p.sched || "STD")}><option value="" selected={!p.nps}>Own size</option><For each={L()?.sizes ?? []}>{s => <option value={s.nps} selected={s.nps === p.nps}>{s.nps}"</option>}</For></select>
-          <select disabled={!p.nps} onChange={e => pick(p.nps, e.currentTarget.value)}><For each={L()?.sizes.find(s => s.nps === p.nps)?.schedules ?? []}>{s => <option value={s[0]} selected={s[0] === p.sched}>Sch {s[0]} · {num(toU("len", s[1]), 4)} {unit("len")}</option>}</For></select></span></div>
-        <div class="two"><F l="Outside diameter" q="len" v={p.od} set={od => put({ od, nps: "", sched: "" })} /><F l="Nominal wall" q="len" v={p.wall} set={wall => put({ wall, nps: "", sched: "" })} /></div>
+          <select class="psize" onChange={e => pick(e.currentTarget.value, p.sched || "STD")}><option value="" selected={!p.nps}>Own size</option>
+            <optgroup label="Inch (NPS)"><For each={L()?.sizes ?? []}>{s => <option value={s.nps} selected={s.nps === p.nps}>{s.nps}"</option>}</For></optgroup>
+            <optgroup label="Metric (DN)"><For each={L()?.dn ?? []}>{s => <option value={`DN${s.dn}`} selected={`DN${s.dn}` === p.nps.replace(/\s/g, "").toUpperCase()}>DN {s.dn} · {num(toU("len", s.od), 4)}</option>}</For></optgroup></select>
+          <select class="psched" disabled={!p.nps} onChange={e => pick(p.nps, e.currentTarget.value)}><Show when={dnOf(p.nps)}><option value="" selected={!p.sched}>Own wall</option></Show><For each={schedulesOf(p.nps)}>{s => <option value={s[0]} selected={s[0] === p.sched}>Sch {s[0]} · {num(toU("len", s[1]), 4)} {unit("len")}</option>}</For></select></span></div>
+        <div class="two"><F l="Outside diameter" q="len" v={p.od} set={od => put({ od, nps: "", sched: "" })} /><F l="Nominal wall" q="len" v={p.wall} set={wall => { const d = dnOf(p.nps); return d ? put({ wall, sched: "", name: dnName(d.dn, "", wall) }) : put({ wall, nps: "", sched: "" }); }} /></div>
         <div class="two"><F l="Corrosion allowance" q="len" v={p.corrosion} set={corrosion => put({ corrosion })} />
           <div class="iprow"><label>Mill tolerance<span class="unit">%</span></label><input class="mono" value={num(p.mill * 100, 4)} onChange={numIn(v => put({ mill: v / 100 }), () => num(p.mill * 100, 4))} /></div></div>
         <div class="two"><F l="Insulation thickness" q="len" v={p.ins_t} set={ins_t => put({ ins_t })} /><F l="Insulation density" q="density" v={p.ins_rho} set={ins_rho => put({ ins_rho })} /></div>

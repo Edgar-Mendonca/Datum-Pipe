@@ -57,6 +57,9 @@ pub fn pcf(m: &Model) -> Result<String, String> {
     let g = Geom::build(m)?;
     let bore = |pipe: u32| -> String {
         let Some(p) = m.pipe(pipe) else { return "0".into() };
+        if let Some(dn) = crate::library::parse_dn(&p.nps) {
+            return format!("{dn}");
+        }
         match NPS_MM.iter().find(|x| x.0 == p.nps) {
             Some(x) => format!("{}", x.1),
             None => format!("{:.1}", p.od * 1000.0),

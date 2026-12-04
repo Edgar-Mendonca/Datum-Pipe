@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.12 — 2026-12-04
+
+Metric pipe sizes.
+
+**DN 15 to DN 600.** Pipes › size has the metric sizes after the inch ones, with the metric outside diameters of steel tube (ISO 4200 and EN 10220, series 1): DN 65 is 76.1 mm where 2½" is 73.0, DN 150 is 168.3 mm, DN 450 is 457.0. The wall is a schedule of the inch size of the same DN ("DN 100 Sch 40", as metric pipe is often ordered) or your own ("DN 100 × 6.3"): type it, and the pipe keeps its DN. The metric standards' own wall series are not reproduced.
+
+**Everywhere a size is used.** A DN size's long-radius bend is 1.5 times its inch size (DN 150: 228.6 mm, as the metric 3D elbow); the turbine and compressor nozzle criteria take its inch size; the .pcf file gives its bore as the DN.
+
+**In the examples.** The buried hot water line is DN 200 Sch 40.
+
+**Verified.** Benchmark 47: a DN 65 Sch 40 cantilever by beam theory on the 76.1 mm section, a DN 150 long-radius bend's radius, and the .pcf bore. Engine tests for the sizes, their walls and names.
+
+**Checked.** Five new window checks; the real app.
+
 ## 0.7.11 — 2026-12-04
 
 Spring hangers sized over every operating case.

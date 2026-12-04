@@ -42,6 +42,7 @@ const shots = process.env.SHOTS;
             if (a.op.SetReliefs) nx.m.reliefs = a.op.SetReliefs.list;
             if (a.op.SetVessels) nx.m.vessels = a.op.SetVessels.list;
             if (a.op.SetThermowells) nx.m.thermowells = a.op.SetThermowells.list;
+            if (a.op.Set?.item?.Pipe) nx.m.pipes = nx.m.pipes.map(q => q.id === a.op.Set.item.Pipe.id ? a.op.Set.item.Pipe : q);
             if (a.op.SetCases) nx.m.cases = a.op.SetCases.cases.map((c, i) => ({ ...c, id: c.id || 8000 + i }));
             window.__cur = nx; return nx;
           }
@@ -570,7 +571,7 @@ const shots = process.env.SHOTS;
   { const t = (await p.textContent(".legend3d")) ?? "";
     check("colour by buried lists the soil and above ground", t.includes("Buried in Medium dense sand") && t.includes("Above ground"), t); }
   await p.selectOption(".ctxbar .cbpick", "size"); await p.waitForTimeout(250);
-  check("colour by pipe size names the size", ((await p.textContent(".legend3d")) ?? "").includes('8" Sch 40'));
+  check("colour by pipe size names the size", ((await p.textContent(".legend3d")) ?? "").includes('DN 200 Sch 40'));
   await p.keyboard.press("F5"); await p.waitForTimeout(400);
   await p.selectOption(".ctxbar .cbpick", "ratio"); await p.waitForTimeout(250);
   check("results keep the theme's light ground (0.7.1: the view went dark by itself)", !(await p.$eval(".v3d", e => e.classList.contains("dark"))));
@@ -869,6 +870,23 @@ const shots = process.env.SHOTS;
     check("the case that governs the variation is marked (case 2, the settlement)", h.governs === 2 && cells[1][1] === true && cells[0][1] === false, JSON.stringify([h.governs, cells]));
     check("each case's load is the cold load less k times its travel", h.cases.every(c => Math.abs(c.load - (h.cold - h.k * c.travel)) < 1e-6 * h.cold));
     await p.click('.side button[title="Route"]').catch(() => {}); await p.waitForTimeout(200); }
+
+  // 0.7.12: metric sizes in the Pipes dialog.
+  { await open("pump"); await p.waitForTimeout(200);
+    await p.click('.tabs > button:text-is("Properties")'); await p.waitForTimeout(100);
+    await p.click('.ribbon button[title="Pipes"]'); await p.waitForTimeout(300);
+    const groups = await p.$$eval(".dlg select.psize optgroup", gs => gs.map(g => [g.label, g.children.length]));
+    check("the size list has the inch sizes and the 21 metric ones", JSON.stringify(groups) === JSON.stringify([["Inch (NPS)", 21], ["Metric (DN)", 21]]), JSON.stringify(groups));
+    await p.selectOption(".dlg select.psize", "DN65"); await p.waitForTimeout(250);
+    { const q = (await lastOp())?.Set?.item?.Pipe; check("DN 65 is 76.1 mm with its inch size's Sch 40 wall", q?.nps === "DN65" && Math.abs(q.od - 0.0761) < 1e-12 && q.sched === "40" && Math.abs(q.wall - 0.203 * 0.0254) < 1e-12 && q.name === "DN 65 Sch 40", JSON.stringify(q)); }
+    await p.waitForTimeout(150);
+    check("a metric size offers your own wall with its schedules", (await p.$$eval(".dlg select.psched option", os => os.map(o => o.textContent))).some(t => t === "Own wall"));
+    await p.selectOption(".dlg select.psched", ""); await p.waitForTimeout(250);
+    { const q = (await lastOp())?.Set?.item?.Pipe; check("own wall keeps DN 65", q?.nps === "DN65" && q.sched === "" && q.name.startsWith("DN 65 × "), JSON.stringify(q)); }
+    await p.waitForTimeout(150);
+    { const f = await p.$('.dlg .iprow:has(label:text-is("Nominal wall")) input'); await f.fill("6.3"); await f.press("Tab"); await p.waitForTimeout(250); }
+    { const q = (await lastOp())?.Set?.item?.Pipe; check("a wall typed for a metric size keeps it: DN 65 × 6.3", q?.nps === "DN65" && Math.abs(q.wall - 0.0063) < 1e-12 && q.name === "DN 65 × 6.3", JSON.stringify(q)); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

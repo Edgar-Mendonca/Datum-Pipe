@@ -77,7 +77,9 @@ export interface Check { bench: number; name: string; quantity: string; q: strin
 export interface Example { id: string; name: string; what: string }
 export interface Size { nps: string; od: number; schedules: [string, number][] }
 export interface LibMaterial { id: string; name: string; family: string; rho: number; nu: number; e: [number, number][]; alpha: [number, number][]; allow: [number, number][]; sy: number; su: number; source: string }
-export interface Library { sizes: Size[]; materials: LibMaterial[]; source: string; springs: SpringSize[] }
+/** A metric size (0.7.12): DN, outside diameter (m), its inch size and that size's schedules. */
+export interface DnSize { dn: number; od: number; nps: string; schedules: [string, number][] }
+export interface Library { sizes: Size[]; dn?: DnSize[]; dn_source?: string; materials: LibMaterial[]; source: string; springs: SpringSize[] }
 export interface SpringSize { name: string; k: number; min: number; max: number }
 export interface HangerDesign { support: number; node: number; hot: number; travel: number; cases?: { case: number; travel: number; load: number }[]; governs?: number; size: string; k: number; cold: number; variability: number; range: [number, number] }
 export interface Shown { q: string; label: string; factor: number; offset: number; dim?: number[] }

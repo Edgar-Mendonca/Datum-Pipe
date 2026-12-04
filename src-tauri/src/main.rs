@@ -164,6 +164,8 @@ async fn verification() -> R<Vec<bench::Check>> {
 #[derive(Serialize)]
 struct Library {
     sizes: Vec<library::Size>,
+    dn: Vec<library::DnSize>,
+    dn_source: &'static str,
     materials: Vec<library::LibMaterial>,
     source: &'static str,
     springs: Vec<datum_core::model::SpringSize>,
@@ -172,7 +174,7 @@ struct Library {
 /// The pipe sizes and schedules, and the materials library.
 #[tauri::command]
 fn library() -> Library {
-    Library { sizes: library::sizes(), materials: library::materials(), source: library::SIZE_SOURCE, springs: datum_core::model::typical_springs() }
+    Library { sizes: library::sizes(), dn: library::dn_sizes(), dn_source: library::DN_SOURCE, materials: library::materials(), source: library::SIZE_SOURCE, springs: datum_core::model::typical_springs() }
 }
 
 /// How every quantity is shown in SI and US units (from the engine's unit table).

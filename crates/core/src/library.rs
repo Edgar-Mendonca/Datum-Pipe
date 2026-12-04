@@ -52,16 +52,69 @@ pub fn sizes() -> Vec<Size> {
     SIZES.iter().map(|(nps, od, s)| Size { nps, od: od * IN, schedules: s.iter().map(|(k, t)| (*k, t * IN)).collect() }).collect()
 }
 
-/// Outside diameter and wall (m) of a nominal size and schedule, e.g. ("6", "40").
+/// Outside diameter and wall (m) of a nominal size and schedule, e.g. ("6", "40"); a metric size
+/// ("DN100", 0.7.12) has its own outside diameter and the inch size's schedule walls.
 pub fn pipe(nps: &str, sched: &str) -> Option<(f64, f64)> {
+    if let Some(dn) = parse_dn(nps) {
+        let (_, od, inch) = DN.iter().find(|r| r.0 == dn)?;
+        let (_, _, s) = SIZES.iter().find(|r| r.0 == *inch)?;
+        let (_, t) = s.iter().find(|x| x.0.eq_ignore_ascii_case(sched))?;
+        return Some((od / 1000.0, t * IN));
+    }
     let (_, od, s) = SIZES.iter().find(|r| r.0 == nps)?;
     let (_, t) = s.iter().find(|x| x.0.eq_ignore_ascii_case(sched))?;
     Some((od * IN, t * IN))
 }
 
+// ---------------------------------------------------------------- metric sizes (0.7.12)
+
+/// The metric nominal sizes: DN, the outside diameter (mm) of the international series of steel
+/// tube (ISO 4200 and EN 10220, series 1), and the inch size of the same DN, whose schedules give
+/// the walls offered (as "DN 100 Sch 40" is ordered). Your own wall can be typed instead: the
+/// metric standards' wall series are not reproduced here.
+#[rustfmt::skip]
+const DN: &[(u32, f64, &str)] = &[
+    (15, 21.3, "1/2"), (20, 26.9, "3/4"), (25, 33.7, "1"), (32, 42.4, "1-1/4"), (40, 48.3, "1-1/2"), (50, 60.3, "2"), (65, 76.1, "2-1/2"),
+    (80, 88.9, "3"), (90, 101.6, "3-1/2"), (100, 114.3, "4"), (125, 139.7, "5"), (150, 168.3, "6"), (200, 219.1, "8"), (250, 273.0, "10"),
+    (300, 323.9, "12"), (350, 355.6, "14"), (400, 406.4, "16"), (450, 457.0, "18"), (500, 508.0, "20"), (550, 559.0, "22"), (600, 610.0, "24"),
+];
+
+pub const DN_SOURCE: &str = "Metric outside diameters of steel tube (ISO 4200 and EN 10220, series 1); the walls offered are the schedules of the inch size of the same DN, or your own";
+
+/// "DN100", "DN 100" or "dn100" → 100.
+pub fn parse_dn(s: &str) -> Option<u32> {
+    let t = s.trim();
+    let rest = t.strip_prefix("DN").or_else(|| t.strip_prefix("dn"))?;
+    rest.trim().parse().ok()
+}
+
+/// The inch size of a metric one ("DN100" → "4"), for its schedules, bend radii and the inch-based
+/// criteria; an inch size is itself.
+pub fn inch_size(nps: &str) -> Option<&'static str> {
+    match parse_dn(nps) {
+        Some(dn) => DN.iter().find(|r| r.0 == dn).map(|r| r.2),
+        None => SIZES.iter().find(|r| r.0 == nps).map(|r| r.0),
+    }
+}
+
+/// One metric size: its DN, outside diameter (m), inch size, and the schedules of that size (m).
+#[derive(Clone, Debug, Serialize)]
+pub struct DnSize {
+    pub dn: u32,
+    pub od: f64,
+    pub nps: &'static str,
+    pub schedules: Vec<(&'static str, f64)>,
+}
+
+pub fn dn_sizes() -> Vec<DnSize> {
+    DN.iter().map(|(dn, od, inch)| DnSize { dn: *dn, od: od / 1000.0, nps: inch, schedules: SIZES.iter().find(|r| r.0 == *inch).map_or(vec![], |r| r.2.iter().map(|(k, t)| (*k, t * IN)).collect()) }).collect()
+}
+
 /// The nominal size as a number of inches ("1-1/2" → 1.5), for bend radii (1.5 × NPS for a
-/// long-radius elbow).
+/// long-radius elbow); a metric size by its inch size (DN 100 → 4, so its long-radius elbow is
+/// 152.4 mm, as the metric 3D elbow is).
 pub fn nps_inches(nps: &str) -> Option<f64> {
+    let nps = inch_size(nps).unwrap_or(nps);
     let frac = |s: &str| -> Option<f64> {
         match s.split_once('/') {
             Some((a, b)) => Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?),
@@ -197,6 +250,21 @@ pub fn interp(t: &[[f64; 2]], x: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metric_sizes() {
+        let d = dn_sizes();
+        assert_eq!(d.len(), 21);
+        // DN 65 is 76.1 mm (its inch size 2-1/2" is 73.0 mm); DN 100 Sch 40 has the 4" Sch 40 wall.
+        assert_eq!(pipe("DN65", "40"), Some((0.0761, 0.203 * IN)));
+        assert_eq!(pipe("DN 100", "40").map(|x| x.1), pipe("4", "40").map(|x| x.1));
+        assert_eq!(pipe("DN100", "40").map(|x| x.0), Some(0.1143));
+        assert!(pipe("DN100", "XXX").is_none() && pipe("DN99", "40").is_none());
+        assert_eq!((parse_dn("dn 150"), parse_dn("6"), inch_size("DN150"), nps_inches("DN150")), (Some(150), None, Some("6"), Some(6.0)));
+        assert_eq!(crate::model::Pipe::std(1, "DN100", "40").name, "DN 100 Sch 40");
+        // Every DN has an inch size with schedules, and the diameters grow.
+        assert!(d.iter().all(|x| !x.schedules.is_empty()) && d.windows(2).all(|w| w[1].od > w[0].od && w[1].dn > w[0].dn));
+    }
 
     #[test]
     fn sizes_schedules_and_materials() {

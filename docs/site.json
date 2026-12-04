@@ -535,11 +535,18 @@
       ]
     },
     {
+      "v": "0.7.12",
+      "title": "Metric pipe sizes",
+      "when": "Done",
+      "items": [
+        "DN 15 to DN 600 with the metric outside diameters; a schedule or your own wall"
+      ]
+    },
+    {
       "v": "0.8",
       "title": "More options",
       "when": "Next",
       "items": [
-        "Pipe sizes to other national standards",
         "Jacketed pipe",
         "Broken into small 0.x.y steps before it starts"
       ]

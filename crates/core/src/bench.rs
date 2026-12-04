@@ -9,7 +9,7 @@
 //! thermal growth, a steam turbine's nozzle criteria with its nozzle loads by statics, a
 //! flange's equivalent pressure, a relief valve's thrust at an open end, a cantilever from a
 //! flexible nozzle (springs in series), an expansion joint's rates and pressure thrust, wind that changes with height in both
-//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, and up to nine operating cases. `run()` gives the rows of Help › Verification; the test fails on any row
+//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, and a spring hanger sized over two of them. `run()` gives the rows of Help › Verification; the test fails on any row
 //! over its tolerance, so the report is always true for the version that runs it.
 
 use crate::doc::{Item, Op};
@@ -1173,6 +1173,45 @@ pub fn run() -> Vec<Check> {
         out.push(row(45, name, "EXP4–9, the hottest to the coldest: end force along X", "force", frame(STRAIN_200 - st(-20.0))[0], reaction(&r, "EXP4–9", 30)[0], TOL, "The hand method for the difference of the two strains"));
         let exps: Vec<&str> = r.cases.iter().filter(|c| c.kind == crate::model::CaseKind::Exp).map(|c| c.name.as_str()).collect();
         out.push(row(45, name, "The ranges: EXP1, EXP4, EXP5, EXP9 and EXP4–9", "ratio", 1.0, if exps == ["EXP1", "EXP4", "EXP5", "EXP9", "EXP4–9"] { 1.0 } else { 0.0 }, 0.0, "Each case's own range, and the hottest to the coldest"));
+    }
+    // 46. A spring hanger over two operating cases (0.7.11): benchmark 18's riser and run with case
+    // 2 at 100 °C. Its travel is the riser's free growth at 100 °C; the spring chosen must fit both
+    // cases; in case 2 the spring, set to C = H + k Δ₁, pushes the line by k (Δ₁ − Δ₂) against the
+    // frame's flexibility f at 30 (the run's bending 6³/3EI, the riser's turn 6²·4/EI, its shortening
+    // 4/EA and the run's shear 6/κGA), so it carries L₂ = H + k (Δ₁ − Δ₂) / (1 + k f).
+    {
+        let mut d = table("Hanger, two cases", &[(10, 20, 0.0, 4.0, 0.0), (20, 30, 6.0, 0.0, 0.0)]);
+        let mut st = d.m.settings.clone();
+        st.g = 0.0;
+        d.apply(Op::SetSettings { s: st, units: "SI".into() }).unwrap();
+        let mut c = d.m.conds[0].clone();
+        c.t[0] = K0 + 200.0;
+        c.t[1] = K0 + 100.0;
+        d.apply(Op::Set { item: Item::Cond(c) }).unwrap();
+        anchor(&mut d, 10);
+        add(&mut d, Item::Support(Support { node: 30, kind: SupKind::Hanger { k: 0.0, cold: 0.0 }, ..Default::default() }));
+        add(&mut d, Item::Load(Load { node: 30, f: [0.0, -20e3, 0.0], m: [0.0; 3], ..Default::default() }));
+        let r = analyze(&d.m).unwrap();
+        let h = &r.hangers[0];
+        let hd = hand(&d.m);
+        let e100 = crate::solve::strain(&d.m.materials[0].alpha, K0 + 100.0, d.m.settings.ambient);
+        let (d1, d2) = (4.0 * STRAIN_200, 4.0 * e100);
+        let f = 6.0f64.powi(3) / (3.0 * hd.e * hd.i) + 36.0 * 4.0 / (hd.e * hd.i) + 4.0 / (hd.e * hd.a) + 6.0 / (crate::elements::KAPPA * hd.g * hd.a);
+        let name = "A spring hanger over two operating cases";
+        out.push(row(46, name, "Travel in case 2 (100 °C)", "disp", d2, h.cases.get(1).map_or(f64::NAN, |x| x.travel), TOL, "Free thermal growth of the 4 m riser"));
+        out.push(row(46, name, "Spring rate chosen, fitting both cases (B-10)", "tstiff", 205_000.0, h.k, 0.0, "The table's first size that fits every case"));
+        let l2 = 20e3 + h.k * (d1 - d2) / (1.0 + h.k * f);
+        out.push(row(46, name, "Hanger load in case 2 (OPE2)", "force", l2, reaction(&r, "OPE2", 30)[1], 1e-6, "H + k (Δ₁ − Δ₂) / (1 + k f)"));
+        out.push(row(46, name, "Hanger load in case 1 (OPE1)", "force", 20e3, reaction(&r, "OPE1", 30)[1], TOL, "C − k Δ₁ = H"));
+        out.push(row(46, name, "The governing case for the load variation", "ratio", 1.0, h.governs as f64, 0.0, "The larger travel: case 1"));
+        // With 5 mm of cold spring in the riser the installed state is the riser pulled in: the travel
+        // is measured from there, so it is the same free growth (from the unloaded shape it would be
+        // 5 mm less).
+        let mut e = d.m.elements.iter().find(|e| e.to == 20).expect("riser").clone();
+        e.cold = 0.005;
+        d.apply(Op::Set { item: Item::Element(e) }).unwrap();
+        let rc = analyze(&d.m).unwrap();
+        out.push(row(46, name, "With a 5 mm cold spring in the riser: travel in case 1", "disp", d1, rc.hangers[0].travel, TOL, "From the installed state (the cold spring pulled in): the free growth"));
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {

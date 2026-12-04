@@ -1034,3 +1034,8 @@ textarea.paste { width: 100%; box-sizing: border-box; min-height: 160px; font: 1
 .twdraw .lbl { font: 10px var(--mono); fill: var(--muted); }
 .tbl.twres td:first-child { width: 46%; }
 .tbl.twres tr.tot td { border-top: 1px solid var(--line3); }
+
+/* 0.7.11: a hanger's travel and load in each operating case; the governing one marked. */
+.tbl.hangers td.bycase span { display: block; font: 11px var(--mono); }
+.tbl.hangers td.bycase span.gov { font-weight: 600; }
+.tbl.hangers td.bycase span.gov::after { content: " ◂ governs"; color: var(--muted); font-weight: 400; }

@@ -859,6 +859,17 @@ const shots = process.env.SHOTS;
     check("the report lists T1–T4 and P1–P4", await p.evaluate(() => [...document.querySelectorAll("th")].some(t => t.textContent === "T4") && [...document.querySelectorAll("th")].some(t => t.textContent === "P4")));
     await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
 
+  // 0.7.11: spring hangers sized over every operating case: the tank's hanger in both its cases.
+  { await open("tank"); await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(300);
+    await p.click('.rtabs button:text-is("Hangers")'); await p.waitForTimeout(300);
+    const cells = await p.$$eval(".tbl.hangers td.bycase span", els => els.map(e => [e.textContent, e.classList.contains("gov")]));
+    const h = fix.results.tank.hangers[0];
+    check("the tank's hanger shows its travel and load in both cases", cells.length === 2 && cells[0][0].startsWith("OPE1:") && cells[1][0].startsWith("OPE2:"), JSON.stringify(cells));
+    check("the case that governs the variation is marked (case 2, the settlement)", h.governs === 2 && cells[1][1] === true && cells[0][1] === false, JSON.stringify([h.governs, cells]));
+    check("each case's load is the cold load less k times its travel", h.cases.every(c => Math.abs(c.load - (h.cold - h.k * c.travel)) < 1e-6 * h.cold));
+    await p.click('.side button[title="Route"]').catch(() => {}); await p.waitForTimeout(200); }
+
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();
   console.log(failed ? `\n${failed} UI check(s) failed` : "\nAll UI checks passed");

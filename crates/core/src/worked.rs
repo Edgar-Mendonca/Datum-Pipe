@@ -665,14 +665,23 @@ fn choosing_a_spring_from_the_table() {
         SpringSize { name: "soft".into(), k: 1e5, min: 5e3, max: 15e3 },
     ];
     // 10 kN going up 5 mm: the stiff spring's variation is 50 %, the soft one's 5 %: C = 10.5 kN.
-    let (i, cold) = crate::solve::choose_spring(&t, 10e3, 0.005, 0.25).unwrap();
+    let (i, cold) = crate::solve::choose_spring(&t, 10e3, &[0.005], 0.25).unwrap();
     assert_eq!(t[i].name, "soft");
     assert!(close(cold, 10.5e3, 1e-12));
     // Going down 5 mm the cold load is less than the hot: 9.5 kN.
-    assert!(close(crate::solve::choose_spring(&t, 10e3, -0.005, 0.25).unwrap().1, 9.5e3, 1e-12));
+    assert!(close(crate::solve::choose_spring(&t, 10e3, &[-0.005], 0.25).unwrap().1, 9.5e3, 1e-12));
     // Out of every range, or no weight: none.
-    assert!(crate::solve::choose_spring(&t, 20e3, 0.0, 0.25).is_none());
-    assert!(crate::solve::choose_spring(&t, 0.0, 0.0, 0.25).is_none());
+    assert!(crate::solve::choose_spring(&t, 20e3, &[0.0], 0.25).is_none());
+    assert!(crate::solve::choose_spring(&t, 0.0, &[0.0], 0.25).is_none());
+    // Every operating case must fit (0.7.11): 10 kN with 5 mm up in case 1 and 60 mm down in case
+    // 2 is too much variation for the soft spring (60 %) as for the stiff; with 20 mm down in case 2
+    // the soft one fits, its load in case 2 C − k Δ₂ = 10.5 + 2 = 12.5 kN within its range.
+    assert!(crate::solve::choose_spring(&t, 10e3, &[0.005, -0.06], 0.25).is_none());
+    let (i, cold) = crate::solve::choose_spring(&t, 10e3, &[0.005, -0.02], 0.25).unwrap();
+    assert!(t[i].name == "soft" && close(cold - t[i].k * -0.02, 12.5e3, 1e-12));
+    // A case's load outside the range rules a size out though its variation is small.
+    let narrow = vec![SpringSize { name: "narrow".into(), k: 1e5, min: 9e3, max: 11e3 }];
+    assert!(crate::solve::choose_spring(&narrow, 10e3, &[0.005, -0.02], 0.25).is_none());
 }
 
 #[test]

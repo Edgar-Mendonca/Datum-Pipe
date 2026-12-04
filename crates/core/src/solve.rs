@@ -230,15 +230,21 @@ pub struct Mode {
 
 /// One spring hanger's sizing: its hot load (the weight it carries with the pipe held level there),
 /// its travel from cold to hot in operating case 1 (up positive, relative to its attachment if
-/// that moves), and the spring chosen: its rate,
+/// that moves; from the installed state with the cold spring pulled in, when there is one), and
+/// the spring chosen: its rate,
 /// cold load C = H + k Δ and load variation |k Δ| / H. With no spring that fits, a constant-force
-/// support carrying H.
+/// support carrying H. Since 0.7.11 the spring must fit every operating case: `cases` gives each
+/// one's travel and the load the spring then carries, C − k Δⱼ.
 #[derive(Clone, Debug, Serialize)]
 pub struct HangerDesign {
     pub support: u32,
     pub node: u32,
     pub hot: f64,
     pub travel: f64,
+    /// Each operating case used: its number, the travel, and the spring's load C − k Δ.
+    pub cases: Vec<HangerCase>,
+    /// The case with the largest load variation.
+    pub governs: u8,
     /// The spring size's name, or "constant" when none fits.
     pub size: String,
     pub k: f64,
@@ -247,25 +253,35 @@ pub struct HangerDesign {
     pub range: [f64; 2],
 }
 
-/// Choose a spring for hot load `hot` and travel `travel` (up positive): the first size in the table
-/// whose working range holds both the hot and the cold load, with the load variation within the
-/// limit. None: no size fits.
-pub fn choose_spring(table: &[crate::model::SpringSize], hot: f64, travel: f64, limit: f64) -> Option<(usize, f64)> {
-    if hot <= 0.0 {
+#[derive(Clone, Debug, Serialize)]
+pub struct HangerCase {
+    pub case: u8,
+    pub travel: f64,
+    pub load: f64,
+}
+
+/// Choose a spring for hot load `hot` and the travels of the operating cases (up positive), the
+/// first the design case (case 1): the first size in the table whose working range holds the hot
+/// load, the cold load C = H + k Δ₁ and every case's load C − k Δⱼ, with every case's load
+/// variation |k Δⱼ| / H within the limit. None: no size fits.
+pub fn choose_spring(table: &[crate::model::SpringSize], hot: f64, travels: &[f64], limit: f64) -> Option<(usize, f64)> {
+    if hot <= 0.0 || travels.is_empty() {
         return None;
     }
     table.iter().enumerate().find_map(|(i, s)| {
-        let cold = hot + s.k * travel;
-        let var = (s.k * travel).abs() / hot;
+        let cold = hot + s.k * travels[0];
         let inside = |x: f64| x >= s.min - 1e-9 && x <= s.max + 1e-9;
-        (inside(hot) && inside(cold) && var <= limit + 1e-12).then_some((i, cold))
+        let fits = inside(hot) && inside(cold) && travels.iter().all(|t| inside(cold - s.k * t) && (s.k * t).abs() / hot <= limit + 1e-12);
+        fits.then_some((i, cold))
     })
 }
 
 /// Analyse the model. With spring hangers, they are sized first: (1) weight alone with each hanger
-/// held rigidly gives its hot load H; (2) operating case 1 with each hanger pushing up a constant
-/// H gives its travel Δ; (3) a spring is chosen from the table (cold load H + k Δ); then every case
-/// is solved with the chosen springs (rate k, preloaded with the cold load).
+/// held rigidly gives its hot load H; (2) every operating case used, with each hanger pushing up a
+/// constant H, gives its travels Δⱼ (from the installed state, which has the cold spring pulled in
+/// when there is one); (3) a spring is chosen from the table that fits them all (cold load
+/// H + k Δ₁); then every case is solved with the chosen springs (rate k, preloaded with the cold
+/// load).
 pub fn analyze(m: &Model) -> Result<Results, String> {
     let hangers: Vec<u32> = m.supports.iter().filter(|s| matches!(s.kind, SupKind::Hanger { .. })).map(|s| s.id).collect();
     if hangers.is_empty() || m.elements.is_empty() {
@@ -287,8 +303,18 @@ pub fn analyze(m: &Model) -> Result<Results, String> {
     // 1. The hot loads: the operating weight with each hanger held rigidly (contents, no heat).
     let r1 = run(&|_| SupKind::Restraint { dir: [0.0, 1.0, 0.0] }, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 0, wind: false, seis: false, relief: false, neg: false, cs: false })?;
     let hot: HashMap<u32, f64> = hangers.iter().map(|&id| (id, r1.cases[0].reactions.iter().find(|x| x.support == id).map_or(0.0, |x| x.f[1]))).collect();
-    // 2. The travels: operating case 1 with each hanger carrying its hot load as a constant force.
-    let r2 = run(&|id| SupKind::Constant { load: hot[&id].max(0.0) }, Recipe::Sum { w: true, water: false, t: 1, d: 1, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false })?;
+    // 2. The travels: each operating case used, with each hanger carrying its hot load as a constant
+    // force, from the installed state (W + P1 with the cold spring pulled in, when there is one; the
+    // unloaded shape, where a hanger carrying its hot load stays put, when there is none).
+    let cs = m.elements.iter().any(|e| e.cold > 0.0);
+    let used: Vec<u8> = crate::cases::used(m).iter().enumerate().filter(|(_, u)| **u).map(|(i, _)| i as u8 + 1).collect();
+    let constant = |id: u32| SupKind::Constant { load: hot[&id].max(0.0) };
+    let mut ops = vec![];
+    for &k in &used {
+        ops.push((k, run(&constant, Recipe::Sum { w: true, water: false, t: k, d: k, p: k, wind: false, seis: false, relief: false, neg: false, cs })?));
+    }
+    let base = if cs { Some(run(&constant, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: true })?) } else { None };
+    let r2 = &ops[0].1;
     // 3. The springs.
     let mut warnings = vec![];
     let mut designs = vec![];
@@ -299,21 +325,26 @@ pub fn analyze(m: &Model) -> Result<Results, String> {
         }
         let h = hot[&s.id];
         let pt = r2.geom.node_point[&s.node];
-        // The travel against the hanger's own attachment, which may move in case 1 (found by the
+        // The travel against the hanger's own attachment, which may move in the case (found by the
         // 0.2.0 review: the pipe's absolute movement left the hot load off by k u0).
-        let travel = r2.cases[0].disp[pt][1] - s.disp[0][1];
-        let d = match choose_spring(&m.settings.springs, h, travel, m.settings.variability) {
+        let y0 = base.as_ref().map_or(0.0, |b| b.cases[0].disp[pt][1]);
+        let travels: Vec<f64> = ops.iter().map(|(k, r)| r.cases[0].disp[pt][1] - y0 - s.disp[*k as usize - 1][1]).collect();
+        let travel = travels[0];
+        let d = match choose_spring(&m.settings.springs, h, &travels, m.settings.variability) {
             Some((i, cold)) => {
                 let sz = &m.settings.springs[i];
-                HangerDesign { support: s.id, node: s.node, hot: h, travel, size: sz.name.clone(), k: sz.k, cold, variability: (sz.k * travel).abs() / h, range: [sz.min, sz.max] }
+                let cases: Vec<HangerCase> = ops.iter().zip(&travels).map(|((k, _), t)| HangerCase { case: *k, travel: *t, load: cold - sz.k * t }).collect();
+                let gi = (0..travels.len()).max_by(|&a, &b| travels[a].abs().total_cmp(&travels[b].abs())).unwrap_or(0);
+                HangerDesign { support: s.id, node: s.node, hot: h, travel, cases, governs: ops[gi].0, size: sz.name.clone(), k: sz.k, cold, variability: (sz.k * travels[gi]).abs() / h, range: [sz.min, sz.max] }
             }
             None => {
                 warnings.push(if h <= 0.0 {
                     format!("The spring hanger at node {} carries no weight (hot load {:.0} N): it is left as a constant support of 0 N. Remove it, or move it where the pipe hangs.", s.node, h)
                 } else {
-                    format!("No spring in the table fits the hanger at node {} (hot load {:.0} N, travel {:.1} mm): it is a constant-force support carrying the hot load.", s.node, h, travel * 1e3)
+                    format!("No spring in the table fits the hanger at node {} in every operating case (hot load {:.0} N, travels {} mm): it is a constant-force support carrying the hot load.", s.node, h, travels.iter().map(|t| format!("{:.1}", t * 1e3)).collect::<Vec<_>>().join(", "))
                 });
-                HangerDesign { support: s.id, node: s.node, hot: h, travel, size: "constant".into(), k: 0.0, cold: h.max(0.0), variability: 0.0, range: [0.0, 0.0] }
+                let cases: Vec<HangerCase> = ops.iter().zip(&travels).map(|((k, _), t)| HangerCase { case: *k, travel: *t, load: h.max(0.0) }).collect();
+                HangerDesign { support: s.id, node: s.node, hot: h, travel, cases, governs: 1, size: "constant".into(), k: 0.0, cold: h.max(0.0), variability: 0.0, range: [0.0, 0.0] }
             }
         };
         s.kind = SupKind::Hanger { k: d.k, cold: d.cold };

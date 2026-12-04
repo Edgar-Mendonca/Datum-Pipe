@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.11 — 2026-12-04
+
+Spring hangers sized over every operating case.
+
+**Every case.** A spring hanger's travel is now found in every operating case used, not only case 1, and the spring chosen must fit them all: its working range must take the hot load, the cold load C = H + k Δ₁ and its load in every case C − k Δ, with every case's load variation |k Δ| / H within your limit. A settlement, a start-up or an upset case can no longer push a spring past its range unseen. No size that fits every case: a constant-force support carrying H, with a warning that lists the travels.
+
+**Cold spring.** The travel is measured from the installed state, which has the cold spring pulled in when there is one (it was measured from the unloaded shape).
+
+**Results › Hangers** lists each case's travel and the spring's load in it, and marks the case that governs the variation. In the tank example the hanger is now checked in the settlement case too: 6.2 mm down, 1093 N, the same spring fits.
+
+**Verified.** Benchmark 46: benchmark 18's riser and run with a second case at 100 °C: the travel by the riser's free growth, the spring chosen to fit both cases, its load in case 2 by the frame's flexibility (H + k (Δ₁ − Δ₂) / (1 + k f), exact), the governing case, and with a 5 mm cold spring in the riser the travel from the installed state. Every other benchmark unchanged. Engine tests for the choice over several cases.
+
+**Also.** The load case tabs no longer show above the Hangers table, which is the same for every case.
+
+**Checked.** Three new window checks; the real app.
+
 ## 0.7.10 — 2026-12-03
 
 Up to nine operating cases.

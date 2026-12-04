@@ -79,7 +79,7 @@ export interface Size { nps: string; od: number; schedules: [string, number][] }
 export interface LibMaterial { id: string; name: string; family: string; rho: number; nu: number; e: [number, number][]; alpha: [number, number][]; allow: [number, number][]; sy: number; su: number; source: string }
 export interface Library { sizes: Size[]; materials: LibMaterial[]; source: string; springs: SpringSize[] }
 export interface SpringSize { name: string; k: number; min: number; max: number }
-export interface HangerDesign { support: number; node: number; hot: number; travel: number; size: string; k: number; cold: number; variability: number; range: [number, number] }
+export interface HangerDesign { support: number; node: number; hot: number; travel: number; cases?: { case: number; travel: number; load: number }[]; governs?: number; size: string; k: number; cold: number; variability: number; range: [number, number] }
 export interface Shown { q: string; label: string; factor: number; offset: number; dim?: number[] }
 export interface Typed { sym: string; factor: number; offset: number; dim: number[] }
 export interface Options {

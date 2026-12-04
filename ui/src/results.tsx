@@ -77,7 +77,7 @@ export const ResultsPage = () => {
         <Show when={stale()}><p class="warnline">The model changed since this analysis. Press F5 to analyze again.</p></Show>
         <Show when={r()!.warnings.length}><p class="warnline">{r()!.warnings.join(" ")}</p></Show>
         <div class="rtabs"><For each={TABLES}>{([k, l]) => <button classList={{ on: tableKind() === k }} onClick={() => setTableKind(k)}>{l}</button>}</For></div>
-        <Show when={!["summary", "wall", "equilibrium", "relief", "modes", "design"].includes(tableKind())}>
+        <Show when={!["summary", "wall", "equilibrium", "relief", "modes", "design", "hangers"].includes(tableKind())}>
           <div class="ctabs"><For each={r()!.cases}>{x => <button classList={{ on: x.id === c()?.id }} onClick={() => setCaseId(x.id)}><b>{x.name}</b><small>{KIND[x.kind]}</small><Badge pass={casePass(x)} /></button>}</For></div>
         </Show>
         <div class="rtable">
@@ -198,9 +198,10 @@ export const Nozzles = (p: { r: Results; c: CaseResult }) => (
 );
 
 export const Hangers = (p: { r: Results }) => <Show when={p.r.hangers?.length} fallback={<p class="muted">No spring hangers. Put one on a node from Supports › Spring Hanger; Analyze sizes it.</p>}>
-  <p class="muted small">Hot load H: the weight the hanger carries with the pipe held level there. Travel Δ: its movement from cold to operating case 1 (up positive). The spring is the first in the spring table whose working range takes H and the cold load C = H + k Δ, with the load variation |k Δ| / H within {num(100 * (model()?.settings.variability ?? 0.25), 3)} %. Set the spring to C when installing.</p>
-  <table class="tbl"><thead><tr><Th>Node</Th><Th>Tag</Th><Th>Size</Th><Th r>Rate {u("tstiff")}</Th><Th r>Hot load {u("force")}</Th><Th r>Travel {u("disp")}</Th><Th r>Cold load {u("force")}</Th><Th r>Variation</Th><Th r>Range {u("force")}</Th></tr></thead><tbody>
-    <For each={p.r.hangers}>{h => <tr class="f" onClick={() => jump(h.node)}><td>{h.node}</td><td>{model()?.supports.find(s => s.id === h.support)?.tag}</td><td>{h.size === "constant" ? "constant-force" : h.size}</td><td class="r">{h.k ? v("tstiff", h.k) : "—"}</td><td class="r">{v("force", h.hot)}</td><td class="r">{v("disp", h.travel)}</td><td class="r">{v("force", h.cold)}</td><td class="r">{h.k ? `${num(100 * h.variability, 3)} %` : "—"}</td><td class="r">{h.k ? `${v("force", h.range[0])}–${v("force", h.range[1])}` : "—"}</td></tr>}</For></tbody></table>
+  <p class="muted small">Hot load H: the weight the hanger carries with the pipe held level there. Travel Δ: its movement from the installed state (with the cold spring pulled in, if there is one) to each operating case (up positive). The spring is the first in the spring table whose working range takes H, the cold load C = H + k Δ₁ and its load in every case C − k Δ, with every case's load variation |k Δ| / H within {num(100 * (model()?.settings.variability ?? 0.25), 3)} %; the governing case is marked. Set the spring to C when installing.</p>
+  <table class="tbl hangers"><thead><tr><Th>Node</Th><Th>Tag</Th><Th>Size</Th><Th r>Rate {u("tstiff")}</Th><Th r>Hot load {u("force")}</Th><Th r>Cold load {u("force")}</Th><Th r>Variation</Th><Th r>Range {u("force")}</Th><Th>By case: travel {u("disp")} · load {u("force")}</Th></tr></thead><tbody>
+    <For each={p.r.hangers}>{h => <tr class="f" onClick={() => jump(h.node)}><td>{h.node}</td><td>{model()?.supports.find(s => s.id === h.support)?.tag}</td><td>{h.size === "constant" ? "constant-force" : h.size}</td><td class="r">{h.k ? v("tstiff", h.k) : "—"}</td><td class="r">{v("force", h.hot)}</td><td class="r">{v("force", h.cold)}</td><td class="r">{h.k ? `${num(100 * h.variability, 3)} %` : "—"}</td><td class="r">{h.k ? `${v("force", h.range[0])}–${v("force", h.range[1])}` : "—"}</td>
+      <td class="bycase"><For each={h.cases ?? [{ case: 1, travel: h.travel, load: h.hot }]}>{c => <span classList={{ gov: c.case === (h.governs ?? 1) && (h.cases ?? []).length > 1 }} title={c.case === h.governs ? "Governs the load variation" : ""}>OPE{c.case}: {v("disp", c.travel)} · {v("force", c.load)}</span>}</For></td></tr>}</For></tbody></table>
 </Show>;
 
 export const EquipTable = (p: { c: CaseResult }) => <Show when={p.c.equipment?.length} fallback={<p class="muted">{(model()?.equipment?.length ?? 0) ? "Equipment is checked in the cases that are loads (operating, sustained), not in ranges: pick one of those." : "No rotating equipment. Group the nozzle points of a pump, compressor or turbine with Supports › Equipment Checks."}</p>}>

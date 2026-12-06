@@ -144,6 +144,8 @@ pub struct Element {
     pub cold: f64,
     /// Buried in this soil (0.5.4): the id of one of the model's soils, or 0 above ground.
     pub soil: u32,
+    /// Jacketed (0.7.13): the id of one of the model's jackets, or 0 for bare pipe.
+    pub jacket: u32,
 }
 
 impl Element {
@@ -155,13 +157,35 @@ impl Element {
 
 impl Default for Element {
     fn default() -> Self {
-        Element { id: 0, from: 10, to: 20, d: [1.0, 0.0, 0.0], pipe: 0, material: 0, cond: 0, comp: Comp::Pipe, extra: 0.0, cold: 0.0, soil: 0 }
+        Element { id: 0, from: 10, to: 20, d: [1.0, 0.0, 0.0], pipe: 0, material: 0, cond: 0, comp: Comp::Pipe, extra: 0.0, cold: 0.0, soil: 0, jacket: 0 }
     }
 }
 
 impl Element {
     pub fn length(&self) -> f64 {
         (self.d[0].powi(2) + self.d[1].powi(2) + self.d[2].powi(2)).sqrt()
+    }
+}
+
+/// A jacket (0.7.13): the outer pipe of jacketed pipe, round the core pipe of each element that
+/// names it, with its own section (a pipe of the model), material and line conditions (the
+/// heating or cooling medium's temperatures and pressures; its contents density is the medium's).
+/// The core and the jacket are two pipes on the same nodes, joined at every node: the closures and
+/// spacers make them move together, and their different growth puts the one in tension and the
+/// other in compression. The insulation is the jacket's; the core's is left out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Jacket {
+    pub id: u32,
+    pub name: String,
+    pub pipe: u32,
+    pub material: u32,
+    pub cond: u32,
+}
+
+impl Default for Jacket {
+    fn default() -> Self {
+        Jacket { id: 0, name: "Jacket".into(), pipe: 0, material: 0, cond: 0 }
     }
 }
 
@@ -684,6 +708,8 @@ pub struct Model {
     pub vessels: Vec<crate::vessel::Vessel>,
     /// Thermowells (0.7.9), in the Instruments workspace: on their own or at a node of the piping.
     pub thermowells: Vec<crate::thermowell::Thermowell>,
+    /// Jackets for jacketed pipe (0.7.13).
+    pub jackets: Vec<Jacket>,
     pub loads: Vec<Load>,
     pub cases: Vec<LoadCase>,
     /// The next id for any item.
@@ -712,6 +738,7 @@ impl Default for Model {
             soils: vec![],
             vessels: vec![],
             thermowells: vec![],
+            jackets: vec![],
             loads: vec![],
             cases: vec![],
             next: 4,
@@ -977,6 +1004,21 @@ impl Model {
         if let Some(e) = self.elements.iter().find(|e| e.soil != 0 && !soil_ids.contains(&e.soil)) {
             return Err(format!("Element {}–{} is buried in a soil that does not exist.", e.from, e.to));
         }
+        let mut jacket_ids = HashSet::new();
+        for j in &self.jackets {
+            if j.id == 0 || !jacket_ids.insert(j.id) {
+                return Err(format!("The jacket {} needs its own number.", j.name));
+            }
+            if self.pipe(j.pipe).is_none() || self.material(j.material).is_none() || self.cond(j.cond).is_none() {
+                return Err(format!("The jacket {} uses a pipe, material or line conditions that do not exist.", j.name));
+            }
+        }
+        for e in self.elements.iter().filter(|e| e.jacket != 0) {
+            let Some(j) = self.jackets.iter().find(|j| j.id == e.jacket) else {
+                return Err(format!("Element {}–{} has a jacket that does not exist.", e.from, e.to));
+            };
+            jacket_fits(self, e, j).map_err(|why| format!("Element {}–{}: {why}", e.from, e.to))?;
+        }
         for r in &self.reliefs {
             if !self.nodes.iter().any(|n| n.num == r.node) || !r.valid() {
                 return Err(format!("The relief valve {} needs a node of the model, a flow above 0, k between 1 and 2, a temperature and molar mass above 0, and a dynamic load factor between 0 and 10.", r.name));
@@ -1097,6 +1139,27 @@ fn migrate(mut v: Value) -> Result<Value, String> {
     Ok(v)
 }
 
+/// Whether a jacket fits round an element (0.7.13): on straight pipe or a bend, without a cold
+/// spring, its bore wider than the core and its bend radius more than half its diameter.
+pub fn jacket_fits(m: &Model, e: &Element, j: &Jacket) -> Result<(), String> {
+    let (Some(core), Some(jp)) = (m.pipe(e.pipe), m.pipe(j.pipe)) else { return Err("its jacket's pipe does not exist.".into()) };
+    if !matches!(e.comp, Comp::Pipe | Comp::Bend { .. }) {
+        return Err("a jacket goes on straight pipe and bends only.".into());
+    }
+    if e.cold != 0.0 {
+        return Err("a jacketed element cannot have a cold spring.".into());
+    }
+    if jp.od - 2.0 * jp.wall <= core.od {
+        return Err(format!("the jacket {} must be wider inside than the core pipe's outside diameter.", j.name));
+    }
+    if let Comp::Bend { bend, r } = e.comp {
+        if crate::geom::bend_radius(m, bend, r, e.pipe) <= jp.od / 2.0 {
+            return Err(format!("the bend's radius must be more than half the jacket {}'s outside diameter.", j.name));
+        }
+    }
+    Ok(())
+}
+
 /// Reads a `.dpipe` file. A damaged file opens as far as possible: lists are read item by item, bad
 /// items are left out, settings of the wrong type fall back to the defaults, and the model is
 /// repaired until it passes `check`. Returns the warnings that say what was lost.
@@ -1107,7 +1170,7 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
     }
     let mut v = migrate(v)?;
     let mut warn = vec![];
-    let lists = ["nodes", "elements", "pipes", "materials", "conds", "supports", "nozzles", "loads", "cases", "equipment", "flanges", "reliefs", "vessels", "soils", "thermowells"];
+    let lists = ["nodes", "elements", "pipes", "materials", "conds", "supports", "nozzles", "loads", "cases", "equipment", "flanges", "reliefs", "vessels", "soils", "thermowells", "jackets"];
     let mut keep: Vec<(String, Vec<Value>)> = vec![];
     if let Some(o) = v.as_object_mut() {
         for k in lists {
@@ -1164,6 +1227,7 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
             "soils" => m.soils = read(a, "soils", &mut warn),
             "vessels" => m.vessels = read(a, "vessels", &mut warn),
             "thermowells" => m.thermowells = read(a, "thermowells", &mut warn),
+            "jackets" => m.jackets = read(a, "jackets", &mut warn),
             _ => {}
         }
     }
@@ -1323,6 +1387,12 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
     if m.soils.len() < ns {
         warn.push("Soils with damaged values were left out.".into());
     }
+    let nj = m.jackets.len();
+    let mut seen = HashSet::new();
+    m.jackets.retain(|j| j.id != 0 && seen.insert(j.id) && pipes.contains(&j.pipe) && mats.contains(&j.material) && conds.contains(&j.cond));
+    if m.jackets.len() < nj {
+        warn.push("Jackets with a missing pipe, material or line conditions were left out.".into());
+    }
     let soil_ids: HashSet<u32> = m.soils.iter().map(|s| s.id).collect();
     for e in &mut m.elements {
         if e.soil != 0 && !soil_ids.contains(&e.soil) {
@@ -1356,6 +1426,13 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         if bad {
             warn.push(format!("The component on element {}–{} was damaged and became straight pipe.", e.from, e.to));
             e.comp = Comp::Pipe;
+        }
+    }
+    for i in 0..m.elements.len() {
+        let e = &m.elements[i];
+        if e.jacket != 0 && m.jackets.iter().find(|j| j.id == e.jacket).is_none_or(|j| jacket_fits(m, e, j).is_err()) {
+            warn.push(format!("Element {}–{}: its jacket was missing or did not fit, so it is bare pipe.", e.from, e.to));
+            m.elements[i].jacket = 0;
         }
     }
     // Positions: keep each piece's first node, drop elements that break a loop.

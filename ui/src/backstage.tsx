@@ -44,6 +44,7 @@ const ExampleArt = (p: { id: string }) => {
     steam: "M6 30H94M18 30v14M38 30v14M58 30v14M78 30v14M14 44h8M34 44h8M54 44h8M74 44h8",
     tank: "M8 14h24v36H8zM32 40H62Q68 40 68 46V54M60 54h16",
     power: "M8 54h14M15 54V22Q15 16 21 16H64Q70 16 70 22V40Q70 46 76 46H92M92 40v12M40 16v6M36 22h8",
+    jacketed: "M10 30H64Q72 30 72 38V52M10 24H64Q78 24 78 38V52M10 36H64Q66 36 66 38V52M6 20v20M60 54h24",
     buried: "M4 22H96M8 22l-4 6M28 22l-4 6M48 22l-4 6M68 22l-4 6M10 44H74Q80 44 80 38V10M74 10h12M6 38v12",
     separator: "M38 14Q38 6 50 6Q62 6 62 14V46Q62 54 50 54Q38 54 38 46zM62 22H90M90 16v12",
     drum: "M16 22Q8 22 8 30Q8 38 16 38H84Q92 38 92 30Q92 22 84 22zM30 38v10h-6M70 38v10h6",
@@ -54,7 +55,7 @@ const ExampleArt = (p: { id: string }) => {
 };
 
 /** The examples' folders (0.6.7, after Datum Mesh): by kind, in this order. */
-const FOLDERS: [string, string[]][] = [["Process piping", ["pump", "compressor", "steam", "tank", "relief", "bellows", "header"]], ["Other codes", ["power", "buried"]], ["Vessels", ["separator", "drum"]], ["Check by hand", ["lbend", "zbend"]]];
+const FOLDERS: [string, string[]][] = [["Process piping", ["pump", "compressor", "steam", "tank", "relief", "bellows", "header", "jacketed"]], ["Other codes", ["power", "buried"]], ["Vessels", ["separator", "drum"]], ["Check by hand", ["lbend", "zbend"]]];
 const folderOf = (id: string) => FOLDERS.find(f => f[1].includes(id))?.[0] ?? "More";
 
 const Home = () => {

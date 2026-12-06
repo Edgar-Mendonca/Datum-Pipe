@@ -543,11 +543,18 @@
       ]
     },
     {
+      "v": "0.7.13",
+      "title": "Jacketed pipe",
+      "when": "Done",
+      "items": [
+        "A core inside a jacket with its own pipe, material and conditions, both checked"
+      ]
+    },
+    {
       "v": "0.8",
       "title": "More options",
       "when": "Next",
       "items": [
-        "Jacketed pipe",
         "Broken into small 0.x.y steps before it starts"
       ]
     },

@@ -2,7 +2,7 @@
 // against temperature and allowables, with sources), line conditions (T1–T3, P1–P3, hydrotest)
 // and the load cases. Each edit goes to the engine as one operation.
 import { For, Show, createSignal, createResource, JSX } from "solid-js";
-import { Pipe, Material, Cond, LoadCase, Library, Recipe, ComboRule, N_OPE, HYDRO_P, opeCases, Check, SpringSize, Equipment, EquipKind, FlangeSpec, Relief, Soil, SAND, V3, num, parseNum } from "./api";
+import { Pipe, Material, Cond, LoadCase, Library, Recipe, ComboRule, N_OPE, HYDRO_P, opeCases, Check, SpringSize, Equipment, EquipKind, FlangeSpec, Relief, Soil, Jacket, SAND, V3, num, parseNum } from "./api";
 import { openDialog, act, call, model, toast } from "./store";
 import { C } from "./cmds";
 import { Dialog, Icon } from "./ui";
@@ -306,6 +306,44 @@ export const reliefDialog = () => openDialog(() => {
         <p class="muted small">M is the molar mass. Steam: k ≈ 1.3, M 18.015 kg/kmol; air: k 1.4, 28.96 kg/kmol. An empty exit area takes the bore of the pipe at the node.</p>
       </Show>
       <p class="ibtns"><button class="btn sm" onClick={add}>Add a relief valve</button></p>
+    </Dialog>
+  );
+});
+
+/** Jackets for jacketed pipe (0.7.13): each an outer pipe with its own material and line
+ *  conditions, put on elements in their Inspector or on every one here. */
+export const jacketDialog = () => openDialog(() => {
+  const m = () => model()!;
+  const list = () => m().jackets ?? [];
+  const set = (l: Jacket[]) => act({ SetJackets: { list: l } });
+  const put = (i: number, x: Partial<Jacket>) => set(list().map((r, k) => k === i ? { ...r, ...x } : r));
+  const sel = (items: { id: number; name: string }[], v: number, f: (id: number) => void) => <select onChange={e => f(+e.currentTarget.value)}><For each={items}>{x => <option value={x.id} selected={x.id === v}>{x.name}</option>}</For></select>;
+  const add = () => {
+    // The smallest pipe of the model whose bore takes the first element's pipe, if there is one.
+    const core = m().pipes.find(p => p.id === m().elements[0]?.pipe) ?? m().pipes[0];
+    const wider = [...m().pipes].filter(p => p.od - 2 * p.wall > core.od).sort((a, b) => a.od - b.od)[0];
+    set([...list(), { id: Math.max(0, ...list().map(j => j.id)) + 1, name: `Jacket ${list().length + 1}`, pipe: (wider ?? core).id, material: m().materials[0].id, cond: m().conds[0].id }]);
+    if (!wider) toast("No pipe of the model is wide enough for a jacket yet: add one in Properties › Pipes and choose it here.");
+  };
+  const on = (id: number) => m().elements.filter(e => e.jacket === id);
+  const everywhere = (id: number) => act({ Batch: m().elements.filter(e => e.comp.kind === "pipe" || e.comp.kind === "bend").map(e => ({ Set: { item: { Element: { ...e, jacket: id } } } })) });
+  return (
+    <Dialog title="Jackets" wide help="jacket">
+      <p class="muted">Jacketed pipe is a core pipe inside a jacket that carries a heating or cooling medium. Each jacket is a pipe of the model (with the insulation, and the medium's density as its contents: it fills the annulus only), a material and line conditions (the medium's temperatures and pressures in each case). The core and the jacket are analysed as two pipes on the same nodes, joined at every node: the closures and spacers make them move together, so when one grows more than the other it pulls the other along. Both are checked with the piping code's equations; the core's insulation is left out. Put a jacket on straight pipe and bends in the element's Inspector, or on every one here.</p>
+      <Show when={list().length} fallback={<p class="warnline">No jackets yet.</p>}>
+        <table class="tbl"><thead><tr><th>Name</th><th>Jacket pipe</th><th>Material</th><th>Line conditions</th><th>On elements</th><th /><th /></tr></thead><tbody>
+          <For each={list()}>{(j, i) => <tr>
+            <td><input style={{ width: "110px" }} value={j.name} onChange={e => put(i(), { name: e.currentTarget.value })} /></td>
+            <td>{sel(m().pipes, j.pipe, pipe => put(i(), { pipe }))}</td>
+            <td>{sel(m().materials, j.material, material => put(i(), { material }))}</td>
+            <td>{sel(m().conds, j.cond, cond => put(i(), { cond }))}</td>
+            <td class="small">{on(j.id).length ? on(j.id).map(e => `${e.from}–${e.to}`).join(", ") : <span class="muted">none</span>}</td>
+            <td><button class="btn sm" title="Put this jacket on every straight pipe and bend" onClick={() => everywhere(j.id)}>On every element</button></td>
+            <td><button class="x" title="Remove this jacket (its elements are bare again)" onClick={() => set(list().filter((_, k) => k !== i()))}>×</button></td></tr>}</For>
+        </tbody></table>
+        <p class="muted small">The jacket's bore must be wider than the core's outside diameter, and a bend's radius more than half the jacket's diameter. Jackets go on straight pipe and bends only; a jacketed element has no cold spring. The core's wall under the jacket's pressure from outside (collapse) is not checked.</p>
+      </Show>
+      <p class="ibtns"><button class="btn sm" onClick={add}>Add a jacket</button><button class="btn sm" onClick={() => pipes()}>Pipes</button><button class="btn sm" onClick={() => conds()}>Line conditions</button></p>
     </Dialog>
   );
 });

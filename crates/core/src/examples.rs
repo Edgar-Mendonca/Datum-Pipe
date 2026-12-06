@@ -20,6 +20,7 @@ pub fn list() -> Vec<Example> {
         Example { id: "tank", name: "Tank outlet with settlement", what: "10\" tank outlet with a valve; the tank settles 12 mm (case 2) and the nozzle grows when hot." },
         Example { id: "relief", name: "Safety valve vent stack", what: "4\" steam safety valve on a header, discharging up a vent stack to the open air: the valve's thrust as an occasional load." },
         Example { id: "bellows", name: "Expansion joint between anchors", what: "8\" steam in a straight run with an untied bellows: guides each side, and main anchors that take the pressure thrust." },
+        Example { id: "jacketed", name: "Steam-jacketed sulphur line", what: "4\" molten sulphur at 140 °C in a 6\" steam jacket at 148 °C: the core and jacket grow differently, and the jacket is hot before the sulphur flows (case 2)." },
         Example { id: "separator", name: "Vertical separator V-101", what: "A pressure vessel: 1.8 m two-phase separator with 2:1 heads at 16 bar and 200 °C; shell and head thickness, MAWP, test pressure and weights." },
         Example { id: "drum", name: "Horizontal drum D-201 on saddles", what: "A pressure vessel: 2.4 m horizontal drum on two 120° saddles; shell and heads, nozzles, and the saddle stresses by Zick's method." },
         Example { id: "power", name: "Boiler steam to a header (power piping)", what: "6\" Sch 80 steam at 300 °C and 40 bar, checked with the power piping code's equations: three bends and a rest between the boiler outlet and a header, and wind." },
@@ -46,6 +47,7 @@ pub fn get(id: &str) -> Option<Model> {
         "zbend" => Some(zbend()),
         "power" => Some(power()),
         "buried" => Some(buried()),
+        "jacketed" => Some(jacketed()),
         _ => None,
     }
 }
@@ -295,6 +297,48 @@ fn buried() -> Model {
         }
     }
     meta(&mut d, "Buried hot water line", "DN200-HW-501", "DN 200 Sch 40 (219.1 mm, a metric size) carbon steel hot water at 90 °C and 10 bar, buried 1.5 m deep (to the centre line) in medium dense sand (γ 18 kN/m³, φ 32°) for 60 m east from an anchor block, then a bend and 6 m south to a bend that rises 1.5 m out of the ground to an anchor in the pump-house wall. The soil holds the line along its length; near the bends it yields and the pipe slides through it. Soil values are examples: take yours from the soil report.");
+    d.m
+}
+
+/// A steam-jacketed molten sulphur line (0.7.13): a 4" core in a 6" jacket all along, an L between
+/// two anchors on rests. Case 1 runs both hot; case 2 is warming up: the jacket hot before the
+/// sulphur flows, the core at 100 °C.
+fn jacketed() -> Model {
+    let mut d = table("Steam-jacketed sulphur line", &[(10, 20, 3.0, 0.0, 0.0), (20, 30, 6.0, 0.0, 0.0), (30, 40, 0.0, 0.0, 4.0), (40, 50, 0.0, 0.0, 6.0)]);
+    pipe(&mut d, "4", "40", 0.0, 1780.0);
+    bends(&mut d, &[30]);
+    conditions(&mut d, "Molten sulphur", [140.0, 100.0, 21.0], [4.0, 0.0, 0.0], 6.0);
+    // The jacket: 6" Sch 40 with 50 mm of insulation, its own steam conditions (no condensate
+    // counted in the annulus).
+    let mut jp = Pipe::std(0, "6", "40");
+    jp.name = "6\" Sch 40 jacket".into();
+    jp.ins_t = 0.05;
+    jp.ins_rho = 150.0;
+    jp.clad_t = 0.0007;
+    jp.clad_rho = 2700.0;
+    jp.corrosion = 0.0015;
+    d.apply(Op::Add { item: Item::Pipe(jp), after: None }).expect("jacket pipe");
+    let jp = d.m.pipes.last().expect("jacket pipe").id;
+    let mut c = d.m.conds[0].clone();
+    c.id = 0;
+    c.name = "Jacket steam 3.5 bar".into();
+    c.t[0] = K0 + 148.0;
+    c.t[1] = K0 + 148.0;
+    c.p[0] = 3.5e5;
+    c.p[1] = 3.5e5;
+    c.hydro = 5.3e5;
+    d.apply(Op::Add { item: Item::Cond(c), after: None }).expect("jacket conditions");
+    let jc = d.m.conds.last().expect("jacket conditions").id;
+    let mat = d.m.materials[0].id;
+    d.apply(Op::SetJackets { list: vec![crate::model::Jacket { id: 1, name: "6\" steam jacket".into(), pipe: jp, material: mat, cond: jc }] }).expect("jacket");
+    for e in d.m.elements.clone() {
+        d.apply(Op::Set { item: Item::Element(Element { jacket: 1, ..e }) }).expect("jacketed");
+    }
+    support(&mut d, 10, SupKind::Anchor, "P-601 outlet");
+    support(&mut d, 20, SupKind::Rest, "S-20");
+    support(&mut d, 40, SupKind::Rest, "S-40");
+    support(&mut d, 50, SupKind::Anchor, "A-50");
+    meta(&mut d, "Steam-jacketed sulphur line", "4\"-SU-601", "4\" Sch 40 carbon steel molten sulphur (1780 kg/m³) at 140 °C and 4 bar inside a 6\" Sch 40 steam jacket at 3.5 bar and 148 °C, insulated 50 mm, all along: 9 m east from a pump outlet, a long-radius bend and 10 m south to an anchor, on two rests. Core and jacket are joined at every node (closures and spacers), so they grow together and the one pulls on the other. Case 1 runs both hot; case 2 is warming up before the sulphur flows, the jacket at 148 °C and the core at 100 °C: the biggest difference between them, and the largest forces. A core heated from cold by its jacket in one step would be overstressed at the bend: warm it up slowly.");
     d.m
 }
 

@@ -127,7 +127,7 @@ const Stresses = (p: { r: Results; c: CaseResult }) => {
   // In table order: by element, then along it (its straight part, then its bend).
   const order = createMemo(() => { const m = model(); const idx = new Map((m?.elements ?? []).map((e, i) => [e.id, i])); return (si: number) => idx.get(p.r.geom.segs[si]?.element) ?? 0; });
   const rows = createMemo(() => { const s = [...p.c.stresses]; return worst() ? s.sort((a, b) => b.ratio - a.ratio) : s.sort((a, b) => order()(a.seg) - order()(b.seg)); });
-  const el = (si: number) => { const e = model()?.elements.find(x => x.id === p.r.geom.segs[si]?.element); return e ? `${e.from}–${e.to}` : ""; };
+  const el = (si: number) => { const e = model()?.elements.find(x => x.id === p.r.geom.segs[si]?.element); return e ? `${e.from}–${e.to}${p.r.geom.segs[si]?.jacket ? " jacket" : ""}` : ""; };
   return <Show when={p.c.stresses.length} fallback={<p class="muted">{KIND[p.c.kind]} cases have no code stress check: see the support and nozzle loads.</p>}>
     <p class="ibtns"><label class="chk"><input type="checkbox" checked={worst()} onChange={e => setWorst(e.currentTarget.checked)} />Worst first</label><span class="muted small">{p.c.kind === "sus" ? "Sustained longitudinal stress SL (pressure and weight, wall less corrosion) against the hot allowable Sh." : p.c.kind === "exp" ? "Displacement stress range SE (nominal wall, in- and out-of-plane SIFs) against the allowable range SA." : `Sustained plus occasional stress against ${model()?.settings.occ_k ?? 1.33} Sh.`}</span></p>
     <table class="tbl"><thead><tr><Th>Point</Th><Th>Element</Th><Th r>Stress {u("stress")}</Th><Th r>Allowable</Th><Th r>Ratio</Th><Th r>SIF in / out</Th><Th>Result</Th></tr></thead><tbody>
@@ -141,7 +141,7 @@ const Disp = (p: { r: Results; c: CaseResult }) => (
 );
 
 const Forces = (p: { r: Results; c: CaseResult }) => {
-  const el = (si: number) => { const e = model()?.elements.find(x => x.id === p.r.geom.segs[si]?.element); return e ? `${e.from}–${e.to}` : ""; };
+  const el = (si: number) => { const e = model()?.elements.find(x => x.id === p.r.geom.segs[si]?.element); return e ? `${e.from}–${e.to}${p.r.geom.segs[si]?.jacket ? " jacket" : ""}` : ""; };
   return <>
     <p class="muted small">In the pipe's local axes: x along the pipe (from the From node to the To node), y up (across a vertical pipe: towards X), z across. The force and moment the part towards the From node exerts on the rest.</p>
     <table class="tbl"><thead><tr><Th>Element</Th><Th>Point</Th><Th r>Fx (axial) {u("force")}</Th><Th r>Fy</Th><Th r>Fz</Th><Th r>Mx (torsion) {u("moment")}</Th><Th r>My</Th><Th r>Mz</Th></tr></thead><tbody>

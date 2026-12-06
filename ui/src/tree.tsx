@@ -51,6 +51,7 @@ const ModelTree = () => {
       <Group k="pipes" i="pipe" l="Pipes" n={m().pipes.length} go={() => P.pipes()} />
       <Group k="materials" i="material" l="Materials" n={m().materials.length} go={() => P.materials()} />
       <Group k="conds" i="temp" l="Line conditions" n={m().conds.length} go={() => P.conds()} />
+      <Group k="jackets" i="jacket" l="Jackets" n={(m().jackets ?? []).length} go={() => P.jacketDialog()} />
       <Head>Supports and loads</Head>
       <Group k="supports" i="anchor" l="Supports" n={m().supports.length} rows={m().supports.map(x => ({ label: `${x.tag || supName(x.kind.kind)} · ${supName(x.kind.kind).toLowerCase()} · node ${x.node}`, on: s()?.kind === "support" && s()!.id === x.id, go: () => pick("support", x.id) }))} />
       <Group k="nozzles" i="nozzle" l="Nozzles" n={m().nozzles.length} rows={m().nozzles.map(z => ({ label: `${z.name} · node ${z.node}`, on: s()?.kind === "nozzle" && s()!.id === z.id, go: () => pick("nozzle", z.id) }))} />

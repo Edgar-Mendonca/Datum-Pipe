@@ -9,7 +9,7 @@
 //! thermal growth, a steam turbine's nozzle criteria with its nozzle loads by statics, a
 //! flange's equivalent pressure, a relief valve's thrust at an open end, a cantilever from a
 //! flexible nozzle (springs in series), an expansion joint's rates and pressure thrust, wind that changes with height in both
-//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, a spring hanger sized over two of them, and metric sizes. `run()` gives the rows of Help › Verification; the test fails on any row
+//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, a spring hanger sized over two of them, metric sizes, and jacketed pipe. `run()` gives the rows of Help › Verification; the test fails on any row
 //! over its tolerance, so the report is always true for the version that runs it.
 
 use crate::doc::{Item, Op};
@@ -1243,6 +1243,78 @@ pub fn run() -> Vec<Check> {
         out.push(row(47, name, "DN 150 long-radius bend: radius", "len", 1.5 * 6.0 * 0.0254, rb, 1e-12, "1.5 × the inch size of DN 150 (6\")"));
         let pcf = crate::export::pcf(&d2.m).unwrap_or_default();
         out.push(row(47, name, "The .pcf file gives DN 150's bore as 150", "ratio", 1.0, if pcf.lines().any(|l| l.trim().starts_with("END-POINT") && l.trim().ends_with(" 150")) { 1.0 } else { 0.0 }, 0.0, "The DN is the bore of a metric line"));
+    }
+    // 48. Jacketed pipe (0.7.13): a 6 m cantilever of 4" Sch 40 (product 900 kg/m³, 150 °C,
+    // 10 bar) in a 6" Sch 40 jacket (condensate 1000 kg/m³ in the annulus, 180 °C, 8 bar, 50 mm of
+    // insulation at 130 kg/m³), both carbon steel. The two are joined at every node, so they grow
+    // together by the stiffness-weighted strain ε = (Ac εc + Aj εj) / (Ac + Aj) (the same E), the
+    // core pulled by Ac E (ε − εc) and the jacket pushed back as hard; the anchor carries the weight
+    // of both pipes, the product in the core's bore, the condensate in the annulus and the
+    // jacket's insulation; without weight the sustained stress is pressure alone: the core's
+    // P di² / (Do² − di²), the jacket's on its annulus P (di² − dc²) / (Do² − di²).
+    {
+        let mut d = table("Jacketed", &[(10, 20, 2.0, 0.0, 0.0), (20, 30, 2.0, 0.0, 0.0), (30, 40, 2.0, 0.0, 0.0)]);
+        let mut core = Pipe::std(d.m.pipes[0].id, "4", "40");
+        core.fluid_rho = 900.0;
+        d.apply(Op::Set { item: Item::Pipe(core.clone()) }).unwrap();
+        let mut jp = Pipe::std(0, "6", "40");
+        jp.fluid_rho = 1000.0;
+        jp.ins_t = 0.05;
+        jp.ins_rho = 130.0;
+        add(&mut d, Item::Pipe(jp.clone()));
+        let jp_id = d.m.pipes.last().unwrap().id;
+        let amb = d.m.settings.ambient;
+        let mut cc = d.m.conds[0].clone();
+        cc.t = [amb; crate::model::N_OPE];
+        cc.p = [0.0; crate::model::N_OPE];
+        cc.t[0] = K0 + 150.0;
+        cc.p[0] = 10e5;
+        d.apply(Op::Set { item: Item::Cond(cc.clone()) }).unwrap();
+        let mut jc = cc.clone();
+        jc.id = 0;
+        jc.name = "Steam jacket".into();
+        jc.t[0] = K0 + 180.0;
+        jc.p[0] = 8e5;
+        add(&mut d, Item::Cond(jc.clone()));
+        let jc_id = d.m.conds.last().unwrap().id;
+        let mat = d.m.materials[0].id;
+        d.apply(Op::SetJackets { list: vec![crate::model::Jacket { id: 1, name: "6\" jacket".into(), pipe: jp_id, material: mat, cond: jc_id }] }).unwrap();
+        for e in d.m.elements.clone() {
+            d.apply(Op::Set { item: Item::Element(crate::model::Element { jacket: 1, ..e }) }).unwrap();
+        }
+        anchor(&mut d, 10);
+        let r = analyze(&d.m).unwrap();
+        let m = &d.m;
+        let pi = std::f64::consts::PI;
+        let ring = |od: f64, t: f64| pi / 4.0 * (od * od - (od - 2.0 * t).powi(2));
+        let (ac, aj) = (ring(core.od, core.wall), ring(jp.od, jp.wall));
+        let alpha = &m.materials[0].alpha;
+        let (ec, ej) = (crate::solve::strain(alpha, cc.t[0], amb), crate::solve::strain(alpha, jc.t[0], amb));
+        let eps = (ac * ec + aj * ej) / (ac + aj);
+        let e_mod = crate::library::interp(&m.materials[0].e, amb);
+        let name = "Jacketed pipe: 4\" core in a 6\" jacket";
+        out.push(row(48, name, "Free end's growth, operating", "disp", 6.0 * eps, disp(&r, "OPE1", 40)[0], TOL, "Core and jacket joined: 6 m × (Ac εc + Aj εj) / (Ac + Aj)"));
+        let g = &r.geom;
+        let seg = |jacket: bool| g.segs.iter().position(|s| s.jacket == jacket && s.b == g.node_point[&40]).expect("end segment");
+        let f_core = case(&r, "OPE1").forces[seg(false)][1][0];
+        out.push(row(48, name, "Axial force in the core, operating", "force", (ac * e_mod * (eps - ec)).abs(), f_core.abs(), TOL, "Ac E (ε − εc): the hotter jacket stretches the core"));
+        let f_jacket = case(&r, "OPE1").forces[seg(true)][1][0];
+        out.push(row(48, name, "Axial force in the jacket, operating", "force", (aj * e_mod * (eps - ej)).abs(), f_jacket.abs(), TOL, "Aj E (ε − εj), equal and opposite to the core's"));
+        let rho_s = m.materials[0].rho;
+        let (dic, dij) = (core.od - 2.0 * core.wall, jp.od - 2.0 * jp.wall);
+        let d_ins = jp.od + 2.0 * jp.ins_t;
+        let w = 9.806_65 * (rho_s * (ac + aj) + 900.0 * pi / 4.0 * dic * dic + 1000.0 * pi / 4.0 * (dij * dij - core.od * core.od) + 130.0 * pi / 4.0 * (d_ins * d_ins - jp.od * jp.od));
+        out.push(row(48, name, "Anchor's vertical load, sustained", "force", 6.0 * w, reaction(&r, "SUS", 10)[1], TOL, "Both pipes, product in the core, condensate in the annulus, the jacket's insulation"));
+        // Without weight, so pressure alone acts (with weight the two pass a moment between them at
+        // the shared end: their weights are not in proportion to their stiffness).
+        let mut st = d.m.settings.clone();
+        st.g = 0.0;
+        d.apply(Op::SetSettings { s: st, units: "SI".into() }).unwrap();
+        let r = analyze(&d.m).unwrap();
+        let g = &r.geom;
+        let at = |jacket: bool| case(&r, "SUS").stresses.iter().find(|x| x.point == g.node_point[&40] && g.segs[x.seg].jacket == jacket).map_or(f64::NAN, |x| x.stress);
+        out.push(row(48, name, "Core's sustained stress, without weight", "stress", 10e5 * dic * dic / (core.od * core.od - dic * dic), at(false), TOL, "P di² / (Do² − di²)"));
+        out.push(row(48, name, "Jacket's sustained stress, without weight", "stress", 8e5 * (dij * dij - core.od * core.od) / (jp.od * jp.od - dij * dij), at(true), TOL, "P (di² − dc²) / (Do² − di²): the pressure on the annulus"));
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {

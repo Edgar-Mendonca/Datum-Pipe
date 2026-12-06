@@ -54,6 +54,8 @@ pub enum Op {
     /// Replace the relief valves.
     SetReliefs { list: Vec<crate::relief::Relief> },
     SetSoils { list: Vec<crate::soil::Soil> },
+    /// Replace the jackets (0.7.13); elements whose jacket went are bare again.
+    SetJackets { list: Vec<crate::model::Jacket> },
     /// Replace the pressure vessels.
     SetVessels { list: Vec<crate::vessel::Vessel> },
     /// Replace the thermowells (0.7.9).
@@ -281,6 +283,9 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                 if prop && in_use(*id, m) {
                     return Err("That pipe, material or set of line conditions is still used by an element.".into());
                 }
+                if prop && m.jackets.iter().any(|j| j.pipe == *id || j.material == *id || j.cond == *id) {
+                    return Err("That pipe, material or set of line conditions is still used by a jacket.".into());
+                }
             }
             if m.cases.iter().any(|c| ids.contains(&c.id)) {
                 m.settings.auto_cases = false;
@@ -490,6 +495,15 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
             for e in &mut m.elements {
                 if !ids.contains(&e.soil) {
                     e.soil = 0;
+                }
+            }
+        }
+        Op::SetJackets { list } => {
+            m.jackets = list;
+            let ids: Vec<u32> = m.jackets.iter().map(|j| j.id).collect();
+            for e in &mut m.elements {
+                if !ids.contains(&e.jacket) {
+                    e.jacket = 0;
                 }
             }
         }

@@ -75,7 +75,7 @@ export const [msg, setMsg] = createSignal<{ text: string; ok: boolean } | null>(
 let timer = 0;
 export const toast = (text: string, ok = false, keep = true) => { setMsg({ text, ok }); if (keep) note(text, ok ? "ok" : "warn"); clearTimeout(timer); timer = window.setTimeout(() => setMsg(null), ok ? 3000 : 7000); };
 /** An edit in words, for the Messages tab. */
-const VERB: Record<string, string> = { Add: "Added", Set: "Changed", Delete: "Deleted", Split: "Inserted a node", Loop: "Added an expansion loop", Renumber: "Renumbered the nodes", Duplicate: "Copied", SetSettings: "Changed the settings", SetCases: "Changed the load cases", RecommendCases: "Rebuilt the load cases", SetVessels: "Changed the vessels", SetReliefs: "Changed the relief valves", SetSoils: "Changed the soils", SetEquipment: "Changed the equipment", SetFlanges: "Changed the flange checks", SetProject: "Changed the title block", Move: "Moved" };
+const VERB: Record<string, string> = { Add: "Added", Set: "Changed", Delete: "Deleted", Split: "Inserted a node", Loop: "Added an expansion loop", Renumber: "Renumbered the nodes", Duplicate: "Copied", SetSettings: "Changed the settings", SetCases: "Changed the load cases", RecommendCases: "Rebuilt the load cases", SetVessels: "Changed the vessels", SetReliefs: "Changed the relief valves", SetSoils: "Changed the soils", SetJackets: "Changed the jackets", SetEquipment: "Changed the equipment", SetFlanges: "Changed the flange checks", SetProject: "Changed the title block", Move: "Moved" };
 export const describeOp = (op: object | string): string => {
   const k = typeof op === "string" ? op : Object.keys(op)[0] ?? "Edit";
   const body = typeof op === "string" ? null : (op as any)[k];

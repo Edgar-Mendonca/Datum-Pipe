@@ -49,6 +49,10 @@ pub struct Seg {
     pub bend: Option<u32>,
     pub extra: f64,
     pub length: f64,
+    /// The jacket of a jacketed element (0.7.13): it lies on the same points as the core's segment,
+    /// with the jacket's pipe, material and line conditions.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub jacket: bool,
 }
 
 /// A tee at a node: where its stress intensification applies.
@@ -194,7 +198,7 @@ impl Geom {
                     _ => (e.pipe, None),
                 };
                 let bellows = if let Comp::Bellows(x) = &e.comp { Some(*x) } else { None };
-                g.segs.push(Seg { a, b, shape: Shape::Straight, element: e.id, pipe: e.pipe, pipe_b, material: e.material, cond: e.cond, rigid, bellows, bend: None, extra: e.extra, length: len });
+                g.segs.push(Seg { a, b, shape: Shape::Straight, element: e.id, pipe: e.pipe, pipe_b, material: e.material, cond: e.cond, rigid, bellows, bend: None, extra: e.extra, length: len, jacket: false });
             }
         }
         // Arcs: near → middle → far, on the element whose To node the bend is at.
@@ -204,8 +208,17 @@ impl Geom {
             let pn = point(&mut g, a.n, format!("{lab} near"), None);
             let pf = point(&mut g, a.f, format!("{lab} far"), None);
             for (x, y) in [(pn, mids[k]), (mids[k], pf)] {
-                g.segs.push(Seg { a: x, b: y, shape: Shape::Arc { centre: a.c, normal: a.normal, r: a.r, angle: a.angle / 2.0 }, element: e.id, pipe: e.pipe, pipe_b: e.pipe, material: e.material, cond: e.cond, rigid: None, bellows: None, bend: Some(lab), extra: e.extra, length: a.r * a.angle / 2.0 });
+                g.segs.push(Seg { a: x, b: y, shape: Shape::Arc { centre: a.c, normal: a.normal, r: a.r, angle: a.angle / 2.0 }, element: e.id, pipe: e.pipe, pipe_b: e.pipe, material: e.material, cond: e.cond, rigid: None, bellows: None, bend: Some(lab), extra: e.extra, length: a.r * a.angle / 2.0, jacket: false });
             }
+        }
+        // Jackets (0.7.13): a twin of each segment of a jacketed element, on the same points (the
+        // extra load stays on the core).
+        let n = g.segs.len();
+        for i in 0..n {
+            let s = &g.segs[i];
+            let Some(j) = m.elements.iter().find(|e| e.id == s.element).filter(|e| e.jacket != 0).and_then(|e| m.jackets.iter().find(|j| j.id == e.jacket)) else { continue };
+            let twin = Seg { pipe: j.pipe, pipe_b: j.pipe, material: j.material, cond: j.cond, extra: 0.0, jacket: true, ..s.clone() };
+            g.segs.push(twin);
         }
         // Tees: at the To node of an element marked with one; three or more elements meet there.
         for e in &m.elements {
@@ -271,6 +284,70 @@ impl Geom {
 mod tests {
     use super::*;
     use crate::model::Comp;
+
+    #[test]
+    fn jacketed_pipe() {
+        use crate::doc::{Item, Op};
+        use crate::model::{Element, Jacket, Pipe};
+        // An L of 4" with a bend at 20, in a 6" jacket on both elements.
+        let mut d = crate::examples::table("L", &[(10, 20, 3.0, 0.0, 0.0), (20, 30, 0.0, 2.0, 0.0)]);
+        let core = Pipe::std(d.m.pipes[0].id, "4", "40");
+        d.apply(Op::Set { item: Item::Pipe(core) }).unwrap();
+        let mut e = d.m.elements[0].clone();
+        e.comp = Comp::Bend { bend: BendKind::Long, r: 0.0 };
+        d.apply(Op::Set { item: Item::Element(e) }).unwrap();
+        let bare = Geom::build(&d.m).unwrap();
+        let pcf_bare = crate::export::pcf(&d.m).unwrap();
+        d.apply(Op::Add { item: Item::Pipe(Pipe::std(0, "6", "40")), after: None }).unwrap();
+        let jp = d.m.pipes.last().unwrap().id;
+        let (mat, cond) = (d.m.materials[0].id, d.m.conds[0].id);
+        d.apply(Op::SetJackets { list: vec![Jacket { id: 1, name: "J".into(), pipe: jp, material: mat, cond }] }).unwrap();
+        for e in d.m.elements.clone() {
+            d.apply(Op::Set { item: Item::Element(Element { jacket: 1, ..e }) }).unwrap();
+        }
+        // Every segment has a twin on the same points, with the jacket's pipe; the arcs keep the
+        // core's radius.
+        let g = Geom::build(&d.m).unwrap();
+        assert_eq!(g.segs.len(), 2 * bare.segs.len());
+        assert_eq!(g.points.len(), bare.points.len());
+        for (a, b) in bare.segs.iter().zip(&g.segs[bare.segs.len()..]) {
+            assert!(b.jacket && b.a == a.a && b.b == a.b && b.pipe == jp && b.element == a.element && (b.length - a.length).abs() < 1e-15);
+        }
+        // The .pcf file and the isometric draw the line once.
+        assert_eq!(crate::export::pcf(&d.m).unwrap(), pcf_bare);
+        // The jacket's wall is checked under its own pressure.
+        let mut c = d.m.conds[0].clone();
+        c.p[0] = 10e5;
+        d.apply(Op::Set { item: Item::Cond(c) }).unwrap();
+        crate::examples::support(&mut d, 10, crate::model::SupKind::Anchor, "A");
+        let r = crate::solve::analyze(&d.m).unwrap();
+        assert!(r.walls.iter().any(|w| w.at == "jacket") && r.walls.iter().any(|w| w.at == "jacket bend"));
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        // A file keeps the jackets.
+        let (m2, warn) = crate::model::from_json(&crate::model::to_json(&d.m)).unwrap();
+        assert!(warn.is_empty() && m2.jackets == d.m.jackets && m2.elements.iter().all(|e| e.jacket == 1));
+        // Refused: a pipe a jacket uses deleted; a jacket narrower inside than the core; a jacket
+        // on a tee or with a cold spring.
+        assert!(d.apply(Op::Delete { ids: vec![jp] }).is_err());
+        let mut narrow = d.m.jackets.clone();
+        narrow[0].pipe = d.m.pipes[0].id;
+        assert!(d.apply(Op::SetJackets { list: narrow }).is_err());
+        let mut e = d.m.elements[1].clone();
+        e.comp = Comp::Tee { tee: crate::model::TeeKind::Welding, pad: 0.0 };
+        assert!(d.apply(Op::Set { item: Item::Element(e) }).is_err());
+        let mut e = d.m.elements[1].clone();
+        e.cold = 0.01;
+        assert!(d.apply(Op::Set { item: Item::Element(e) }).is_err());
+        // Without the jacket the elements are bare again.
+        d.apply(Op::SetJackets { list: vec![] }).unwrap();
+        assert!(d.m.elements.iter().all(|e| e.jacket == 0));
+        // A file whose jacket went missing opens with bare pipe.
+        let mut v: serde_json::Value = serde_json::from_str(&crate::model::to_json(&m2)).unwrap();
+        v.as_object_mut().unwrap().remove("jackets");
+        let text = v.to_string();
+        let (m3, warn) = crate::model::from_json(&text).unwrap();
+        assert!(m3.elements.iter().all(|e| e.jacket == 0) && warn.iter().any(|w| w.contains("bare pipe")), "{warn:?}");
+    }
 
     #[test]
     fn a_bend_becomes_an_arc() {

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.13 — 2026-12-06
+
+Jacketed pipe.
+
+**Jackets.** Properties › Jackets: each jacket is a pipe of the model, a material and line conditions (the heating or cooling medium's temperatures and pressures, and its density as the pipe's contents). Put one on straight pipe and bends in the element's Inspector (Jacket), or on every element at once.
+
+**Two pipes on the same nodes.** The core and the jacket are analysed as two pipes joined at every node, as their closures and spacers hold them. When one grows more than the other, the one is stretched and the other squeezed. The jacket carries the insulation (the core's is left out), its medium fills the annulus only, and the supports, wind and soil act on it. Both are checked with the piping code's equations: the jacket's longitudinal pressure stress is that of the annulus, P (di² − dc²) / (Do² − di²), and its wall is checked under its own pressure ("jacket", "jacket bend"). Results list the jacket's points as "jacket"; the 3D view draws the jacket see-through round its core; the report lists the jackets. The .pcf file and the isometric draw the line once.
+
+**Not checked.** The core's collapse under the jacket's pressure from outside, and the closures' own stresses: the report, the Jackets dialog and Help say so.
+
+**Example.** A steam-jacketed sulphur line: 4" molten sulphur at 140 °C in a 6" steam jacket at 148 °C, with a warm-up case (jacket hot, core at 100 °C) that gives the largest forces between them.
+
+**Verified.** Benchmark 48: a jacketed cantilever: the free end's growth by the stiffness-weighted strain, the axial force in the core and in the jacket, the anchor's load from both pipes, the product, the annulus and the insulation, and the core's and the jacket's pressure stresses. Engine tests for the jacket's rules, the twin segments, the file and the export.
+
+**Checked.** Nine new window checks; the real app.
+
 ## 0.7.12 — 2026-12-04
 
 Metric pipe sizes.

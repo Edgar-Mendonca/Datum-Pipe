@@ -384,6 +384,9 @@ struct Part {
     over: Option<[f64; 4]>,
     /// Mass per length (kg/m), for the natural frequencies.
     mass_len: f64,
+    /// A jacket's core pipe's outside diameter (0 otherwise): the jacket's pressure acts on the
+    /// annulus between them.
+    core_od: f64,
 }
 
 /// The equivalent beam of an expansion joint of length `l` with the maker's spring rates: EA = ka l,
@@ -444,7 +447,7 @@ pub fn strain(alpha: &[[f64; 2]], t: f64, t0: f64) -> f64 {
 /// there is no single axis: the first segment's is used and the caller warns (found by review:
 /// averaging every segment skewed a line stop at a tee).
 fn pipe_dir(g: &Geom, pt: usize) -> (V, bool) {
-    let dirs: Vec<V> = g.segs.iter().filter_map(|s| if s.a == pt { Some(g.at(s, 0.0).1) } else if s.b == pt { Some(scale(g.at(s, 1.0).1, -1.0)) } else { None }).collect();
+    let dirs: Vec<V> = g.segs.iter().filter(|s| !s.jacket).filter_map(|s| if s.a == pt { Some(g.at(s, 0.0).1) } else if s.b == pt { Some(scale(g.at(s, 1.0).1, -1.0)) } else { None }).collect();
     for (i, a) in dirs.iter().enumerate() {
         for b in &dirs[i + 1..] {
             if dot(*a, *b) < -0.999 {
@@ -1026,6 +1029,23 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         // expansion joint's weight spread along it in place of the pipe's metal; a reducer's the
         // average of its ends. With g = 1 it is the mass per length, for the natural frequencies.
         let reducer_to = match m.elements.iter().find(|e| e.id == s.element).map(|e| e.comp.clone()) { Some(Comp::Reducer { to }) => Some(to), _ => None };
+        // Jacketed pipe (0.7.13): the core carries no insulation (the jacket does), and the jacket's
+        // contents fill the annulus only, round the core.
+        let elem = m.elements.iter().find(|e| e.id == s.element);
+        let jacketed = elem.is_some_and(|e| e.jacket != 0);
+        let core_od = if s.jacket { elem.and_then(|e| m.pipe(e.pipe)).map_or(0.0, |p| p.od) } else { 0.0 };
+        let jacket_off = |water: bool, g: f64| -> f64 {
+            let pi4 = std::f64::consts::PI / 4.0;
+            if s.jacket {
+                pi4 * core_od * core_od * if water { WATER } else { pipe.fluid_rho } * g
+            } else if jacketed {
+                let d1 = pipe.od + 2.0 * pipe.ins_t;
+                let d2 = d1 + 2.0 * pipe.clad_t;
+                (pi4 * (d1 * d1 - pipe.od * pipe.od) * pipe.ins_rho + pi4 * (d2 * d2 - d1 * d1) * pipe.clad_rho) * g
+            } else {
+                0.0
+            }
+        };
         let len = el.line.length().max(1e-9);
         let wt = |g: f64| -> (f64, f64) {
             let wg = |pipe: u32, rho: f64, water: bool| weight_g(m, pipe, rho, water, g);
@@ -1040,7 +1060,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 w = (w + wg(to, mat.rho, false)) / 2.0;
                 ww = (ww + wg(to, mat.rho, true)) / 2.0;
             }
-            (w, ww)
+            (w - jacket_off(false, g), ww - jacket_off(true, g))
         };
         let (mut w, mut ww) = wt(m.settings.g);
         let mass_len = wt(1.0).0 + s.extra / 9.806_65;
@@ -1062,21 +1082,21 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let mut strain3: [f64; N_OPE] = std::array::from_fn(|i| strain(&mat.alpha, cond.t[i], amb));
         // Pressure elongation of straight pipe (not bends, rigid parts or reducers), when chosen.
         let is_reducer = s.pipe_b != s.pipe;
-        if m.settings.pressure_elongation && matches!(s.shape, Shape::Straight) && !rigid && !is_reducer {
+        if m.settings.pressure_elongation && matches!(s.shape, Shape::Straight) && !rigid && !is_reducer && !s.jacket {
             for i in 0..N_OPE {
                 strain3[i] += code::pressure_strain(cond.p[i], pipe.od, pipe.wall, e_cold, mat.nu);
             }
         }
         let _ = si;
         let cs = m.elements.iter().find(|e| e.id == s.element).filter(|e| e.cold > 0.0).map_or(0.0, |e| -e.cold / e.length());
-        parts.push(Part { el, sec: (secf(0.0), secf(1.0)), w, w_water: ww, strain: strain3, cs, e_cold, mat: mat.id, corrosion: [pipe.corrosion, m.pipe(s.pipe_b).map_or(pipe.corrosion, |q| q.corrosion)], p: std::array::from_fn(|i| if i < N_OPE { cond.p[i] } else { cond.hydro }), t: cond.t, sif, plane, ze: [None; 2], over, mass_len });
+        parts.push(Part { el, sec: (secf(0.0), secf(1.0)), w, w_water: ww, strain: strain3, cs, e_cold, mat: mat.id, corrosion: [pipe.corrosion, m.pipe(s.pipe_b).map_or(pipe.corrosion, |q| q.corrosion)], p: std::array::from_fn(|i| if i < N_OPE { cond.p[i] } else { cond.hydro }), t: cond.t, sif, plane, ze: [None; 2], over, mass_len, core_od });
     }
     // Tees: their SIF at every segment end on the tee's point.
     for t in &g.tees {
         let Some(p) = m.pipe(t.pipe) else { continue };
         let s = code::tee(t.kind, p.wall, p.od, t.pad);
         let branch = t.branch.filter(|_| m.settings.branch_ze).and_then(|(el, bp)| Some((el, m.pipe(bp)?)));
-        for (i, seg) in g.segs.iter().enumerate() {
+        for (i, seg) in g.segs.iter().enumerate().filter(|(_, s)| !s.jacket) {
             for (end, pt) in [(0, seg.a), (1, seg.b)] {
                 if pt == t.point {
                     let cur = parts[i].sif[end];
@@ -1119,7 +1139,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let pt = *g.node_point.get(&z.node)?;
         let a = if norm(z.axis) > 1e-9 { unit(z.axis) } else {
             // Along the pipe, pointing from the nozzle into it.
-            let s = g.segs.iter().find(|s| s.a == pt || s.b == pt)?;
+            let s = g.segs.iter().find(|s| !s.jacket && (s.a == pt || s.b == pt))?;
             let (p, t) = g.at(s, if s.a == pt { 0.0 } else { 1.0 });
             let _ = p;
             if s.a == pt { t } else { scale(t, -1.0) }
@@ -1207,7 +1227,8 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let dia = m.pipe(s.pipe).map_or(0.0, |p| p.od + 2.0 * (p.ins_t + p.clad_t));
         // The design pressure averaged along the segment (it changes with elevation with a profile).
         let qw = (0..9).map(|k| m.settings.wind_at(parts[i].el.line.at(parts[i].el.line.length() * (k as f64 + 0.5) / 9.0).0[1])).sum::<f64>() / 9.0;
-        let buried = m.elements.iter().any(|e| e.id == s.element && e.soil != 0);
+        // Buried pipe has no wind, nor has the core of jacketed pipe (its jacket takes it).
+        let buried = m.elements.iter().any(|e| e.id == s.element && (e.soil != 0 || (e.jacket != 0 && !s.jacket)));
         q_occ[0][i] = if buried { [0.0; 3] } else { scale(sub(wd, scale(chord, dot(wd, chord))), qw * m.settings.wind_cd * dia) };
         q_occ[1][i] = scale(m.settings.seis, parts[i].w);
         let (pa, pb, k, rigid) = props_of(i);
@@ -1255,7 +1276,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     let mut reliefs = vec![];
     for r in &m.reliefs {
         let Some(&pt) = g.node_point.get(&r.node) else { continue };
-        let segs: Vec<&crate::geom::Seg> = g.segs.iter().filter(|s| s.a == pt || s.b == pt).collect();
+        let segs: Vec<&crate::geom::Seg> = g.segs.iter().filter(|s| !s.jacket && (s.a == pt || s.b == pt)).collect();
         let Some(s) = segs.first() else { continue };
         // Out of the pipe at the node: from its other end towards the node.
         let (_, t) = g.at(s, if s.a == pt { 0.0 } else { 1.0 });
@@ -1335,7 +1356,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     // across it horizontally, and up/down (uplift and bearing); a vertical pipe has two across.
     let mut soils: Vec<SoilSp> = vec![];
     for (i, s) in g.segs.iter().enumerate() {
-        let Some(soil) = m.elements.iter().find(|e| e.id == s.element).filter(|e| e.soil != 0).and_then(|e| m.soils.iter().find(|x| x.id == e.soil)) else { continue };
+        let Some(soil) = m.elements.iter().find(|e| e.id == s.element).filter(|e| e.soil != 0 && (e.jacket == 0 || s.jacket)).and_then(|e| m.soils.iter().find(|x| x.id == e.soil)) else { continue };
         let Some(pipe) = m.pipe(s.pipe) else { continue };
         let d = pipe.od + 2.0 * (pipe.ins_t + pipe.clad_t);
         let (ult, y) = (soil.ultimate(d), soil.yields());
@@ -2012,10 +2033,13 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     let sec = if end == 0 { p.sec.0 } else { p.sec.1 };
                     let sif = p.sif[end];
                     // The code's sustained and range expressions.
-                    let sus = |pr: f64| match m.settings.code {
+                    // A jacket's pressure pushes on the annulus only (0.7.13): its longitudinal
+                    // pressure stress is that of P (1 − dc²/di²) on the whole bore.
+                    let annulus = if p.core_od > 0.0 { let di = sec.od - 2.0 * (sec.wall - p.corrosion[end]); (1.0 - (p.core_od / di).powi(2)).max(0.0) } else { 1.0 };
+                    let sus = |pr: f64| { let pr = pr * annulus; match m.settings.code {
                         code::PipingCode::Process => code::sustained(loads, sif, pr, sec.od, sec.wall - p.corrosion[end], p.ze[end].map(|z| z.1)),
                         code::PipingCode::Power | code::PipingCode::European => code::sustained_power(loads, sif, pr, sec.od, sec.wall - p.corrosion[end], p.ze[end].map(|z| z.1)),
-                    };
+                    } };
                     let occ_allow = m.settings.occ_k * sh;
                     let (stress, allow) = if occ_range {
                         // The sustained stress plus the stress of the occasional loads (the same
@@ -2113,13 +2137,22 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     let mut walls = vec![];
     // Straight pipe; a bend at its intrados (the bend factor I); a reducer at both ends, each with
     // its own pipe.
-    for e in &m.elements {
-        let (Some(p), Some(mat), Some(cond)) = (m.pipe(e.pipe), m.material(e.material), m.cond(e.cond)) else { continue };
+    // A jacket's own wall under its pressure too (0.7.13), as "jacket" and "jacket bend".
+    let jackets: Vec<(&crate::model::Element, Option<&crate::model::Jacket>)> = m.elements.iter().flat_map(|e| std::iter::once((e, None)).chain(m.jackets.iter().find(|j| e.jacket != 0 && j.id == e.jacket).map(|j| (e, Some(j))))).collect();
+    for (e, jk) in jackets {
+        let (pipe, material, cond) = jk.map_or((e.pipe, e.material, e.cond), |j| (j.pipe, j.material, j.cond));
+        let (Some(p), Some(mat), Some(cond)) = (m.pipe(pipe), m.material(material), m.cond(cond)) else { continue };
         if mat.allow.is_empty() {
             continue;
         }
         let mut checks: Vec<(&crate::model::Pipe, f64, &'static str)> = vec![];
         match &e.comp {
+            Comp::Bend { bend, r } if jk.is_some() => {
+                checks.push((p, 1.0, "jacket"));
+                let rb = crate::geom::bend_radius(m, *bend, *r, e.pipe);
+                checks.push((p, code::bend_factor(rb, p.od).0, "jacket bend"));
+            }
+            _ if jk.is_some() => checks.push((p, 1.0, "jacket")),
             Comp::Reducer { to } => {
                 let q = m.pipe(*to).unwrap_or(p);
                 let (big, small) = if q.od < p.od { ("large end", "small end") } else { ("small end", "large end") };

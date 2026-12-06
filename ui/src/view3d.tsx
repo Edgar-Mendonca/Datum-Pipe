@@ -290,8 +290,15 @@ const View3DInner = () => {
       if (col) { if (!colourMats.has(col)) colourMats.set(col, ol(new THREE.MeshStandardMaterial({ color: col, metalness: 0.1, roughness: 0.5 }))); return colourMats.get(col)!; }
       return sg.rigid ? darkMat : buried.has(sg.element) ? soilMat : steel;
     };
+    // A jacket (0.7.13) is see-through, in its own colour, so its core shows inside it.
+    const glass = new Map<THREE.Material, THREE.Material>();
+    const jacketMat = (base: THREE.Material) => {
+      let gm = glass.get(base);
+      if (!gm) { gm = base.clone(); gm.transparent = true; gm.opacity = 0.32; gm.depthWrite = false; gm.userData = {}; glass.set(base, gm); }
+      return gm;
+    };
     /** The material of an element's pipe (its colour by result or property). */
-    const sg0Mat = (el: number) => { const si = g.segs.findIndex(x => x.element === el); return si >= 0 ? matFor(si, g.segs[si]) : steel; };
+    const sg0Mat = (el: number) => { const si = g.segs.findIndex(x => x.element === el && !x.jacket); return si >= 0 ? matFor(si, g.segs[si]) : steel; };
     const dispAt = (sg: Seg, f: number): Vec => {
       if (!dsrc) return [0, 0, 0];
       const da = dsrc[sg.a], db = dsrc[sg.b];
@@ -329,7 +336,7 @@ const View3DInner = () => {
         geoCache.set(key, gg); return gg;
       };
       geo = keep(`${r0},${r1}`, () => sg.shape.kind === "arc" ? new THREE.TubeGeometry(curve, steps, r0, rad, false) : Math.abs(r0 - r1) > 1e-6 ? reducerGeo(pa as Vec, pb2 as Vec, r0, r1, rad) : straight(r0, r1));
-      const mesh = new THREE.Mesh(geo, matFor(si, sg));
+      const mesh = new THREE.Mesh(geo, sg.jacket ? jacketMat(matFor(si, sg)) : matFor(si, sg));
       mesh.userData = { element: sg.element };
       group.add(mesh); pickables.push(mesh);
       if (ampl > 0) addDeform(geo, sg, dispAt);
@@ -349,7 +356,7 @@ const View3DInner = () => {
     for (const t of g.tees) {
       const p = pipeOf(t.pipe); if (!p) continue;
       const R = drawMode() === "centre" ? 0 : p.od / 2, c = g.points[t.point].p as Vec;
-      const away = g.segs.filter(x => x.a === t.point || x.b === t.point).map(x => ({ el: x.element, d: x.a === t.point ? segAt(g, x, 0)[1] : mul(segAt(g, x, 1)[1], -1), pipe: x.a === t.point ? x.pipe : x.pipe_b }));
+      const away = g.segs.filter(x => !x.jacket && (x.a === t.point || x.b === t.point)).map(x => ({ el: x.element, d: x.a === t.point ? segAt(g, x, 0)[1] : mul(segAt(g, x, 1)[1], -1), pipe: x.a === t.point ? x.pipe : x.pipe_b }));
       const br = t.branch ? away.find(x => x.el === t.branch![0]) : undefined, run = away.find(x => x !== br);
       if (!R || !br || !run) { if (R) { const sp = new THREE.Mesh(new THREE.SphereGeometry(R * 1.04, 24, 16), steel); sp.position.copy(V(c)); group.add(sp); } continue; }
       const rb = (pipeOf(br.pipe)?.od ?? p.od) / 2;
@@ -374,8 +381,9 @@ const View3DInner = () => {
     // Supports, nozzles and loads.
     const sz = Math.max(od0, ext * 0.012);
     const dirAt = (pi: number): Vec => { const sg = g.segs.find(x => x.a === pi || x.b === pi); return sg ? segAt(g, sg, sg.a === pi ? 0 : 1)[1] : [1, 0, 0]; };
-    // The pipe's radius (and with insulation) at a point: of the first piece that meets it.
-    const radAt = (pi: number): [number, number] => { const sg = g.segs.find(x => x.a === pi || x.b === pi); const p = sg ? pipeOf(sg.a === pi ? sg.pipe : sg.pipe_b) : m.pipes[0]; const r = (p?.od ?? 0.17) / 2; return [r, r + (p?.ins_t ?? 0) + (p?.clad_t ?? 0)]; };
+    // The pipe's radius (and with insulation) at a point: of the first piece that meets it (a
+    // jacket's, where there is one: the supports carry the jacket).
+    const radAt = (pi: number): [number, number] => { const sg = g.segs.find(x => x.jacket && (x.a === pi || x.b === pi)) ?? g.segs.find(x => x.a === pi || x.b === pi); const p = sg ? pipeOf(sg.a === pi ? sg.pipe : sg.pipe_b) : m.pipes[0]; const r = (p?.od ?? 0.17) / 2; return [r, r + (p?.ins_t ?? 0) + (p?.clad_t ?? 0)]; };
     const atNozzle = new Set(m.nozzles.map(z => z.node));
     const beamMat = ol(new THREE.MeshStandardMaterial({ color: 0x7d8792, metalness: 0.45, roughness: 0.5 }));
     for (const sp of m.supports) {

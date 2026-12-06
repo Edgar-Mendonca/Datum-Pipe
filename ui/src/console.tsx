@@ -154,12 +154,15 @@ export const Graphs = () => {
     const g = r.geom; let x = 0;
     const pts: { x: number; y: number }[] = [], marks: { x: number; label: string }[] = [];
     const ratio = new Array(g.segs.length).fill(0);
-    for (const s of c.stresses) ratio[s.seg] = Math.max(ratio[s.seg], s.ratio);
+    // A jacket's pieces lie on their core's (0.7.13): the graph follows the core and shows the
+    // worse of the two.
+    const twin = g.segs.map((sg, i) => sg.jacket ? g.segs.findIndex(x => !x.jacket && x.a === sg.a && x.b === sg.b && x.element === sg.element) : i);
+    for (const s of c.stresses) { const k = twin[s.seg] >= 0 ? twin[s.seg] : s.seg; ratio[k] = Math.max(ratio[k], s.ratio); }
     const mv = (i: number) => { const d = c.disp[i]; return d ? Math.hypot(d[0], d[1], d[2]) : 0; };
     // Along the route: the pieces in the order of the elements (the analysis lists bends' pieces
     // last; found in the real app, the bends were drawn at the end of the graph).
     const at = new Map((model()?.elements ?? []).map((e, k) => [e.id, k]));
-    const order = g.segs.map((sg, i) => ({ sg, i })).sort((a, b) => (at.get(a.sg.element) ?? 0) - (at.get(b.sg.element) ?? 0) || a.i - b.i);
+    const order = g.segs.map((sg, i) => ({ sg, i })).filter(x => !x.sg.jacket).sort((a, b) => (at.get(a.sg.element) ?? 0) - (at.get(b.sg.element) ?? 0) || a.i - b.i);
     order.forEach(({ sg, i }) => {
       const ya = what() === "ratio" ? ratio[i] : mv(sg.a), yb = what() === "ratio" ? ratio[i] : mv(sg.b);
       const lab = g.points[sg.a].node;

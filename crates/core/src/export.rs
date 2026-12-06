@@ -54,7 +54,9 @@ pub fn pcf(m: &Model) -> Result<String, String> {
     if m.elements.is_empty() {
         return Err("There is no piping to export yet.".into());
     }
-    let g = Geom::build(m)?;
+    let mut g = Geom::build(m)?;
+    // The jackets (0.7.13) lie on their cores: the line is drawn once.
+    g.segs.retain(|s| !s.jacket);
     let bore = |pipe: u32| -> String {
         let Some(p) = m.pipe(pipe) else { return "0".into() };
         if let Some(dn) = crate::library::parse_dn(&p.nps) {

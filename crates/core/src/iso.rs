@@ -94,7 +94,9 @@ fn dir_name(d: V) -> &'static str {
 
 /// The isometric, with at most `per_sheet` elements on a sheet (0: everything on one).
 pub fn draw(m: &Model, per_sheet: usize) -> Result<Iso, String> {
-    let g = Geom::build(m)?;
+    let mut g = Geom::build(m)?;
+    // The jackets (0.7.13) lie on their cores: the line is drawn once.
+    g.segs.retain(|s| !s.jacket);
     if m.elements.is_empty() {
         return Ok(Iso::default());
     }

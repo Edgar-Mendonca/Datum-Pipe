@@ -42,6 +42,7 @@ const shots = process.env.SHOTS;
             if (a.op.SetReliefs) nx.m.reliefs = a.op.SetReliefs.list;
             if (a.op.SetVessels) nx.m.vessels = a.op.SetVessels.list;
             if (a.op.SetThermowells) nx.m.thermowells = a.op.SetThermowells.list;
+            if (a.op.SetJackets) nx.m.jackets = a.op.SetJackets.list;
             if (a.op.Set?.item?.Pipe) nx.m.pipes = nx.m.pipes.map(q => q.id === a.op.Set.item.Pipe.id ? a.op.Set.item.Pipe : q);
             if (a.op.SetCases) nx.m.cases = a.op.SetCases.cases.map((c, i) => ({ ...c, id: c.id || 8000 + i }));
             window.__cur = nx; return nx;
@@ -887,6 +888,33 @@ const shots = process.env.SHOTS;
     { const f = await p.$('.dlg .iprow:has(label:text-is("Nominal wall")) input'); await f.fill("6.3"); await f.press("Tab"); await p.waitForTimeout(250); }
     { const q = (await lastOp())?.Set?.item?.Pipe; check("a wall typed for a metric size keeps it: DN 65 × 6.3", q?.nps === "DN65" && Math.abs(q.wall - 0.0063) < 1e-12 && q.name === "DN 65 × 6.3", JSON.stringify(q)); }
     await p.keyboard.press("Escape"); await p.waitForTimeout(150); }
+
+  // 0.7.13: jacketed pipe: the Jackets dialog, the element's jacket, the jacket's stresses.
+  { await open("jacketed"); await p.waitForTimeout(200);
+    await p.click('.egrid tbody tr:nth-child(2) td.rn'); await p.waitForTimeout(150);
+    check("a jacketed element shows its jacket in the Inspector", (await p.inputValue("#jacketsel")) === "1");
+    await p.click('.insp button:text-is("Jackets")'); await p.waitForTimeout(300);
+    { const t = (await p.textContent(".dlg .tbl")) ?? "";
+      check("the Jackets dialog lists the steam jacket on every element", t.includes("10–20, 20–30, 30–40, 40–50") && (await p.$$(".dlg .tbl tbody tr")).length === 1, t.slice(0, 200)); }
+    await p.click('.dlg button:text-is("Add a jacket")'); await p.waitForTimeout(250);
+    { const l = (await lastOp())?.SetJackets?.list ?? []; check("Add a jacket sends a second jacket with its own number and a pipe wider than the core", l.length === 2 && l[1].id === 2 && l[1].pipe === fix.models.jacketed.m.pipes[1].id, JSON.stringify(l[1])); }
+    await p.click('.dlg .tbl tbody tr:nth-child(2) button:text-is("On every element")'); await p.waitForTimeout(250);
+    { const b = (await lastOp())?.Batch ?? []; check("On every element puts the jacket on each straight pipe and bend in one step", b.length === 4 && b.every(o => o.Set?.item?.Element?.jacket === 2), JSON.stringify(b).slice(0, 200)); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    await open("jacketed");
+    await p.click('.tabs > button:text-is("Properties")'); await p.waitForTimeout(100);
+    check("Properties has a Jackets button", !!(await p.$('.ribbon button:has-text("Jackets")')));
+    check("the model tree counts the jackets", ((await p.textContent("body")) ?? "").includes("Jackets"));
+    await p.keyboard.press("F5"); await p.waitForTimeout(400);
+    await p.click('.side button[title="Results"]'); await p.waitForTimeout(200);
+    await p.click('.rtabs button:text-is("Code stresses")'); await p.waitForTimeout(200);
+    await p.click('.ctabs button:has(b:text-is("SUS"))'); await p.waitForTimeout(200);
+    { const t = (await p.textContent(".rtable")) ?? ""; check("the code stresses list the jacket's points as jacket", t.includes("10–20 jacket") && t.includes("40–50 jacket"), t.slice(0, 200)); }
+    await p.click('.rtabs button:text-is("Minimum wall")'); await p.waitForTimeout(200);
+    check("the minimum wall checks the jacket and its bend", ((await p.textContent(".rtable")) ?? "").includes("jacket bend"));
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(300);
+    check("the report lists the jackets", ((await p.textContent(".preport")) ?? "").includes("Jackets (jacketed pipe)"));
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

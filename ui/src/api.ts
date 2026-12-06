@@ -16,7 +16,10 @@ export type Comp =
   | { kind: "pipe" } | { kind: "bend"; bend: BendKind; r: number } | { kind: "tee"; tee: TeeKind; pad: number }
   | { kind: "reducer"; to: number } | { kind: "rigid"; rigid: RigidKind; mass: number } | ({ kind: "bellows" } & Bellows);
 export interface Bellows { axial: number; lateral: number; angular: number; torsion: number; area: number; tied: boolean; mass: number }
-export interface Element { id: number; from: number; to: number; d: V3; pipe: number; material: number; cond: number; comp: Comp; extra: number; cold?: number; soil?: number }
+export interface Element { id: number; from: number; to: number; d: V3; pipe: number; material: number; cond: number; comp: Comp; extra: number; cold?: number; soil?: number; jacket?: number }
+/** A jacket (0.7.13): the outer pipe round the core of each jacketed element, with its own pipe,
+ *  material and line conditions (the heating or cooling medium's). */
+export interface Jacket { id: number; name: string; pipe: number; material: number; cond: number }
 export interface Pipe { id: number; name: string; nps: string; sched: string; od: number; wall: number; corrosion: number; mill: number; ins_t: number; ins_rho: number; clad_t: number; clad_rho: number; fluid_rho: number }
 export interface Material { id: number; name: string; rho: number; nu: number; e: [number, number][]; alpha: [number, number][]; allow: [number, number][]; quality: number; weld: number; y: number; source: string }
 export interface Cond { id: number; name: string; t: V3; p: V3; hydro: number }
@@ -45,7 +48,7 @@ export const opeCases = (m?: { settings: { n_ope?: number; ambient: number }; co
 export interface Settings { n_ope?: number; sus_ope?: boolean; ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number }
 export interface Model {
   format: number; name: string; notes: string; units: "SI" | "US"; project: Project; settings: Settings;
-  nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[]; thermowells?: Thermowell[];
+  nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[]; thermowells?: Thermowell[]; jackets?: Jacket[];
 }
 /** A thermowell (0.7.9): shape, material, flow, and the check's coefficients and limits (SI). */
 export interface Thermowell { name: string; node: number; shape: "straight" | "tapered" | "stepped"; length: number; root: number; tip: number; bore: number; step: number; shield: number; e: number; rho_m: number; allow: number; fatigue: number; sensor: number; mount_k: number; velocity: number; rho_f: number; visc: number; pressure: number; st: number; cd: number; cl: number; cdi: number; ca: number; damping: number; limit: number }
@@ -55,7 +58,7 @@ export interface Out { m: Model; path: string | null; dirty: boolean; undo: bool
 // ---------- analysis geometry and results (crates/core/src/geom.rs, solve.rs) ----------
 export interface GPoint { p: V3; label: string; node: number | null }
 export type GShape = { kind: "straight" } | { kind: "arc"; centre: V3; normal: V3; r: number; angle: number };
-export interface Seg { a: number; b: number; shape: GShape; element: number; pipe: number; pipe_b: number; material: number; cond: number; rigid: [RigidKind, number] | null; bellows?: Bellows; bend: number | null; extra: number; length: number }
+export interface Seg { a: number; b: number; shape: GShape; element: number; pipe: number; pipe_b: number; material: number; cond: number; rigid: [RigidKind, number] | null; bellows?: Bellows; bend: number | null; extra: number; length: number; jacket?: boolean }
 export interface GTee { node: number; point: number; kind: TeeKind; pad: number; pipe: number; normal: V3; branch?: [number, number] | null }
 export interface Geom { points: GPoint[]; segs: Seg[]; tees: GTee[]; node_point: Record<string, number>; warnings: string[] }
 export type Six = [number, number, number, number, number, number];

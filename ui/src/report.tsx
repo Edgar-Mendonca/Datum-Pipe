@@ -60,6 +60,10 @@ export const ReportBody = (p: { m: Model }): Block[] => {
       <table class="tbl"><thead><tr><th>Soil</th><th class="r">Depth ({unit("coord")})</th><th class="r">γ ({unit("uweight")})</th><th class="r">φ (°)</th><th class="r">c ({unit("wpress")})</th><th class="r">f</th><th class="r">α</th><th>Elements</th></tr></thead><tbody>
         <For each={m.soils}>{s => <tr><td>{s.name}</td><td class="r">{v("coord", s.depth)}</td><td class="r">{v("uweight", s.gamma)}</td><td class="r">{s.phi}</td><td class="r">{v("wpress", s.c)}</td><td class="r">{s.f}</td><td class="r">{s.alpha}</td><td>{m.elements.filter(e => e.soil === s.id).map(e => `${e.from}–${e.to}`).join(", ")}</td></tr>}</For></tbody></table>
       <p class="muted small">The soil's resistances along, across, up and down are worked out from these by classical soil mechanics (Help › Sources), elastic up to the ultimate and then yielding; values given by the user replace them.</p></div>] : []),
+    ...((m.jackets ?? []).length ? [() => <div><h4>Jackets (jacketed pipe)</h4>
+      <table class="tbl"><thead><tr><th>Jacket</th><th>Pipe</th><th>Material</th><th>Line conditions</th><th>Elements</th></tr></thead><tbody>
+        <For each={m.jackets}>{j => <tr><td>{j.name}</td><td>{m.pipes.find(p => p.id === j.pipe)?.name}</td><td>{m.materials.find(x => x.id === j.material)?.name}</td><td>{m.conds.find(x => x.id === j.cond)?.name}</td><td>{m.elements.filter(e => e.jacket === j.id).map(e => `${e.from}–${e.to}`).join(", ")}</td></tr>}</For></tbody></table>
+      <p class="muted small">The core and the jacket are two pipes on the same nodes, joined at every node; each is checked with the piping code's equations, the jacket's pressure acting on the annulus. The core's collapse under the jacket's pressure is not checked.</p></div>] : []),
     () => <div><h3>2. Load cases</h3>
       <table class="tbl"><thead><tr><th>Case</th><th>Kind</th><th>Made of</th><th>Check</th></tr></thead><tbody>
         <For each={m.cases}>{c => <tr><td>{c.name}</td><td>{c.kind.toUpperCase()}</td><td>{recipeText(c, m.cases)}</td><td>{checkText(c.kind)}</td></tr>}</For></tbody></table>

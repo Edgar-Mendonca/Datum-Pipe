@@ -585,6 +585,29 @@ mod tests {
     }
 
     #[test]
+    fn own_spectra_and_missing_mass_settings() {
+        let mut d = Doc::new(Model::new());
+        let mut s = d.m.settings.clone();
+        s.dir_spectra[2] = vec![[1.0, 0.3], [33.0, 0.1]];
+        s.missing_mass = true;
+        d.apply(Op::SetSettings { s: s.clone(), units: "SI".into() }).unwrap();
+        // A file keeps them; a file without them (older) opens with none and no correction.
+        let (m2, w) = crate::model::from_json(&crate::model::to_json(&d.m)).unwrap();
+        assert!(w.is_empty() && m2.settings.dir_spectra == s.dir_spectra && m2.settings.missing_mass);
+        let mut v: serde_json::Value = serde_json::from_str(&crate::model::to_json(&d.m)).unwrap();
+        let st = v["settings"].as_object_mut().unwrap();
+        st.remove("dir_spectra");
+        st.remove("missing_mass");
+        let (m3, w) = crate::model::from_json(&v.to_string()).unwrap();
+        assert!(w.is_empty() && m3.settings.dir_spectra.iter().all(|x| x.is_empty()) && !m3.settings.missing_mass);
+        // An own spectrum out of order, or with a negative acceleration, is refused.
+        s.dir_spectra[0] = vec![[10.0, 0.3], [1.0, 0.1]];
+        assert!(d.apply(Op::SetSettings { s: s.clone(), units: "SI".into() }).is_err());
+        s.dir_spectra[0] = vec![[1.0, -0.3]];
+        assert!(d.apply(Op::SetSettings { s, units: "SI".into() }).is_err());
+    }
+
+    #[test]
     fn a_table_lays_out_and_edits_undo() {
         let mut d = Doc::new(Model::new());
         d.apply(Op::Add { item: el(10, 20, [3.0, 0.0, 0.0]), after: None }).unwrap();

@@ -9,7 +9,7 @@
 //! thermal growth, a steam turbine's nozzle criteria with its nozzle loads by statics, a
 //! flange's equivalent pressure, a relief valve's thrust at an open end, a cantilever from a
 //! flexible nozzle (springs in series), an expansion joint's rates and pressure thrust, wind that changes with height in both
-//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, a spring hanger sized over two of them, metric sizes, and jacketed pipe. `run()` gives the rows of Help › Verification; the test fails on any row
+//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, a spring hanger sized over two of them, metric sizes, jacketed pipe, and the spectrum's missing mass and own spectra by direction. `run()` gives the rows of Help › Verification; the test fails on any row
 //! over its tolerance, so the report is always true for the version that runs it.
 
 use crate::doc::{Item, Op};
@@ -1315,6 +1315,41 @@ pub fn run() -> Vec<Check> {
         let at = |jacket: bool| case(&r, "SUS").stresses.iter().find(|x| x.point == g.node_point[&40] && g.segs[x.seg].jacket == jacket).map_or(f64::NAN, |x| x.stress);
         out.push(row(48, name, "Core's sustained stress, without weight", "stress", 10e5 * dic * dic / (core.od * core.od - dic * dic), at(false), TOL, "P di² / (Do² − di²)"));
         out.push(row(48, name, "Jacket's sustained stress, without weight", "stress", 8e5 * (dij * dij - core.od * core.od) / (jp.od * jp.od - dij * dij), at(true), TOL, "P (di² − dc²) / (Do² − di²): the pressure on the annulus"));
+    }
+    // 49. Missing mass and a spectrum for each direction (0.7.14): benchmark 34's cantilever (3 m
+    // of 6" Sch 40 in 20 elements of h = 0.15 m, held across at its tip in Z), one mode, a common
+    // flat spectrum of 0.2 g used in X and an own flat 0.5 g in Y. In Y the mode takes 0.6131 of
+    // the mass m L and the missing mass the rest of the mass free to move, m (L − h/2) − 0.6131 m L,
+    // at the rigid 0.5 g: V = 0.5 g √((0.6131 m L)² + (m (L − h/2) − 0.6131 m L)²). Along the pipe
+    // the mode takes nothing, so the whole free mass m (L − h/2) at 0.2 g goes into the anchor;
+    // without the correction the anchor gets none of it, and Y gives benchmark 34's 0.6131 m L at
+    // its own 0.5 g, not the common 0.2 g.
+    {
+        let rows: Vec<(u32, u32, f64, f64, f64)> = (0..20u32).map(|i| (10 * (i + 1), 10 * (i + 2), 0.15, 0.0, 0.0)).collect();
+        let mut d = table("Missing mass", &rows);
+        let mut s = d.m.settings.clone();
+        s.modes = 1;
+        s.spectrum = vec![[0.1, 0.2], [100.0, 0.2]];
+        s.dir_spectra[1] = vec![[0.1, 0.5], [100.0, 0.5]];
+        s.rs_dir = [1.0, 1.0, 0.0];
+        s.missing_mass = true;
+        d.apply(Op::SetSettings { s: s.clone(), units: "SI".into() }).unwrap();
+        anchor(&mut d, 10);
+        add(&mut d, Item::Support(Support { node: 210, kind: SupKind::Restraint { dir: [0.0, 0.0, 1.0] }, ..Default::default() }));
+        let r = analyze(&d.m).unwrap();
+        let p = &d.m.pipes[0];
+        let m_len = d.m.materials[0].rho * std::f64::consts::PI / 4.0 * (p.od.powi(2) - (p.od - 2.0 * p.wall).powi(2));
+        let g0 = 9.806_65;
+        let base = |r: &Results, k: usize| r.cases.iter().find(|c| c.name == "OCC SPEC").and_then(|c| c.reactions.iter().find(|x| x.node == 10)).map_or(f64::NAN, |x| x.f[k]);
+        let name = "Response spectrum: missing mass, a spectrum per direction";
+        let (m1, mf) = (0.6131 * m_len * 3.0, m_len * (3.0 - 0.075));
+        out.push(row(49, name, "Base shear in Y with the missing mass (own 0.5 g)", "force", 0.5 * g0 * (m1 * m1 + (mf - m1).powi(2)).sqrt(), base(&r, 1), 1e-2, "The mode's 0.6131 m L and the rest of the free mass at the rigid acceleration, by SRSS"));
+        out.push(row(49, name, "Anchor's axial load: the missing mass along the pipe (common 0.2 g)", "force", 0.2 * g0 * mf, base(&r, 0), TOL, "No mode along the pipe: the whole free mass m (L − h/2) at 0.2 g"));
+        s.missing_mass = false;
+        d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+        let r = analyze(&d.m).unwrap();
+        out.push(row(49, name, "Without the correction: base shear in Y (own 0.5 g)", "force", 0.5 * g0 * m1, base(&r, 1), 1e-2, "Benchmark 34 at the direction's own spectrum: 0.6131 m L Sa"));
+        out.push(row(49, name, "Without the correction: anchor's axial load", "force", 0.0, base(&r, 0), 1e-9, "The mode leaves the mass along the pipe out"));
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {

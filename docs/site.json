@@ -551,6 +551,14 @@
       ]
     },
     {
+      "v": "0.7.14",
+      "title": "Response spectrum: missing mass, a spectrum per direction",
+      "when": "Done",
+      "items": [
+        "The missing-mass correction; an own spectrum in X, Y or Z"
+      ]
+    },
+    {
       "v": "0.8",
       "title": "More options",
       "when": "Next",

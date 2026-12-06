@@ -628,6 +628,13 @@ pub struct Settings {
     pub spectrum: Vec<[f64; 2]>,
     pub rs_dir: [f64; 3],
     pub damping: f64,
+    /// A spectrum of its own for X, Y and Z (0.7.14), as rows like `spectrum`; empty: the common
+    /// one. Each is still multiplied by its direction's factor.
+    pub dir_spectra: [Vec<[f64; 2]>; 3],
+    /// The missing-mass correction (0.7.14): the mass the modes found leave out, shaken at the
+    /// spectrum's rigid (zero period) acceleration, its last row's, and solved statically, added to
+    /// the modes' result by the square root of the sum of squares.
+    pub missing_mass: bool,
     /// Harmonic response (0.4.4): a force and moment amplitude at a node, at a frequency (Hz).
     pub harmonic: Option<Harmonic>,
     /// Spring hangers: the spring table (in order of preference) and the largest load variation
@@ -675,7 +682,7 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, n_ope: 3, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, harmonic: None, springs: typical_springs(), variability: 0.25 }
+        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, n_ope: 3, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, dir_spectra: Default::default(), missing_mass: false, harmonic: None, springs: typical_springs(), variability: 0.25 }
     }
 }
 
@@ -880,7 +887,8 @@ impl Model {
         if !(s.occ_k >= 1.0 && s.occ_k <= 2.0) {
             return Err("The occasional load factor on the hot allowable is between 1 and 2.".into());
         }
-        if !s.spectrum.iter().all(|r| fin(r[0]) && fin(r[1]) && r[0] > 0.0 && r[1] >= 0.0) || s.spectrum.windows(2).any(|w| w[1][0] <= w[0][0]) || !s.rs_dir.iter().all(|v| fin(*v) && *v >= 0.0) || !(s.damping > 0.0 && s.damping < 1.0) {
+        let spec_ok = |sp: &[[f64; 2]]| sp.iter().all(|r| fin(r[0]) && fin(r[1]) && r[0] > 0.0 && r[1] >= 0.0) && sp.windows(2).all(|w| w[1][0] > w[0][0]);
+        if !spec_ok(&s.spectrum) || !s.dir_spectra.iter().all(|sp| spec_ok(sp)) || !s.rs_dir.iter().all(|v| fin(*v) && *v >= 0.0) || !(s.damping > 0.0 && s.damping < 1.0) {
             return Err("The response spectrum needs frequencies above 0 in rising order with accelerations of 0 or more, direction factors of 0 or more, and a damping ratio between 0 and 1.".into());
         }
         if !s.seis.iter().all(|v| fin(*v) && v.abs() <= 10.0) {
@@ -1457,6 +1465,12 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
     if m.settings.harmonic.as_ref().is_some_and(|h| !nodes.contains(&h.node) || !(h.freq >= 0.0 && fin(h.freq)) || !h.f.iter().chain(&h.m).all(|v| fin(*v))) {
         m.settings.harmonic = None;
         warn.push("The harmonic load was damaged or on a missing node and was left out.".into());
+    }
+    for sp in &mut m.settings.dir_spectra {
+        if !sp.iter().all(|r| fin(r[0]) && fin(r[1]) && r[0] > 0.0 && r[1] >= 0.0) || sp.windows(2).any(|w| w[1][0] <= w[0][0]) {
+            sp.clear();
+            warn.push("A direction's own response spectrum was damaged and was left out.".into());
+        }
     }
     if !m.settings.spectrum.iter().all(|r| fin(r[0]) && fin(r[1]) && r[0] > 0.0 && r[1] >= 0.0) || m.settings.spectrum.windows(2).any(|w| w[1][0] <= w[0][0]) {
         m.settings.spectrum = vec![];

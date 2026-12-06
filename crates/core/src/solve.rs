@@ -1482,8 +1482,9 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     // and gaps taken as touching, friction left out; hangers and springs as they are.
     let (mut modes, mut mass_tot) = (vec![], [0.0; 3]);
     let mut dyn_sys = System::new(n);
+    // The lumped mass of every unknown (kept for the missing-mass correction).
+    let mut mass = vec![0.0; n];
     if m.settings.modes > 0 {
-        let mut mass = vec![0.0; n];
         for (i, s) in g.segs.iter().enumerate() {
             let half = parts[i].mass_len * parts[i].el.line.length() / 2.0;
             for pt in [s.a, s.b] {
@@ -1713,15 +1714,18 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         results.push(r);
     }
     // ---------------------------------------------------------------- response spectrum
-    // Each mode's response in each direction: displacements φ Γ Sa(f) / ω² (Sa from the spectrum,
-    // times the direction's factor), its section forces and support loads; the modes combined by
-    // CQC, the directions by SRSS, into the occasional case OCC SPEC.
+    // Each mode's response in each direction: displacements φ Γ Sa(f) / ω² (Sa from the
+    // direction's own spectrum or the common one, times the direction's factor), its section forces
+    // and support loads; the modes combined by CQC; with the missing-mass correction (0.7.14) the
+    // mass the modes leave out, M r − Σ Γ M φ, shaken at the rigid acceleration and solved
+    // statically, added by SRSS; the directions by SRSS, into the occasional case OCC SPEC.
     let mut cases: Vec<LoadCase> = m.cases.clone();
-    let spec = &m.settings.spectrum;
+    let spec_of = |d: usize| -> &Vec<[f64; 2]> { if m.settings.dir_spectra[d].is_empty() { &m.settings.spectrum } else { &m.settings.dir_spectra[d] } };
+    let any_dir = (0..3).any(|d| m.settings.rs_dir[d] != 0.0 && !spec_of(d).is_empty());
     let ope1 = m.cases.iter().find(|c| c.kind == CaseKind::Ope).map(|c| c.id);
-    if let (false, false, Some(o1)) = (modes.is_empty(), spec.is_empty() || m.settings.rs_dir.iter().all(|v| *v == 0.0), ope1) {
+    if let (false, true, Some(o1)) = (modes.is_empty(), any_dir, ope1) {
         let g0 = 9.806_65;
-        let sa = |f: f64| -> f64 {
+        let sa = |spec: &[[f64; 2]], f: f64| -> f64 {
             let a = if f <= spec[0][0] {
                 spec[0][1]
             } else if f >= spec[spec.len() - 1][0] {
@@ -1787,7 +1791,8 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let (mut d2, mut f2, mut r2) = (vec![[0.0f64; 6]; np], vec![[[0.0f64; 6]; 2]; ns], HashMap::<u32, [f64; 6]>::new());
         for d in 0..3 {
             let fac = m.settings.rs_dir[d];
-            if fac == 0.0 {
+            let spec = spec_of(d);
+            if fac == 0.0 || spec.is_empty() {
                 continue;
             }
             // The modal responses in this direction.
@@ -1795,7 +1800,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             let mut mg: Vec<Vec<[[f64; 6]; 2]>> = vec![];
             let mut mr: Vec<HashMap<u32, [f64; 6]>> = vec![];
             for (k, mo) in modes.iter().enumerate() {
-                let amp = fac * mo.participation[d] * sa(mo.freq) / (om[k] * om[k]).max(1e-12);
+                let amp = fac * mo.participation[d] * sa(spec, mo.freq) / (om[k] * om[k]).max(1e-12);
                 let u: Vec<f64> = (0..n).map(|i| mo.shape[i / 6][i % 6] * amp).collect();
                 let (gl, re) = respond(&u);
                 md.push(u);
@@ -1829,6 +1834,43 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 let e = r2.entry(*sid).or_insert([0.0; 6]);
                 for c in 0..6 {
                     e[c] += cqc(&|k| mr[k].get(sid).map_or(0.0, |x| x[c]));
+                }
+            }
+            // The missing mass: F = a0 (M r − Σ Γk M φk) on the unknowns free to move (the mass at
+            // a held one goes straight into its support, as in the modes), a0 the rigid
+            // acceleration (the spectrum's last row) times the factor; u = K⁻¹ F, static.
+            if m.settings.missing_mass {
+                let a0 = fac * sa(spec, f64::INFINITY);
+                let mut f = vec![0.0; n];
+                for i in 0..n {
+                    if held[i] || i % 6 >= 3 {
+                        continue;
+                    }
+                    let modal: f64 = modes.iter().map(|mo| mo.participation[d] * mo.shape[i / 6][i % 6]).sum();
+                    f[i] = a0 * mass[i] * (if i % 6 == d { 1.0 } else { 0.0 } - modal);
+                }
+                if f.iter().any(|v| *v != 0.0) {
+                    let (mut us, _) = dyn_sys.solve_many(&held, &[(f, vec![0.0; n])]).map_err(|e| locate_free(e, &g))?;
+                    let u = us.remove(0);
+                    let (gl, re) = respond(&u);
+                    for p in 0..np {
+                        for c in 0..6 {
+                            d2[p][c] += u[6 * p + c].powi(2);
+                        }
+                    }
+                    for i in 0..ns {
+                        for e in 0..2 {
+                            for c in 0..6 {
+                                f2[i][e][c] += gl[i][e][c].powi(2);
+                            }
+                        }
+                    }
+                    for sid in &sup_ids {
+                        let e = r2.entry(*sid).or_insert([0.0; 6]);
+                        for c in 0..6 {
+                            e[c] += re.get(sid).map_or(0.0, |x| x[c]).powi(2);
+                        }
+                    }
                 }
             }
         }

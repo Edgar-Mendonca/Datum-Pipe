@@ -523,7 +523,11 @@ fn steam() -> Model {
     // site's seismic study) acting horizontally, 5 % damping.
     st.modes = 10;
     st.spectrum = vec![[0.5, 0.08], [2.0, 0.35], [10.0, 0.35], [33.0, 0.12], [50.0, 0.12]];
-    st.rs_dir = [1.0, 0.0, 1.0];
+    st.rs_dir = [1.0, 1.0, 1.0];
+    // Up and down its own spectrum, about two thirds of the horizontal (0.7.14), and the missing-mass
+    // correction for the mass the ten modes leave out.
+    st.dir_spectra[1] = vec![[0.5, 0.05], [2.0, 0.23], [10.0, 0.23], [33.0, 0.08], [50.0, 0.08]];
+    st.missing_mass = true;
     // A pulsating 500 N sideways at the corner 60 at 12 Hz (an example value), as case HARM.
     st.harmonic = Some(crate::model::Harmonic { node: 60, f: [500.0, 0.0, 0.0], m: [0.0; 3], freq: 12.0 });
     d.apply(Op::SetSettings { s: st, units: "SI".into() }).expect("occasional loads");
@@ -539,7 +543,7 @@ fn steam() -> Model {
     d.apply(Op::SetCases { cases: cs }).expect("combination");
     nozzle(&mut d, 70, "T-301 inlet", [0.0, 0.0, -1.0], [12000.0, 9000.0, 12000.0, 12000.0]);
     machine(&mut d, "T-301", crate::equip::EquipKind::Turbine, 1.0, [1.0, 0.0, 0.0]);
-    meta(&mut d, "Steam line on a pipe rack", "8\"-ST-301", "8\" Sch 40 carbon steel, steam at 250 °C and 15 bar, 75 mm of insulation with aluminium cladding. 24 m along a pipe rack on one-way rests with friction (μ 0.3), with guides (3 mm gaps) at 10 and 30 and a line stop at 20 that holds the line along its axis, then 6 m down and 6 m north (on a rest at 65) to a turbine inlet that grows 2 mm up when hot. The turbine's nozzle fails the turbine criteria (Results › Equipment): the line is too stiff near it, so try a loop or a spring near the turbine. Wind (0.8 kPa from the south) and 0.15 g of static seismic are checked as occasional cases, in both directions. Instruments has the thermowell TW-301 at node 40 in 30 m/s of steam.");
+    meta(&mut d, "Steam line on a pipe rack", "8\"-ST-301", "8\" Sch 40 carbon steel, steam at 250 °C and 15 bar, 75 mm of insulation with aluminium cladding. 24 m along a pipe rack on one-way rests with friction (μ 0.3), with guides (3 mm gaps) at 10 and 30 and a line stop at 20 that holds the line along its axis, then 6 m down and 6 m north (on a rest at 65) to a turbine inlet that grows 2 mm up when hot. The turbine's nozzle fails the turbine criteria (Results › Equipment): the line is too stiff near it, so try a loop or a spring near the turbine. Wind (0.8 kPa from the south) and 0.15 g of static seismic are checked as occasional cases, in both directions, and a response spectrum (OCC SPEC) across and along the rack with about two thirds of it up and down, with the missing-mass correction for the mass the ten modes leave out. Instruments has the thermowell TW-301 at node 40 in 30 m/s of steam.");
     d.m
 }
 

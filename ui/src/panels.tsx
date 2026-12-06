@@ -1,7 +1,7 @@
 // The Inspector: the selected element, node, support, nozzle or load, in display units; with
 // nothing selected, the model's name, title block and analysis settings.
 import { For, Show, Switch, Match, JSX } from "solid-js";
-import { Element, Support, Nozzle, Load, SupKind, V3, HarmonicLoad, CODES, num, opeCases } from "./api";
+import { Element, Support, Nozzle, Load, SupKind, V3, HarmonicLoad, Settings, CODES, num, opeCases } from "./api";
 import { model, sel, setSel, act, toast } from "./store";
 import { setCardOpen } from "./tree";
 import { results, stale, curCase } from "./rstate";
@@ -136,18 +136,32 @@ const SupportPanel = (p: { s: Support }) => {
   </>;
 };
 
-/** The response spectrum: acceleration (g) against frequency, the factor in each direction and the damping. */
+/** A spectrum's rows: frequency (Hz) and acceleration (g), kept in rising frequency. */
+const SpecRows = (p: { rows: () => [number, number][]; set: (r: [number, number][]) => void; cls?: string }) => {
+  const put = (i: number, k: 0 | 1, x: number) => { const r = p.rows().map(a => [...a] as [number, number]); r[i][k] = x; if (x < 0 || (k === 0 && x <= 0)) return toast("Frequencies above 0, accelerations 0 or more."); r.sort((a, b) => a[0] - b[0]); if (r.some((a, j) => j > 0 && a[0] === r[j - 1][0])) return toast("Each frequency once."); p.set(r); };
+  const nIn = (v: number, f: (x: number) => void) => <input class="mono" style={{ width: "70px" }} value={num(v, 6)} onChange={e => { const x = +e.currentTarget.value; if (Number.isFinite(x)) f(x); }} />;
+  return <table class={`tbl ${p.cls ?? ""}`}><thead><tr><th>Frequency Hz</th><th>Acceleration g</th><th /></tr></thead><tbody>
+    <For each={p.rows()}>{(r, i) => <tr><td>{nIn(r[0], x => put(i(), 0, x))}</td><td>{nIn(r[1], x => put(i(), 1, x))}</td><td><button class="x" title="Remove this row" onClick={() => p.set(p.rows().filter((_, k) => k !== i()))}>×</button></td></tr>}</For>
+  </tbody></table>;
+};
+
+/** The response spectrum: acceleration (g) against frequency, the factor in each direction and the damping;
+ *  an own spectrum for any direction, and the missing-mass correction (0.7.14). */
 const Spectrum = () => {
   const rows = () => model()?.settings.spectrum ?? [];
   const set = (spectrum: [number, number][]) => C.settings({ spectrum });
-  const put = (i: number, k: 0 | 1, x: number) => { const r = rows().map(a => [...a] as [number, number]); r[i][k] = x; if (x < 0 || (k === 0 && x <= 0)) return toast("Frequencies above 0, accelerations 0 or more."); r.sort((a, b) => a[0] - b[0]); if (r.some((a, j) => j > 0 && a[0] === r[j - 1][0])) return toast("Each frequency once."); set(r); };
-  const nIn = (v: number, f: (x: number) => void) => <input class="mono" style={{ width: "70px" }} value={num(v, 6)} onChange={e => { const x = +e.currentTarget.value; if (Number.isFinite(x)) f(x); }} />;
+  const own = () => model()?.settings.dir_spectra ?? [[], [], []];
+  const setOwn = (d: number, r: [number, number][]) => C.settings({ dir_spectra: own().map((x, k) => k === d ? r : x) as NonNullable<Settings["dir_spectra"]> });
+  const more = (r: [number, number][]): [number, number][] => [...r, [r[r.length - 1][0] * 2, r[r.length - 1][1]]];
   return <>
     <Show when={rows().length}>
-      <table class="tbl"><thead><tr><th>Frequency Hz</th><th>Acceleration g</th><th /></tr></thead><tbody>
-        <For each={rows()}>{(r, i) => <tr><td>{nIn(r[0], x => put(i(), 0, x))}</td><td>{nIn(r[1], x => put(i(), 1, x))}</td><td><button class="x" title="Remove this row" onClick={() => set(rows().filter((_, k) => k !== i()))}>×</button></td></tr>}</For>
-      </tbody></table>
+      <SpecRows rows={rows} set={set} />
       <V3In l="Spectrum factor in X, Y, Z (0 = not in that direction)" q="ratio" v={model()!.settings.rs_dir ?? [0, 0, 0]} set={rs_dir => C.settings({ rs_dir })} />
+      <For each={["X", "Y", "Z"]}>{(ax, d) => <>
+        <div class="iprow"><label>Spectrum in {ax}</label><select class={`ownsel ownsel-${ax}`} onChange={e => setOwn(d(), e.currentTarget.value === "own" ? rows().map(r => [...r] as [number, number]) : [])}><option value="common" selected={!own()[d()].length}>The common spectrum</option><option value="own" selected={own()[d()].length > 0}>Its own spectrum</option></select></div>
+        <Show when={own()[d()].length}><SpecRows rows={() => own()[d()]} set={r => setOwn(d(), r)} cls={`own-${ax}`} /><p class="ibtns"><button class="btn sm" onClick={() => setOwn(d(), more(own()[d()]))}>Add a frequency in {ax}</button></p></Show>
+      </>}</For>
+      <label class="chk"><input id="missingmass" type="checkbox" checked={!!model()?.settings.missing_mass} onChange={e => C.settings({ missing_mass: e.currentTarget.checked })} />Missing-mass correction: the mass the modes leave out, at the spectrum's last (rigid) acceleration</label>
     </Show>
     <p class="ibtns"><button class="btn sm" onClick={() => { const r = rows(); set(r.length ? [...r, [r[r.length - 1][0] * 2, r[r.length - 1][1]]] : [[1, 0.2], [10, 0.4], [33, 0.15]]); if (!r.length) C.settings({ spectrum: [[1, 0.2], [10, 0.4], [33, 0.15]], rs_dir: [1, 0, 1] }); }}>{rows().length ? "Add a frequency" : "Response spectrum"}</button></p>
   </>;

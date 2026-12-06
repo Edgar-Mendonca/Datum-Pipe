@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.14 — 2026-12-06
+
+The response spectrum: missing mass and a spectrum for each direction.
+
+**Missing mass.** A turned-on correction for the mass the modes found leave out: M r − Σ Γ M φ, shaken at the spectrum's rigid acceleration (its last row's) and solved statically, added to the modes' result by the square root of the sum of squares in each direction. A line whose modes take only part of its mass, or none of it along a straight run, now gets the rest at the rigid acceleration instead of losing it. The mass at a support's held point goes straight into the support and is not counted, as in the modes.
+
+**A spectrum for each direction.** X, Y and Z can each have their own spectrum (often about two thirds of the horizontal one up and down), still times the direction's factor; the others use the common one.
+
+**Where.** The model's Dynamics settings: Spectrum in X, Y, Z (the common spectrum or its own), and Missing-mass correction. The report states both.
+
+**In the examples.** The steam rack's spectrum now acts up and down too, with its own spectrum, and with the correction: its ten modes take 85 % of the mass along the rack, 64 % across it and 31 % up and down.
+
+**Verified.** Benchmark 49: benchmark 34's cantilever with one mode, a common 0.2 g and an own 0.5 g in Y: the base shear with the missing mass (the mode's 0.6131 m L and the rest of the free mass, by SRSS), the anchor's load along the pipe (the whole free mass at 0.2 g, exact), and without the correction benchmark 34's answer at the own spectrum and no load along the pipe. Every other benchmark unchanged. Engine tests for the settings and the file.
+
+**Checked.** Six new window checks; the real app.
+
 ## 0.7.13 — 2026-12-06
 
 Jacketed pipe.

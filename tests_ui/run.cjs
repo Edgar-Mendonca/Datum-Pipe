@@ -916,6 +916,20 @@ const shots = process.env.SHOTS;
     check("the report lists the jackets", ((await p.textContent(".preport")) ?? "").includes("Jackets (jacketed pipe)"));
     await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
 
+  // 0.7.14: the spectrum's own spectra by direction and the missing-mass correction.
+  { await open("steam"); await p.waitForTimeout(250);
+    check("the steam rack's spectrum has the missing-mass correction on", await p.isChecked("#missingmass"));
+    check("its Y direction has its own spectrum of five rows", (await p.inputValue(".insp select.ownsel-Y")) === "own" && (await p.$$(".insp table.own-Y tbody tr")).length === 5);
+    check("X and Z use the common spectrum", (await p.inputValue(".insp select.ownsel-X")) === "common" && (await p.inputValue(".insp select.ownsel-Z")) === "common");
+    await p.selectOption(".insp select.ownsel-X", "own"); await p.waitForTimeout(250);
+    { const s = (await lastOp())?.SetSettings?.s; check("an own spectrum in X starts as a copy of the common one", JSON.stringify(s?.dir_spectra?.[0]) === JSON.stringify(s?.spectrum) && s?.dir_spectra?.[1]?.length === 5, JSON.stringify(s?.dir_spectra)); }
+    await p.uncheck("#missingmass"); await p.waitForTimeout(250);
+    check("the correction can be turned off", (await lastOp())?.SetSettings?.s?.missing_mass === false);
+    await open("steam");
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(300);
+    { const rep = (await p.textContent(".preport")) ?? ""; check("the report states the own spectrum in Y and the missing-mass correction", rep.includes("in Y its own spectrum") && rep.includes("with the missing-mass correction")); }
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
+
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();
   console.log(failed ? `\n${failed} UI check(s) failed` : "\nAll UI checks passed");

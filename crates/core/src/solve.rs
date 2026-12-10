@@ -26,7 +26,7 @@ use crate::elements::{Elem, Line, Props, Section};
 use crate::geom::{Geom, Shape};
 use crate::library::interp;
 use crate::mat::*;
-use crate::model::{CaseKind, ComboRule, Comp, LoadCase, Model, Recipe, RigidKind, SupKind, HYDRO_P, N_OPE, RIGID};
+use crate::model::{CaseKind, ComboRule, Comp, JointKind, LoadCase, Model, Recipe, RigidKind, SupKind, HYDRO_P, N_OPE, RIGID};
 use crate::sparse::{Stats, System};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -136,6 +136,23 @@ pub struct CaseResult {
     /// The soil's loads on buried pipe (0.5.4), point by point.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub soil: Vec<crate::soil::SoilLoad>,
+    /// Every expansion joint's movement across it (0.7.16), for the maker's limits.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub joints: Vec<JointMove>,
+}
+
+/// An expansion joint's movement in one case (0.7.16): the change of length across it (+ opening),
+/// the parallel offset of its ends (the ends' mean rotation taken out) and the angle between its
+/// ends (rad), and a slip joint's packing friction on the pipe (N, + resisting its opening).
+#[derive(Clone, Debug, Serialize)]
+pub struct JointMove {
+    pub element: u32,
+    pub seg: usize,
+    pub kind: crate::model::JointKind,
+    pub axial: f64,
+    pub lateral: f64,
+    pub angle: f64,
+    pub friction: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -382,6 +399,8 @@ struct Part {
     ze: [Option<(f64, f64)>; 2],
     /// An expansion joint's equivalent stiffness (EA, κGA, GJ, EI).
     over: Option<[f64; 4]>,
+    /// A hinged, gimbal or slip joint's flexibility at its middle (0.7.16).
+    joint: Option<crate::elements::Joint>,
     /// Mass per length (kg/m), for the natural frequencies.
     mass_len: f64,
     /// A jacket's core pipe's outside diameter (0 otherwise): the jacket's pressure acts on the
@@ -1014,8 +1033,27 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         };
         let rigid = s.rigid.is_some();
         let secf = |x: f64| sec_at(m, pa, pb, x);
+        // Hinged, gimbal and slip joints (0.7.16): rigid along their length but for one point at the
+        // middle, where the pin turns (by the angular rate) or the sleeve slides (by the axial rate).
+        let joint = s.bellows.filter(|b| b.joint != JointKind::Bellows).map(|b| {
+            let sec = secf(0.0);
+            let l = line.length().max(1e-9);
+            let t = unit(sub(line.end(), line.start()));
+            let rf = crate::elements::RIGID_FACTOR;
+            let rot = |k: f64| if k > 0.0 { 1.0 / k } else { l / (e_cold * sec.i * rf) };
+            match b.joint {
+                JointKind::Hinged => crate::elements::Joint { at: 0.5, axial: 0.0, rot: rot(b.angular), pin: b.pin_across(t) },
+                JointKind::Gimbal => crate::elements::Joint { at: 0.5, axial: 0.0, rot: rot(b.angular), pin: None },
+                // A slip joint with no axial rate slides freely: a millionth of the pipe's own axial stiffness.
+                _ => crate::elements::Joint { at: 0.5, axial: if b.axial > 0.0 { 1.0 / b.axial } else { l / (e_cold * sec.a * 1e-6) }, rot: 0.0, pin: Some([0.0; 3]) },
+            }
+        });
         let over = s.bellows.map(|b| {
             let sec = secf(0.0);
+            if b.joint != JointKind::Bellows {
+                let rf = crate::elements::RIGID_FACTOR;
+                return [e_cold * sec.a * rf, gmod * sec.a * crate::elements::KAPPA * rf, gmod * 2.0 * sec.i * rf, e_cold * sec.i * rf];
+            }
             let (o, capped) = bellows_beam(&b, line.length().max(1e-9), (e_cold * sec.a, gmod * sec.a * crate::elements::KAPPA, gmod * 2.0 * sec.i, e_cold * sec.i));
             if capped {
                 let el = m.elements.iter().find(|e| e.id == s.element);
@@ -1023,7 +1061,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
             o
         });
-        let el = Elem::new(line, &Props { sec: &secf, e: e_cold, g: gmod, k: kflex, rigid, over })?;
+        let el = Elem::new(line, &Props { sec: &secf, e: e_cold, g: gmod, k: kflex, rigid, over, joint })?;
         // Weight: the pipe's own, or a rigid part's weight spread along it, plus the contents.
         // The weight per length (with contents, or with water) at gravity g: a rigid part's or an
         // expansion joint's weight spread along it in place of the pipe's metal; a reducer's the
@@ -1089,7 +1127,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         }
         let _ = si;
         let cs = m.elements.iter().find(|e| e.id == s.element).filter(|e| e.cold > 0.0).map_or(0.0, |e| -e.cold / e.length());
-        parts.push(Part { el, sec: (secf(0.0), secf(1.0)), w, w_water: ww, strain: strain3, cs, e_cold, mat: mat.id, corrosion: [pipe.corrosion, m.pipe(s.pipe_b).map_or(pipe.corrosion, |q| q.corrosion)], p: std::array::from_fn(|i| if i < N_OPE { cond.p[i] } else { cond.hydro }), t: cond.t, sif, plane, ze: [None; 2], over, mass_len, core_od });
+        parts.push(Part { el, sec: (secf(0.0), secf(1.0)), w, w_water: ww, strain: strain3, cs, e_cold, mat: mat.id, corrosion: [pipe.corrosion, m.pipe(s.pipe_b).map_or(pipe.corrosion, |q| q.corrosion)], p: std::array::from_fn(|i| if i < N_OPE { cond.p[i] } else { cond.hydro }), t: cond.t, sif, plane, ze: [None; 2], over, joint, mass_len, core_od });
     }
     // Tees: their SIF at every segment end on the tee's point.
     for t in &g.tees {
@@ -1207,7 +1245,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let (pa, pb, k, rigid) = props_of(i);
         let secf = |x: f64| sec_at(m, pa, pb, x);
         let mat = m.material(s.material).unwrap();
-        let pr = Props { sec: &secf, e: parts[i].e_cold, g: parts[i].e_cold / (2.0 * (1.0 + mat.nu)), k: if matches!(s.shape, Shape::Arc { .. }) { k } else { 1.0 }, rigid, over: over_of(i) };
+        let pr = Props { sec: &secf, e: parts[i].e_cold, g: parts[i].e_cold / (2.0 * (1.0 + mat.nu)), k: if matches!(s.shape, Shape::Arc { .. }) { k } else { 1.0 }, rigid, over: over_of(i), joint: parts[i].joint };
         for (wi, w) in [parts[i].w, parts[i].w_water].into_iter().enumerate() {
             let (la, lb, rb) = parts[i].el.loads([0.0, -w, 0.0], 0.0, &pr);
             for d in 0..6 {
@@ -1234,7 +1272,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let (pa, pb, k, rigid) = props_of(i);
         let secf = |x: f64| sec_at(m, pa, pb, x);
         let mat = m.material(s.material).unwrap();
-        let pr = Props { sec: &secf, e: parts[i].e_cold, g: parts[i].e_cold / (2.0 * (1.0 + mat.nu)), k: if matches!(s.shape, Shape::Arc { .. }) { k } else { 1.0 }, rigid, over: over_of(i) };
+        let pr = Props { sec: &secf, e: parts[i].e_cold, g: parts[i].e_cold / (2.0 * (1.0 + mat.nu)), k: if matches!(s.shape, Shape::Arc { .. }) { k } else { 1.0 }, rigid, over: over_of(i), joint: parts[i].joint };
         for o in 0..2 {
             if norm(q_occ[o][i]) == 0.0 {
                 continue;
@@ -1256,11 +1294,11 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
         }
     }
-    // Untied expansion joints: the pressure on the bellows' effective area pushes its two ends apart
-    // (pressure cases 1–9 and the hydrotest).
+    // Untied expansion joints and slip joints: the pressure on the effective area pushes the two ends
+    // apart (pressure cases 1–9 and the hydrotest). Tie rods, hinges and gimbals carry it themselves.
     let mut thrust_rhs = vec![vec![0.0; n]; N_OPE + 1];
     for (i, s) in g.segs.iter().enumerate() {
-        let Some(b) = s.bellows.filter(|b| !b.tied) else { continue };
+        let Some(b) = s.bellows.filter(|b| !b.holds_thrust()) else { continue };
         let area = if b.area > 0.0 { b.area } else { m.pipe(s.pipe).map_or(0.0, |p| std::f64::consts::PI / 4.0 * p.od * p.od) };
         let t = unit(sub(parts[i].el.line.end(), parts[i].el.line.start()));
         for c in 0..N_OPE + 1 {
@@ -1434,7 +1472,18 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     let dcases: Vec<u8> = sums.iter().map(|c| match c.recipe { Recipe::Sum { d, .. } => d, _ => 0 }).collect();
     // The cases solved with another case's support states (0.7.8): that case comes before them.
     let locked_case: Vec<bool> = sums.iter().enumerate().map(|(k, c)| c.states != 0 && sums.iter().position(|x| x.id == c.states).is_some_and(|j| j < k) && !(conds.is_empty() && frics.is_empty() && soils.is_empty())).collect();
-    let (sols, ku, rhs_f, states, springs_k, shares, iters, frout, soilout, stats) = if conds.is_empty() && frics.is_empty() && soils.is_empty() {
+    // Slip joints' packing friction (0.7.16): in the cases with temperature, a pair of forces at the
+    // joint's ends that resists its sliding, in the direction it slides when solved without them
+    // (a second solve). It is self-balancing, so the loads on the supports change but not their sum.
+    let slips: Vec<(usize, usize, usize, V, f64)> = g.segs.iter().enumerate().filter_map(|(i, s)| s.bellows.filter(|b| b.joint == JointKind::Slip && b.friction > 0.0).map(|b| (i, s.a, s.b, unit(sub(parts[i].el.line.end(), parts[i].el.line.start())), b.friction))).collect();
+    let hot: Vec<bool> = sums.iter().map(|c| matches!(c.recipe, Recipe::Sum { t, .. } if t > 0)).collect();
+    let mut slip_f: Vec<Vec<f64>> = vec![vec![0.0; slips.len()]; sums.len()];
+    let opening = |u: &[f64], a: usize, b: usize, t: V| (0..3).map(|d| (u[6 * b + d] - u[6 * a + d]) * t[d]).sum::<f64>();
+    let wlen = warnings.len();
+    let mut pass = 0;
+    let (sols, ku, rhs_f, states, springs_k, shares, iters, frout, soilout, stats) = loop {
+    warnings.truncate(wlen);
+    let out = if conds.is_empty() && frics.is_empty() && soils.is_empty() {
         let (sols, stats) = sys.solve_many(&held, &rhs).map_err(|e| locate_free(e, &g))?;
         let ku: Vec<Vec<f64>> = sols.iter().map(|u| sys.mul(u)).collect();
         let n_c = sols.len();
@@ -1477,6 +1526,34 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         }
         (sols, kus, fs, sts, sks, shs, its, frs, sos, stats)
     };
+    if pass == 0 && !slips.is_empty() && hot.iter().any(|x| *x) {
+        pass = 1;
+        for (k, u) in out.0.iter().enumerate().filter(|(k, _)| hot[*k]) {
+            for (j, &(_, a, b, t, ff)) in slips.iter().enumerate() {
+                let du = opening(u, a, b, t);
+                if du.abs() < 1e-9 {
+                    continue;
+                }
+                let fj = du.signum() * ff;
+                slip_f[k][j] = fj;
+                for d in 0..3 {
+                    rhs[k].0[6 * a + d] += fj * t[d];
+                    rhs[k].0[6 * b + d] -= fj * t[d];
+                }
+            }
+        }
+        continue;
+    }
+    break out;
+    };
+    for (k, u) in sols.iter().enumerate() {
+        for (j, &(i, a, b, t, _)) in slips.iter().enumerate() {
+            if slip_f[k][j] != 0.0 && opening(u, a, b, t) * slip_f[k][j] <= 0.0 {
+                let el = m.elements.iter().find(|e| e.id == g.segs[i].element);
+                warnings.push(format!("In case {} the slip joint {} sticks: its packing friction is more than the force that moves it. It was taken as sliding, so its friction there is the most it could be: check the loads on its anchors.", sums[k].name, el.map_or(String::new(), |e| format!("{}–{}", e.from, e.to))));
+            }
+        }
+    }
     // ---------------------------------------------------------------- natural modes
     // Lumped masses: each segment's mass split between its ends (translations only); one-way rests
     // and gaps taken as touching, friction left out; hangers and springs as they are.
@@ -1677,7 +1754,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     }
                 }
                 let reacted = add6(sum_reactions(&g, &reactions), soil_sum(&g, &soil));
-                let (mut raw_glob, cr) = (glob.clone(), CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts, iterations: iters[k], friction, equipment: vec![], flanges: vec![], spectrum: false, combined: false, soil });
+                let (mut raw_glob, cr) = (glob.clone(), CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts, iterations: iters[k], friction, equipment: vec![], flanges: vec![], spectrum: false, combined: false, soil, joints: vec![] });
                 raw.insert(c.id, std::mem::take(&mut raw_glob));
                 cr
             }
@@ -1694,7 +1771,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 let soil: Vec<crate::soil::SoilLoad> = ra.soil.iter().zip(&rb.soil).map(|(x, y)| crate::soil::SoilLoad { force: sub(x.force, y.force), yielded: x.yielded || y.yielded, ..x.clone() }).collect();
                 let reacted = add6(sum_reactions(&g, &reactions), soil_sum(&g, &soil));
                 raw.insert(c.id, glob);
-                CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: false, combined: false, soil }
+                CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: false, combined: false, soil, joints: vec![] }
             }
             Recipe::Combo { rule, ref parts } => {
                 // Each value of the cases' results, times its factor, combined by the rule.
@@ -1707,7 +1784,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 let soil: Vec<crate::soil::SoilLoad> = rs[0].0.soil.iter().enumerate().map(|(i, x)| crate::soil::SoilLoad { force: std::array::from_fn(|d| comb(&|r, _| r.soil.get(i).map_or(0.0, |y| y.force[d]))), yielded: rs.iter().any(|(r, _, _)| r.soil.get(i).is_some_and(|y| y.yielded)), ..x.clone() }).collect();
                 let reacted = add6(sum_reactions(&g, &reactions), soil_sum(&g, &soil));
                 raw.insert(c.id, glob);
-                CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: false, combined: rule != ComboRule::Algebraic, soil }
+                CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: false, combined: rule != ComboRule::Algebraic, soil, joints: vec![] }
             }
         };
         by_id.insert(c.id, r.clone());
@@ -1880,7 +1957,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let spec_id = m.max_id() + 1_000_000;
         cases.push(LoadCase { id: spec_id, name: "OCC SPEC".into(), kind: CaseKind::Occ, recipe: Recipe::Range { a: o1, b: o1 }, states: 0 });
         raw.insert(spec_id, glob);
-        results.push(CaseResult { id: spec_id, name: "OCC SPEC".into(), kind: CaseKind::Occ, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied: [0.0; 6], reacted: [0.0; 6], imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: true, combined: false, soil: vec![] });
+        results.push(CaseResult { id: spec_id, name: "OCC SPEC".into(), kind: CaseKind::Occ, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied: [0.0; 6], reacted: [0.0; 6], imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: true, combined: false, soil: vec![], joints: vec![] });
     }
     // ---------------------------------------------------------------- harmonic response
     // A force at frequency Ω by the modes, with the static part exact (the mode-acceleration form):
@@ -1961,7 +2038,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             let hid = m.max_id() + 1_000_001;
             cases.push(LoadCase { id: hid, name: "HARM".into(), kind: CaseKind::Ope, recipe: Recipe::Range { a: o1, b: o1 }, states: 0 });
             raw.insert(hid, glob);
-            results.push(CaseResult { id: hid, name: "HARM".into(), kind: CaseKind::Ope, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied: [0.0; 6], reacted: [0.0; 6], imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: true, combined: false, soil: vec![] });
+            results.push(CaseResult { id: hid, name: "HARM".into(), kind: CaseKind::Ope, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied: [0.0; 6], reacted: [0.0; 6], imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: true, combined: false, soil: vec![], joints: vec![] });
         } else {
             warnings.push(format!("The harmonic load's node {} is not on the piping.", h.node));
         }
@@ -2223,6 +2300,34 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     }
     for n in &shared {
         warnings.push(format!("Two or more supports at node {n} hold the same direction rigidly: they share its load equally, since the split between rigid supports cannot be calculated. Keep one, or make one flexible."));
+    }
+    // Every expansion joint's movement in every case with a solution of its own (0.7.16).
+    let jsegs: Vec<usize> = g.segs.iter().enumerate().filter(|(_, s)| s.bellows.is_some()).map(|(i, _)| i).collect();
+    if !jsegs.is_empty() {
+        for c in results.iter_mut().filter(|c| !c.spectrum && !c.combined) {
+            let k = sums.iter().position(|x| x.id == c.id);
+            c.joints = jsegs.iter().map(|&i| {
+                let s = &g.segs[i];
+                let (pa, pb) = (parts[i].el.line.start(), parts[i].el.line.end());
+                let t = unit(sub(pb, pa));
+                let (da, db) = (c.disp[s.a], c.disp[s.b]);
+                let du = [db[0] - da[0], db[1] - da[1], db[2] - da[2]];
+                let (ta, tb) = ([da[3], da[4], da[5]], [db[3], db[4], db[5]]);
+                let mean = scale(add(ta, tb), 0.5);
+                let rel = sub(du, cross(mean, sub(pb, pa)));
+                let dth = sub(tb, ta);
+                let j = slips.iter().position(|x| x.0 == i);
+                JointMove {
+                    element: s.element,
+                    seg: i,
+                    kind: s.bellows.map(|b| b.joint).unwrap_or_default(),
+                    axial: dot(t, du),
+                    lateral: norm(sub(rel, scale(t, dot(rel, t)))),
+                    angle: norm(sub(dth, scale(t, dot(dth, t)))),
+                    friction: match (k, j) { (Some(k), Some(j)) => slip_f[k][j], _ => 0.0 },
+                }
+            }).collect();
+        }
     }
     let mut stats = stats;
     stats.ms = t0.elapsed().as_secs_f64() * 1e3;

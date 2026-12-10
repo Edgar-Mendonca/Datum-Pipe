@@ -14,7 +14,7 @@ import { Icon } from "./ui";
 import { outputDialog } from "./output";
 
 export const [tableKind, setTableKind] = createSignal("summary");
-const TABLES: [string, string][] = [["summary", "Summary"], ["stress", "Code stresses"], ["disp", "Displacements"], ["forces", "Forces and moments"], ["supports", "Support loads"], ["design", "Design loads"], ["nozzles", "Nozzle loads"], ["wall", "Minimum wall"], ["hangers", "Hangers"], ["equip", "Equipment"], ["flanges", "Flanges"], ["relief", "Relief"], ["soil", "Soil"], ["modes", "Modes"], ["equilibrium", "Equilibrium"]];
+const TABLES: [string, string][] = [["summary", "Summary"], ["stress", "Code stresses"], ["disp", "Displacements"], ["forces", "Forces and moments"], ["supports", "Support loads"], ["design", "Design loads"], ["nozzles", "Nozzle loads"], ["wall", "Minimum wall"], ["hangers", "Hangers"], ["equip", "Equipment"], ["flanges", "Flanges"], ["relief", "Relief"], ["joints", "Expansion joints"], ["soil", "Soil"], ["modes", "Modes"], ["equilibrium", "Equilibrium"]];
 const KIND: Record<string, string> = { sus: "Sustained", ope: "Operating", exp: "Expansion range", hyd: "Hydrotest", occ: "Occasional" };
 const CHECK0: Record<string, string> = { sus: "Sustained stress ≤ Sh", exp: "Stress range ≤ SA", ope: "Loads only", hyd: "Loads only" };
 /** What each kind of case is checked against; the occasional factor is the model's. */
@@ -94,6 +94,7 @@ export const ResultsPage = () => {
           <Show when={tableKind() === "flanges" && c()}><FlangeTable c={c()!} /></Show>
           <Show when={tableKind() === "relief"}><ReliefTable r={r()!} /></Show>
           <Show when={tableKind() === "soil" && c()}><SoilTable r={r()!} c={c()!} /></Show>
+          <Show when={tableKind() === "joints"}><JointTable r={r()!} c={c() ?? undefined} /></Show>
           <Show when={tableKind() === "modes"}><ModesTable r={r()!} /></Show>
           <Show when={tableKind() === "equilibrium"}><Equilibrium r={r()!} /></Show>
         </div>
@@ -111,6 +112,20 @@ export const Summary = (p: { r: Results }) => (
     <Show when={p.r.walls.length}><tr class="f" onClick={() => setTableKind("wall")}><td><b>Pressure</b></td><td>Minimum wall</td><td>Nominal wall ≥ needed</td><td class="r">{num(Math.max(...p.r.walls.map(w => w.ratio)), 3)}</td><td /><td /><td /><td><Badge pass={p.r.walls.every(w => w.pass)} /></td><td /></tr></Show>
   </tbody></table>
 );
+
+/** Every expansion joint's movement (0.7.16): in one case, or (in the report) in every case, for
+ *  the maker's limits. Opening is the change of length across the joint (its own growth too). */
+const JNAME: Record<string, string> = { bellows: "Bellows", hinged: "Hinged", gimbal: "Gimbal", slip: "Slip" };
+export const JointTable = (p: { r: Results; c?: CaseResult }) => {
+  const el = (id: number) => model()?.elements.find(e => e.id === id);
+  const rows = () => (p.c ? [p.c] : p.r.cases).filter(c => (c.joints ?? []).length).flatMap(c => c.joints!.map(j => ({ c, j })));
+  return <Show when={rows().length} fallback={<p class="muted">{(p.r.cases.some(c => (c.joints ?? []).length)) ? "This case is a combination that drops signs, or the spectrum's: its joint movements are not one case's movements. Pick another case." : "No expansion joints. Set an element's component to an expansion joint, or a hinged, gimbal or slip joint (Properties › Components)."}</p>}>
+    <p class="muted small">The movement across each joint: its change of length (+ opening; its own growth included), the parallel offset of its ends (their mean turn taken out) and the angle between its ends. Compare them with the maker's movement limits. A slip joint's friction is the packing's force on the pipe (+ resisting its opening); a hinged or single joint has no offset of its own.</p>
+    <table class="tbl rtable jtable"><thead><tr><Show when={!p.c}><Th>Case</Th></Show><Th>Element</Th><Th>Kind</Th><Th r>Opening {u("disp")}</Th><Th r>Offset {u("disp")}</Th><Th r>Angle {u("rot")}</Th><Th r>Friction {u("force")}</Th></tr></thead><tbody>
+      <For each={rows()}>{({ c, j }) => { const e = el(j.element); return <tr><Show when={!p.c}><td>{c.name}</td></Show><td>{e ? `${e.from}–${e.to}` : ""}</td><td>{JNAME[j.kind] ?? j.kind}</td><td class="r">{v("disp", j.axial)}</td><td class="r">{v("disp", j.lateral)}</td><td class="r">{v("rot", j.angle)}</td><td class="r">{j.kind === "slip" ? v("force", j.friction) : "—"}</td></tr>; }}</For>
+    </tbody></table>
+  </Show>;
+};
 
 /** The soil's loads on buried pipe in one case, point by point, and where it has yielded. */
 export const SoilTable = (p: { r: Results; c: CaseResult }) => {
@@ -281,6 +296,7 @@ setResultBlocks(m => {
     ...(ope.flanges?.length ? [() => <div><h4>Flange leakage ({ope.name})</h4><FlangeTable c={ope} /></div>] : []),
     ...(r.reliefs?.length ? [() => <div><h4>Relief valve thrust</h4><ReliefTable r={r} /></div>] : []),
     ...((ope.soil ?? []).length ? [() => <div><h4>Soil loads on buried pipe ({ope.name})</h4><SoilTable r={r} c={ope} /></div>] : []),
+    ...(r.cases.some(c => (c.joints ?? []).length) ? [() => <div><h4>Expansion joint movements</h4><JointTable r={r} /></div>] : []),
     ...r.cases.filter(c => (c.kind !== "ope" || c.spectrum) && c.id !== ope.id && c.kind !== "exp").map(c => () => <div><h4>Support loads ({c.name}{c.spectrum && c.kind === "ope" ? ", amplitudes" : ""})</h4><Supports r={r} c={c} /></div>),
     ...(r.modes?.length ? [() => <div><h4>Natural modes</h4><ModesTable r={r} print /></div>] : []),
     ...(m.nozzles.length ? r.cases.filter(c => c.kind !== "exp").map(c => () => <div><h3>{c === r.cases.find(x => x.kind !== "exp") ? "5. Nozzle loads" : ""}</h3><h4>{c.name}</h4><Nozzles r={r} c={c} /></div>) : []),

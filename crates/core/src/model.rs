@@ -99,6 +99,12 @@ pub enum Comp {
 /// angular and torsional (N·m/rad), 0 = rigid; the effective area for the pressure thrust (m²,
 /// 0 = the area of the pipe's outside diameter); tied (tie rods carry the pressure thrust and hold
 /// its length); and its weight (kg, without the fluid).
+///
+/// 0.7.16: the kind of joint. A hinged joint turns about its pin only (`pin`, a direction across
+/// the pipe; 0 = up, or east on a vertical pipe), a gimbal joint about any axis across the pipe,
+/// each at the joint's middle with the angular rate, and both carry the pressure thrust in their
+/// hardware. A slip joint slides along its axis only (the axial rate, 0 = free), the pressure on
+/// its area pushes its ends apart, and its packing's friction (`friction`, N) resists the sliding.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bellows {
@@ -109,18 +115,58 @@ pub struct Bellows {
     pub area: f64,
     pub tied: bool,
     pub mass: f64,
+    pub joint: JointKind,
+    pub pin: [f64; 3],
+    pub friction: f64,
+}
+
+/// The kind of expansion joint (0.7.16).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JointKind {
+    #[default]
+    Bellows,
+    Hinged,
+    Gimbal,
+    Slip,
 }
 
 impl Default for Bellows {
     fn default() -> Self {
         // Typical of a 6" single bellows (example values: take yours from the maker).
-        Bellows { axial: 2e5, lateral: 1e6, angular: 3e4, torsion: 0.0, area: 0.0, tied: false, mass: 25.0 }
+        Bellows { axial: 2e5, lateral: 1e6, angular: 3e4, torsion: 0.0, area: 0.0, tied: false, mass: 25.0, joint: JointKind::Bellows, pin: [0.0; 3], friction: 0.0 }
     }
+}
+
+/// A direction made a unit vector (zero stays zero).
+fn unit3(v: [f64; 3]) -> [f64; 3] {
+    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if n > 0.0 { [v[0] / n, v[1] / n, v[2] / n] } else { v }
 }
 
 impl Bellows {
     pub fn valid(&self) -> bool {
-        [self.axial, self.lateral, self.angular, self.torsion, self.area, self.mass].iter().all(|v| v.is_finite() && *v >= 0.0)
+        [self.axial, self.lateral, self.angular, self.torsion, self.area, self.mass, self.friction].iter().all(|v| v.is_finite() && *v >= 0.0) && self.pin.iter().all(|v| v.is_finite())
+    }
+    /// Whether the joint's own hardware carries the pressure thrust (tie rods, hinges, gimbal ring).
+    pub fn holds_thrust(&self) -> bool {
+        match self.joint {
+            JointKind::Bellows => self.tied,
+            JointKind::Hinged | JointKind::Gimbal => true,
+            JointKind::Slip => false,
+        }
+    }
+    /// A hinged joint's pin across a pipe along `t` (a unit vector): the given direction with its
+    /// part along the pipe taken out, or up (east on a vertical pipe) when none is given. None when
+    /// the given direction is along the pipe.
+    pub fn pin_across(&self, t: [f64; 3]) -> Option<[f64; 3]> {
+        let n = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let given = n(self.pin) > 1e-12;
+        let raw = if given { self.pin } else if t[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+        let a = raw[0] * t[0] + raw[1] * t[1] + raw[2] * t[2];
+        let p = [raw[0] - a * t[0], raw[1] - a * t[1], raw[2] - a * t[2]];
+        let np = n(p);
+        if np < 1e-6 * n(raw) { None } else { Some([p[0] / np, p[1] / np, p[2] / np]) }
     }
 }
 
@@ -960,6 +1006,7 @@ impl Model {
                 Comp::Reducer { to } if self.pipe(*to).is_none() => return Err(format!("The reducer {}–{} needs the pipe at its small end.", e.from, e.to)),
                 Comp::Rigid { mass, .. } if !(*mass >= 0.0 && fin(*mass)) => return Err(format!("The rigid part {}–{}: its weight must be 0 or more.", e.from, e.to)),
                 Comp::Bellows(b) if !b.valid() => return Err(format!("The expansion joint {}–{}: its spring rates, area and weight must be 0 or more.", e.from, e.to)),
+                Comp::Bellows(b) if b.joint == JointKind::Hinged && b.pin_across(unit3(e.d)).is_none() => return Err(format!("The hinged joint {}–{}: its pin must lie across the pipe, not along it.", e.from, e.to)),
                 _ => {}
             }
         }
@@ -1428,7 +1475,7 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
             Comp::Tee { pad, .. } => !(*pad >= 0.0 && fin(*pad)),
             Comp::Reducer { to } => !pipes.contains(to),
             Comp::Rigid { mass, .. } => !(*mass >= 0.0 && fin(*mass)),
-            Comp::Bellows(b) => !b.valid(),
+            Comp::Bellows(b) => !b.valid() || (b.joint == JointKind::Hinged && b.pin_across(unit3(e.d)).is_none()),
             _ => false,
         };
         if bad {

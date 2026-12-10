@@ -585,6 +585,31 @@ mod tests {
     }
 
     #[test]
+    fn joint_kinds_pins_and_older_files() {
+        use crate::model::{Bellows, Comp, JointKind};
+        let mut d = crate::examples::table("Joints", &[(10, 20, 3.0, 0.0, 0.0), (20, 30, 0.4, 0.0, 0.0)]);
+        let mut e = d.m.elements[1].clone();
+        // A hinged joint's pin along the pipe is refused; across it is kept.
+        e.comp = Comp::Bellows(Bellows { joint: JointKind::Hinged, pin: [1.0, 0.0, 0.0], ..Default::default() });
+        assert!(d.apply(Op::Set { item: Item::Element(e.clone()) }).unwrap_err().contains("across the pipe"));
+        e.comp = Comp::Bellows(Bellows { joint: JointKind::Hinged, pin: [0.0, 0.0, 1.0], ..Default::default() });
+        d.apply(Op::Set { item: Item::Element(e.clone()) }).unwrap();
+        assert_eq!(match d.m.elements[1].comp { Comp::Bellows(b) => b.pin_across([1.0, 0.0, 0.0]), _ => None }, Some([0.0, 0.0, 1.0]));
+        // A negative friction is refused.
+        e.comp = Comp::Bellows(Bellows { joint: JointKind::Slip, friction: -1.0, ..Default::default() });
+        assert!(d.apply(Op::Set { item: Item::Element(e) }).is_err());
+        // An older file's bellows (no kind, pin or friction) opens as a bellows.
+        let mut v: serde_json::Value = serde_json::from_str(&crate::model::to_json(&d.m)).unwrap();
+        let c = v["elements"][1]["comp"].as_object_mut().unwrap();
+        for k in ["joint", "pin", "friction"] {
+            c.remove(k);
+        }
+        let (m2, w) = crate::model::from_json(&v.to_string()).unwrap();
+        assert!(w.is_empty());
+        assert!(matches!(m2.elements[1].comp, Comp::Bellows(b) if b.joint == JointKind::Bellows && b.friction == 0.0));
+    }
+
+    #[test]
     fn own_spectra_and_missing_mass_settings() {
         let mut d = Doc::new(Model::new());
         let mut s = d.m.settings.clone();

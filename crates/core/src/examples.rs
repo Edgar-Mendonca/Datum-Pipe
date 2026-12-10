@@ -20,6 +20,8 @@ pub fn list() -> Vec<Example> {
         Example { id: "tank", name: "Tank outlet with settlement", what: "10\" tank outlet with a valve; the tank settles 12 mm (case 2) and the nozzle grows when hot." },
         Example { id: "relief", name: "Safety valve vent stack", what: "4\" steam safety valve on a header, discharging up a vent stack to the open air: the valve's thrust as an occasional load." },
         Example { id: "bellows", name: "Expansion joint between anchors", what: "8\" steam in a straight run with an untied bellows: guides each side, and main anchors that take the pressure thrust." },
+        Example { id: "hinged", name: "Hinged joints in an offset", what: "8\" hot water at 150 °C between two main anchors 40 m apart: two hinged joints in a 7 m offset leg take both runs' growth, and the hinges carry the pressure thrust." },
+        Example { id: "slip", name: "Slip joint between anchors", what: "6\" hot water at 120 °C, 40 m between main anchors with a slip joint in the middle: the pressure on its sleeve and its packing's friction go to the anchors." },
         Example { id: "jacketed", name: "Steam-jacketed sulphur line", what: "4\" molten sulphur at 140 °C in a 6\" steam jacket at 148 °C: the core and jacket grow differently, and the jacket is hot before the sulphur flows (case 2)." },
         Example { id: "thermowells", name: "Thermowells on their own", what: "Three wells checked without a piping model: a tapered well in cooling water, a long straight well in fast water that fails, and a stepped well in gas behind a shielded nozzle." },
         Example { id: "separator", name: "Vertical separator V-101", what: "A pressure vessel: 1.8 m two-phase separator with 2:1 heads at 16 bar and 200 °C; shell and head thickness, MAWP, test pressure and weights." },
@@ -49,6 +51,8 @@ pub fn get(id: &str) -> Option<Model> {
         "power" => Some(power()),
         "buried" => Some(buried()),
         "jacketed" => Some(jacketed()),
+        "hinged" => Some(hinged()),
+        "slip" => Some(slip()),
         "thermowells" => Some(thermowells()),
         _ => None,
     }
@@ -129,7 +133,7 @@ fn bellows() -> Model {
     pipe(&mut d, "8", "40", 0.075, 12.0);
     conditions(&mut d, "Steam 200 °C", [200.0, 21.0, 21.0], [10.0, 0.0, 0.0], 15.0);
     // Example values for an 8" single bellows: take yours from the maker.
-    let b = crate::model::Bellows { axial: 3e5, lateral: 1.5e6, angular: 6e4, torsion: 0.0, area: 0.045, tied: false, mass: 45.0 };
+    let b = crate::model::Bellows { axial: 3e5, lateral: 1.5e6, angular: 6e4, torsion: 0.0, area: 0.045, tied: false, mass: 45.0, ..Default::default() };
     let mut e = d.m.elements.iter().find(|e| e.to == 31).expect("joint").clone();
     e.comp = Comp::Bellows(b);
     d.apply(Op::Set { item: Item::Element(e) }).expect("bellows");
@@ -140,6 +144,54 @@ fn bellows() -> Model {
         support(&mut d, n, SupKind::Guide, &format!("G-{n}"));
     }
     meta(&mut d, "Expansion joint between anchors", "8\"-ST-201", "8\" Sch 40 insulated steam at 200 °C and 10 bar, 24 m straight between main anchors, with an untied bellows expansion joint in the middle (example rates and an effective area of 0.045 m²) and guides each side of it. The joint takes the thermal growth with a small spring force, but the pressure on its effective area (45 kN at 10 bar) pushes the pipe apart: the main anchors carry that thrust in every case with pressure.");
+    d.m
+}
+
+/// Two hinged joints in an offset (0.7.16): both 20 m runs grow towards the leg between them, which
+/// moves sideways on its two hinges (pins up). The hinges carry the pressure thrust.
+fn hinged() -> Model {
+    let mut d = table("Hinged joints in an offset", &[(10, 20, 10.0, 0.0, 0.0), (20, 30, 10.0, 0.0, 0.0), (30, 31, 0.0, 0.0, 1.0), (31, 32, 0.0, 0.0, 0.5), (32, 33, 0.0, 0.0, 4.0), (33, 34, 0.0, 0.0, 0.5), (34, 40, 0.0, 0.0, 1.0), (40, 50, 10.0, 0.0, 0.0), (50, 60, 10.0, 0.0, 0.0)]);
+    pipe(&mut d, "8", "40", 0.05, 920.0);
+    bends(&mut d, &[30, 40]);
+    conditions(&mut d, "Hot water 150 °C", [150.0, 21.0, 21.0], [12.0, 0.0, 0.0], 18.0);
+    // Example values for an 8" hinged joint: take yours from the maker.
+    for at in [32, 34] {
+        let b = crate::model::Bellows { angular: 4e4, mass: 90.0, joint: crate::model::JointKind::Hinged, pin: [0.0, 1.0, 0.0], ..Default::default() };
+        let mut e = d.m.elements.iter().find(|e| e.to == at).expect("joint").clone();
+        e.comp = Comp::Bellows(b);
+        d.apply(Op::Set { item: Item::Element(e) }).expect("hinged joint");
+    }
+    support(&mut d, 10, SupKind::Anchor, "MA-10");
+    support(&mut d, 60, SupKind::Anchor, "MA-60");
+    for n in [20, 31, 33, 50] {
+        support(&mut d, n, SupKind::Rest, &format!("S-{n}"));
+    }
+    support(&mut d, 20, SupKind::Guide, "G-20");
+    support(&mut d, 50, SupKind::Guide, "G-50");
+    meta(&mut d, "Hinged joints in an offset", "8\"-HW-401", "8\" Sch 40 hot water at 150 °C and 12 bar, two 20 m runs between main anchors MA-10 and MA-60, joined by a 7 m offset leg with a hinged joint near each end (pins up, example angular rate 40 kN·m/rad). Hot, the runs grow about 50 mm each towards the leg, which moves sideways on its hinges. The hinges carry the pressure thrust, so the anchors carry only the hinges' and the pipe's small bending loads. Results › Expansion joints gives each joint's angle for the maker's limits.");
+    d.m
+}
+
+/// A slip joint between main anchors (0.7.16): it slides as the line grows, the pressure on its
+/// sleeve pushes the anchors apart, and its packing's friction adds to them when it moves.
+fn slip() -> Model {
+    let mut d = table("Slip joint between anchors", &[(10, 20, 6.0, 0.0, 0.0), (20, 30, 6.0, 0.0, 0.0), (30, 40, 7.7, 0.0, 0.0), (40, 41, 0.6, 0.0, 0.0), (41, 50, 7.7, 0.0, 0.0), (50, 60, 6.0, 0.0, 0.0), (60, 70, 6.0, 0.0, 0.0)]);
+    pipe(&mut d, "6", "40", 0.05, 940.0);
+    conditions(&mut d, "Hot water 120 °C", [120.0, 21.0, 21.0], [10.0, 0.0, 0.0], 15.0);
+    // Example values for a 6" slip joint: sleeve area 0.025 m², packing friction 8 kN.
+    let b = crate::model::Bellows { axial: 0.0, area: 0.025, mass: 70.0, joint: crate::model::JointKind::Slip, friction: 8000.0, ..Default::default() };
+    let mut e = d.m.elements.iter().find(|e| e.to == 41).expect("joint").clone();
+    e.comp = Comp::Bellows(b);
+    d.apply(Op::Set { item: Item::Element(e) }).expect("slip joint");
+    support(&mut d, 10, SupKind::Anchor, "MA-10");
+    support(&mut d, 70, SupKind::Anchor, "MA-70");
+    for n in [20, 30, 40, 41, 50, 60] {
+        support(&mut d, n, SupKind::Rest, &format!("S-{n}"));
+    }
+    for n in [30, 40, 41, 50] {
+        support(&mut d, n, SupKind::Guide, &format!("G-{n}"));
+    }
+    meta(&mut d, "Slip joint between anchors", "6\"-HW-501", "6\" Sch 40 hot water at 120 °C and 10 bar, 40 m straight between main anchors MA-10 and MA-70, with a slip joint in the middle (example sleeve area 0.025 m² and packing friction 8 kN) and guides each side of it. The joint slides as the line grows, so the pipe stays nearly unstressed; but the pressure on the sleeve (25 kN at 10 bar) and, hot, the packing's friction both go to the main anchors. Results › Expansion joints gives the joint's travel and friction in each case.");
     d.m
 }
 

@@ -2,7 +2,7 @@
 // component). Typing in the last row adds an element that starts at the node above; every cell
 // sends one edit to the engine. The selected row follows the 3D view and the other way round.
 import { For, Index, Show, createSignal, createMemo, createEffect, on } from "solid-js";
-import { Element, Comp, Model, num, parseNum } from "./api";
+import { Element, Comp, Model, JointKind, num, parseNum } from "./api";
 import { model, act, sel, setSel, toast, ptab } from "./store";
 import { PanelTabs, Messages, SolverLog, NodesTable, SupportsTable, LoadsTable, Graphs, pasteDialog } from "./console";
 import { toU, fromU, unit, parseQ } from "./units";
@@ -13,8 +13,9 @@ export const COMPS: [string, string][] = [
   ["pipe", "Pipe"], ["bend:long", "Bend, long radius (1.5D)"], ["bend:short", "Bend, short radius (1D)"], ["bend:custom", "Bend, own radius"],
   ["tee:welding", "Welding tee at end"], ["tee:fabricated", "Fabricated tee at end"], ["tee:reinforced", "Reinforced tee at end"],
   ["reducer", "Reducer"], ["rigid:valve", "Valve"], ["rigid:flange", "Flange pair, weld neck"], ["rigid:slipon", "Flange pair, slip-on"], ["rigid:rigid", "Rigid part"], ["bellows", "Expansion joint"],
+  ["bellows:hinged", "Hinged joint"], ["bellows:gimbal", "Gimbal joint"], ["bellows:slip", "Slip joint"],
 ];
-export const compKey = (c: Comp) => c.kind === "bend" ? `bend:${c.bend}` : c.kind === "tee" ? `tee:${c.tee}` : c.kind === "rigid" ? `rigid:${c.rigid}` : c.kind;
+export const compKey = (c: Comp) => c.kind === "bend" ? `bend:${c.bend}` : c.kind === "tee" ? `tee:${c.tee}` : c.kind === "rigid" ? `rigid:${c.rigid}` : c.kind === "bellows" && c.joint && c.joint !== "bellows" ? `bellows:${c.joint}` : c.kind;
 export const compName = (c: Comp) => COMPS.find(x => x[0] === compKey(c))?.[1] ?? "Pipe";
 
 /** A component from a table choice, keeping the values it already had. */
@@ -26,7 +27,15 @@ export const compFrom = (key: string, e: Element, m: Model): Comp => {
   if (k === "reducer") { const p = m.pipes.find(p => p.id === e.pipe); const smaller = m.pipes.filter(q => p && q.od < p.od).sort((a, b) => b.od - a.od)[0]; return { kind: "reducer", to: old.kind === "reducer" ? old.to : (smaller ?? p ?? m.pipes[0]).id }; }
   if (k === "rigid") return { kind: "rigid", rigid: v as any, mass: old.kind === "rigid" ? old.mass : 0 };
   // Example rates of a 6" single bellows: the person enters the maker's.
-  if (k === "bellows") return old.kind === "bellows" ? old : { kind: "bellows", axial: 2e5, lateral: 1e6, angular: 3e4, torsion: 0, area: 0, tied: false, mass: 25 };
+  // 0.7.16: hinged and gimbal joints turn at their middle by the angular rate and carry the
+  // pressure thrust; a slip joint slides freely (axial rate 0) against its packing's friction.
+  if (k === "bellows") {
+    const joint = (v ?? "bellows") as JointKind;
+    if (old.kind === "bellows" && (old.joint ?? "bellows") === joint) return old;
+    if (joint === "slip") return { kind: "bellows", axial: 0, lateral: 0, angular: 0, torsion: 0, area: 0, tied: false, mass: 40, joint, pin: [0, 0, 0], friction: 5000 };
+    if (joint !== "bellows") return { kind: "bellows", axial: 0, lateral: 0, angular: 3e4, torsion: 0, area: 0, tied: false, mass: 40, joint, pin: [0, 0, 0], friction: 0 };
+    return { kind: "bellows", axial: 2e5, lateral: 1e6, angular: 3e4, torsion: 0, area: 0, tied: false, mass: 25, joint, pin: [0, 0, 0], friction: 0 };
+  }
   return { kind: "pipe" };
 };
 

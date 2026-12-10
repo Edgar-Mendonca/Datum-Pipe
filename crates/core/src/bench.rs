@@ -559,7 +559,7 @@ pub fn run() -> Vec<Check> {
     //     the ends apart, the pipe (k1 = EA / 3 m) and the joint share it, so each anchor carries
     //     P A k1 / (k1 + 2 ka).
     {
-        let bel = crate::model::Bellows { axial: 2e5, lateral: 1e6, angular: 3e4, torsion: 0.0, area: 0.03, tied: false, mass: 0.0 };
+        let bel = crate::model::Bellows { axial: 2e5, lateral: 1e6, angular: 3e4, torsion: 0.0, area: 0.03, tied: false, mass: 0.0, ..Default::default() };
         let setup = |rows: &[(u32, u32, f64, f64, f64)], at: u32| {
             let mut d = table("Bellows", rows);
             let mut s = d.m.settings.clone();
@@ -1350,6 +1350,83 @@ pub fn run() -> Vec<Check> {
         let r = analyze(&d.m).unwrap();
         out.push(row(49, name, "Without the correction: base shear in Y (own 0.5 g)", "force", 0.5 * g0 * m1, base(&r, 1), 1e-2, "Benchmark 34 at the direction's own spectrum: 0.6131 m L Sa"));
         out.push(row(49, name, "Without the correction: anchor's axial load", "force", 0.0, base(&r, 0), 1e-9, "The mode leaves the mass along the pipe out"));
+    }
+    // 50. Hinged, gimbal and slip joints (0.7.16), no weight. A joint 0.4 m long held at one end
+    //     (6" Sch 40), its angular rate kθ 30 kN·m/rad at the middle. (a) A hinged joint (pin up)
+    //     under 1 kN·m about its pin turns by M / kθ; (b) about the other axis across it, it does not
+    //     turn; (c) 1 kN across the pipe and the pin at the free end turns the pin by F (L/2) / kθ and
+    //     moves the end by F (L/2)² / kθ. (d) A gimbal joint turns by M / kθ about either axis
+    //     across it. (e) Between two anchors with 3 m of pipe each side at 10 bar, the hinges carry
+    //     the pressure thrust: the anchors carry none. (f) A slip joint of effective area 0.03 m²
+    //     there, sliding freely (its axial flexibility c_j = 0.3 / (10⁻⁶ EA) + 0.3 / (1000 EA)), lets
+    //     the thrust P A reach the anchors less the little the joint takes: P A c_j / (c_j + 2 L / EA). (g) 6 m each side at 100 °C with no pressure: the pipe grows 12.3 m × the strain ε
+    //     (the joint too), the slip joint closes and its packing's 5 kN friction resists it, with an
+    //     axial rate of 10 kN/m: F = (12.3 ε + Ff c_j) / (12 / EA + c_j), c_j = 1 / ka + 0.3 / (1000
+    //     EA); (h) the friction it reports, −Ff (resisting its closing); (i) its closing, −(12 ε −
+    //     12 F / EA).
+    {
+        let name = "Hinged, gimbal and slip joints";
+        let src = "The joint's rates at its pin or sleeve, statics, and springs in series";
+        let joint = |kind: crate::model::JointKind, area: f64, axial: f64, friction: f64| Comp::Bellows(crate::model::Bellows { axial, lateral: 0.0, angular: 3e4, torsion: 0.0, area, tied: false, mass: 0.0, joint: kind, pin: [0.0; 3], friction });
+        let setup = |rows: &[(u32, u32, f64, f64, f64)], at: u32, c: Comp| {
+            let mut d = table("Joints", rows);
+            let mut s = d.m.settings.clone();
+            s.g = 0.0;
+            d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+            let mut e = d.m.elements.iter().find(|e| e.to == at).unwrap().clone();
+            e.comp = c;
+            d.apply(Op::Set { item: Item::Element(e) }).unwrap();
+            d
+        };
+        use crate::model::JointKind::{Gimbal, Hinged, Slip};
+        let tip = |c: Comp, f: [f64; 3], mo: [f64; 3]| {
+            let mut d = setup(&[(10, 20, 0.4, 0.0, 0.0)], 20, c);
+            anchor(&mut d, 10);
+            add(&mut d, Item::Load(Load { node: 20, f, m: mo, ..Default::default() }));
+            analyze(&d.m).unwrap()
+        };
+        let r = tip(joint(Hinged, 0.0, 0.0, 0.0), [0.0; 3], [0.0, 1000.0, 0.0]);
+        out.push(row(50, name, "Hinged: rotation about its pin under 1 kN·m", "rot", 1000.0 / 3e4, disp(&r, "OPE1", 20)[4], 1e-4, src));
+        let r = tip(joint(Hinged, 0.0, 0.0, 0.0), [0.0; 3], [0.0, 0.0, 1000.0]);
+        out.push(row(50, name, "Hinged: rotation across its pin under 1 kN·m (none)", "rot", 0.0, disp(&r, "OPE1", 20)[5], 1e-6, src));
+        let r = tip(joint(Hinged, 0.0, 0.0, 0.0), [0.0, 0.0, 1000.0], [0.0; 3]);
+        out.push(row(50, name, "Hinged: end movement under 1 kN at the free end", "len", 1000.0 * 0.2 * 0.2 / 3e4, disp(&r, "OPE1", 20)[2], 1e-4, src));
+        let r = tip(joint(Gimbal, 0.0, 0.0, 0.0), [0.0; 3], [0.0, 0.0, 1000.0]);
+        out.push(row(50, name, "Gimbal: rotation about Z under 1 kN·m", "rot", 1000.0 / 3e4, disp(&r, "OPE1", 20)[5], 1e-4, src));
+        let r = tip(joint(Gimbal, 0.0, 0.0, 0.0), [0.0; 3], [0.0, 1000.0, 0.0]);
+        out.push(row(50, name, "Gimbal: rotation about Y under 1 kN·m", "rot", 1000.0 / 3e4, disp(&r, "OPE1", 20)[4], 1e-4, src));
+        let between = |c: Comp, len: f64, p: f64, t: f64| {
+            let mut d = setup(&[(10, 20, len, 0.0, 0.0), (20, 21, 0.3, 0.0, 0.0), (21, 30, len, 0.0, 0.0)], 21, c);
+            let mut cd = d.m.conds[0].clone();
+            cd.p = [0.0; crate::model::N_OPE];
+            cd.p[0] = p;
+            cd.t = [d.m.settings.ambient; crate::model::N_OPE];
+            if t > 0.0 {
+                cd.t[0] = t;
+            }
+            d.apply(Op::Set { item: Item::Cond(cd) }).unwrap();
+            anchor(&mut d, 10);
+            anchor(&mut d, 30);
+            let r = analyze(&d.m).unwrap();
+            (d, r)
+        };
+        let (_, r) = between(joint(Hinged, 0.03, 0.0, 0.0), 3.0, 1e6, 0.0);
+        out.push(row(50, name, "Hinged: anchor force from the pressure (the hinges carry it)", "force", 0.0, reaction(&r, "SUS", 30)[0], 1e-6, src));
+        let (d, r) = between(joint(Slip, 0.03, 0.0, 0.0), 3.0, 1e6, 0.0);
+        let pp = &d.m.pipes[0];
+        let e = crate::library::interp(&d.m.materials[0].e, d.m.settings.ambient);
+        let ea = e * std::f64::consts::PI / 4.0 * (pp.od.powi(2) - (pp.od - 2.0 * pp.wall).powi(2));
+        let cj = 0.3 / (ea * 1e-6) + 0.3 / (ea * 1000.0);
+        out.push(row(50, name, "Slip: anchor force from the pressure thrust", "force", 1e6 * 0.03 * cj / (cj + 6.0 / ea), -reaction(&r, "SUS", 30)[0], 1e-6, src));
+        let t100 = K0 + 100.0;
+        let (d, r) = between(joint(Slip, 0.0, 1e4, 5000.0), 6.0, 0.0, t100);
+        let eps = crate::solve::strain(&d.m.materials[0].alpha, t100, d.m.settings.ambient);
+        let cj = 1.0 / 1e4 + 0.3 / (1000.0 * ea);
+        let f = (12.3 * eps + 5000.0 * cj) / (12.0 / ea + cj);
+        out.push(row(50, name, "Slip: anchor force, 100 °C with 5 kN friction", "force", f, -reaction(&r, "OPE1", 30)[0], 1e-6, src));
+        let jm = r.cases.iter().find(|c| c.name == "OPE1").and_then(|c| c.joints.first().cloned());
+        out.push(row(50, name, "Slip: its friction, resisting its closing", "force", -5000.0, jm.as_ref().map_or(f64::NAN, |j| j.friction), 1e-9, src));
+        out.push(row(50, name, "Slip: its closing", "len", -(12.0 * eps - 12.0 * f / ea), jm.as_ref().map_or(f64::NAN, |j| j.axial), 1e-6, src));
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {

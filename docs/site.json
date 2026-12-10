@@ -570,9 +570,18 @@
     {
       "v": "0.7.16",
       "title": "Hinged, gimbal and slip joints",
+      "when": "Done",
+      "items": [
+        "Hinged and gimbal joints that turn at their pin and carry the pressure thrust",
+        "Slip joints with their pressure thrust and packing friction; every joint's movements in the results"
+      ]
+    },
+    {
+      "v": "0.7.17",
+      "title": "Report builder",
       "when": "Next",
       "items": [
-        "Then the report builder and the 0.8.0 milestone"
+        "Then the 0.8.0 milestone"
       ]
     },
     {

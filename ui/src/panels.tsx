@@ -40,12 +40,33 @@ const ElementPanel = (p: { e: Element }) => {
       <Show when={e().comp.kind === "reducer"}><div class="iprow"><label>Small end</label><select onChange={ev => put({ comp: { kind: "reducer", to: +ev.currentTarget.value } })}><For each={m().pipes}>{x => <option value={x.id} selected={x.id === (e().comp as any).to}>{x.name}</option>}</For></select></div></Show>
       <Show when={e().comp.kind === "rigid"}><F l="Weight (without contents)" q="mass" v={(e().comp as any).mass} set={mass => put({ comp: { ...(e().comp as any), mass } })} /></Show>
       <Show when={e().comp.kind === "bellows"}>{_ => { const b = () => e().comp as any; const pb = (x: any) => { if (Object.values(x).some(v => typeof v === "number" && v < 0)) return toast("The rates, area and weight must be 0 or more."); put({ comp: { ...b(), ...x } }); };
+        const kind = () => (b().joint ?? "bellows") as string;
+        const pinKey = () => { const p = b().pin ?? [0, 0, 0]; return p[0] ? "x" : p[1] ? "y" : p[2] ? "z" : "auto"; };
+        const PINS: Record<string, number[]> = { auto: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
         return <>
-          <div class="two"><F l="Axial rate" q="tstiff" v={b().axial} set={axial => pb({ axial })} /><F l="Lateral rate" q="tstiff" v={b().lateral} set={lateral => pb({ lateral })} /></div>
-          <div class="two"><F l="Angular rate" q="rstiff" v={b().angular} set={angular => pb({ angular })} /><F l="Torsional rate" q="rstiff" v={b().torsion} set={torsion => pb({ torsion })} /></div>
-          <div class="two"><F l="Effective area" q="area" v={b().area} set={area => pb({ area })} /><F l="Weight (without contents)" q="mass" v={b().mass} set={mass => pb({ mass })} /></div>
-          <label class="chk"><input type="checkbox" checked={b().tied} onChange={ev => pb({ tied: ev.currentTarget.checked })} />Tied (tie rods carry the pressure thrust)</label>
-          <p class="muted small">The maker's data; 0 is rigid. An area of 0 takes the pipe's outside diameter. Untied, the pressure on the effective area pushes the pipe apart: the main anchors must carry it.</p>
+          <div class="iprow"><label>Kind</label><select class="jointkind" onChange={ev => put({ comp: compFrom(ev.currentTarget.value === "bellows" ? "bellows" : `bellows:${ev.currentTarget.value}`, e(), m()) })}>
+            <For each={[["bellows", "Bellows (its own rates)"], ["hinged", "Hinged: turns about its pin"], ["gimbal", "Gimbal: turns about any axis across"], ["slip", "Slip: slides along its axis"]]}>{([k, l]) => <option value={k} selected={kind() === k}>{l}</option>}</For>
+          </select></div>
+          <Show when={kind() === "bellows"}>
+            <div class="two"><F l="Axial rate" q="tstiff" v={b().axial} set={axial => pb({ axial })} /><F l="Lateral rate" q="tstiff" v={b().lateral} set={lateral => pb({ lateral })} /></div>
+            <div class="two"><F l="Angular rate" q="rstiff" v={b().angular} set={angular => pb({ angular })} /><F l="Torsional rate" q="rstiff" v={b().torsion} set={torsion => pb({ torsion })} /></div>
+          </Show>
+          <Show when={kind() === "hinged" || kind() === "gimbal"}>
+            <div class="two"><F l="Angular rate" q="rstiff" v={b().angular} set={angular => pb({ angular })} /><Show when={kind() === "hinged"}><div class="iprow"><label>Pin along</label><select class="jointpin" onChange={ev => pb({ pin: PINS[ev.currentTarget.value] })}>
+              <For each={[["auto", "Up (east on a vertical pipe)"], ["x", "X (east)"], ["y", "Y (up)"], ["z", "Z (south)"]]}>{([k, l]) => <option value={k} selected={pinKey() === k}>{l}</option>}</For>
+            </select></div></Show></div>
+          </Show>
+          <Show when={kind() === "slip"}>
+            <div class="two"><F l="Axial rate (0: slides freely)" q="tstiff" v={b().axial} set={axial => pb({ axial })} /><F l="Packing friction" q="force" v={b().friction ?? 0} set={friction => pb({ friction })} /></div>
+          </Show>
+          <div class="two"><Show when={kind() === "bellows" || kind() === "slip"}><F l="Effective area" q="area" v={b().area} set={area => pb({ area })} /></Show><F l="Weight (without contents)" q="mass" v={b().mass} set={mass => pb({ mass })} /></div>
+          <Show when={kind() === "bellows"}><label class="chk"><input type="checkbox" checked={b().tied} onChange={ev => pb({ tied: ev.currentTarget.checked })} />Tied (tie rods carry the pressure thrust)</label></Show>
+          <p class="muted small">{{
+            bellows: "The maker's data; 0 is rigid. An area of 0 takes the pipe's outside diameter. Untied, the pressure on the effective area pushes the pipe apart: the main anchors must carry it.",
+            hinged: "Turns at its middle about the pin only, by the maker's angular rate (0 is rigid); stiff in every other way. The hinges carry the pressure thrust. Two or three hinged joints together take a sideways movement.",
+            gimbal: "Turns at its middle about any axis across the pipe, by the maker's angular rate (0 is rigid); stiff along and across it and in torsion. The gimbal ring carries the pressure thrust.",
+            slip: "Slides along its axis at its middle; stiff across it and in bending. The pressure on its area (0 takes the pipe's outside diameter) pushes the pipe apart, and its packing's friction resists the sliding in the cases with temperature: the main anchors carry both.",
+          }[kind()]}</p>
         </>; }}</Show>
     </Sec>
     <Sec t="Properties" h="pipes">

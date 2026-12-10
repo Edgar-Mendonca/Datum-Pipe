@@ -124,7 +124,7 @@ pub fn pcf(m: &Model) -> Result<String, String> {
                     (_, Some((RigidKind::Valve, mass))) => ("VALVE", Some(format!("    WEIGHT {mass}"))),
                     (_, Some((RigidKind::Flange | RigidKind::Slipon, mass))) => ("FLANGE", Some(format!("    WEIGHT {mass}"))),
                     (_, Some((RigidKind::Rigid, mass))) => ("MISC-COMPONENT", Some(format!("    WEIGHT {mass}"))),
-                    (Comp::Bellows(b), _) => ("MISC-COMPONENT", Some(format!("    ITEM-DESCRIPTION EXPANSION JOINT\n    WEIGHT {}", b.mass))),
+                    (Comp::Bellows(b), _) => ("MISC-COMPONENT", Some(format!("    ITEM-DESCRIPTION {}\n    WEIGHT {}", match b.joint { crate::model::JointKind::Bellows => "EXPANSION JOINT", crate::model::JointKind::Hinged => "HINGED EXPANSION JOINT", crate::model::JointKind::Gimbal => "GIMBAL EXPANSION JOINT", crate::model::JointKind::Slip => "SLIP JOINT" }, b.mass))),
                     _ => ("PIPE", None),
                 };
                 line(kind.into());

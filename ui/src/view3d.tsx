@@ -649,8 +649,36 @@ const View3DInner = () => {
   };
 
   // An expansion joint: the convolutions between two collars, and tie rods when it is tied.
+  // 0.7.16: a slip joint's sleeve over the pipe's end and its packing gland; a hinged joint's two
+  // hinge plates and the pin through them; a gimbal joint's ring with its four pins.
   const bellowsSymbol = (sg: Seg, r: number) => {
     const g = out()!.geom!, a = g.points[sg.a].p as Vec, b = g.points[sg.b].p as Vec, t = unitv(sub(b, a)), L = len(sub(b, a));
+    const kind = sg.bellows!.joint ?? "bellows";
+    if (kind === "slip") {
+      count("slip");
+      const M = FM!;
+      part(new THREE.CylinderGeometry(r * 1.32, r * 1.32, L * 0.55, 32), M.bell, addv(a, mul(t, L * 0.725)), t, sg.element);
+      part(new THREE.CylinderGeometry(r * 1.6, r * 1.6, L * 0.08, 32), M.forged, addv(a, mul(t, L * 0.46)), t, null);
+      part(new THREE.CylinderGeometry(r * 1.6, r * 1.6, L * 0.06, 32), M.forged, addv(a, mul(t, L * 0.97)), t, null);
+      part(new THREE.CylinderGeometry(r * 1.02, r * 1.02, L * 0.5, 24), M.bell, addv(a, mul(t, L * 0.25)), t, sg.element);
+      return;
+    }
+    if (kind === "hinged" || kind === "gimbal") {
+      count(kind === "hinged" ? "hinge" : "gimbal");
+      const M = FM!, mid = addv(a, mul(t, L / 2)), rr = Math.max(r * 0.12, 0.005);
+      const given = sg.bellows!.pin ?? [0, 0, 0];
+      const raw: Vec = Math.hypot(...given) > 1e-12 ? given as Vec : Math.abs(t[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+      const pin = unitv(sub(raw, mul(t, raw[0] * t[0] + raw[1] * t[1] + raw[2] * t[2])));
+      const other = unitv([t[1] * pin[2] - t[2] * pin[1], t[2] * pin[0] - t[0] * pin[2], t[0] * pin[1] - t[1] * pin[0]]);
+      const pins = kind === "hinged" ? [pin, mul(pin, -1)] : [pin, mul(pin, -1), other, mul(other, -1)];
+      if (kind === "gimbal") group.add(Object.assign(new THREE.Mesh(new THREE.TorusGeometry(r * 1.75, r * 0.14, 10, 40), M.forged), { position: new THREE.Vector3(...mid), quaternion: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...t)) }));
+      // Hinged: both plates on each pin side; gimbal: the pin sides' plates to one end, the others' to the other.
+      for (const sv of pins) {
+        const sides = kind === "hinged" ? [-1, 1] : [sv === pins[0] || sv === pins[1] ? -1 : 1];
+        for (const side of sides) part(new THREE.BoxGeometry(r * 0.5, L * 0.42, r * 0.12), M.forged, addv(addv(mid, mul(t, side * L * 0.22)), mul(sv, r * 1.6)), t, null);
+        part(new THREE.CylinderGeometry(rr, rr, r * 0.5, 10), M.bolt, addv(mid, mul(sv, r * 1.6)), sv, null);
+      }
+    }
     count("bellows");
     const M = FM!, col = Math.min(L * 0.12, r * 0.8), Lc = L - 2 * col, nc = Math.max(5, Math.round(Lc / (r * 0.32)));
     const pts: THREE.Vector2[] = [new THREE.Vector2(r * 1.06, 0), new THREE.Vector2(r * 1.12, col * 0.15), new THREE.Vector2(r * 1.12, col)];

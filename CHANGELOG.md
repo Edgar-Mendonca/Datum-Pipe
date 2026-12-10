@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.16 — 2026-12-10
+
+Hinged, gimbal and slip joints.
+
+**Three more kinds of expansion joint.** An expansion joint now has a kind: bellows (as before), hinged, gimbal or slip. Set it from Properties › Components (Hinged Joint, Gimbal Joint, Slip Joint), the element table, or the Inspector's Kind.
+
+**Hinged and gimbal joints.** A hinged joint turns about its pin only, a gimbal joint about any axis across the pipe, each at its middle by the maker's angular rate; both are stiff in every other way, and their hardware carries the pressure thrust, so the anchors do not. The hinge pin points up by default (east on a vertical pipe), or along X, Y or Z.
+
+**Slip joints.** A slip joint slides along its axis at its middle (axial rate 0: freely) and is stiff across and in bending. The pressure on its area pushes the pipe apart, and its packing's friction resists the sliding in the cases with temperature, in the direction it slides; the main anchors carry both. If the friction would hold it still, it says so.
+
+**Results › Expansion joints.** Every joint's opening, offset and angle in each case, and a slip joint's friction, for the maker's movement limits; the report has them for every case.
+
+**Examples.** Hinged joints in an offset (two hinged joints in a 7 m leg take two 20 m runs' growth) and a slip joint between anchors (25 kN of pressure thrust and 8 kN of friction on the anchors when hot).
+
+**Verified.** Benchmark 50 (10 rows): a hinged joint's turn about its pin and none across it, the end movement from a force at its free end, a gimbal's turn about either axis, the hinges carrying the pressure thrust, a slip joint's thrust on its anchors, and with friction at 100 °C its anchor force, friction and closing, all by statics with the joint's rates at its middle.
+
+**Checked.** Eleven new window checks; a test that a hinge pin along the pipe is refused and that older files' bellows open unchanged; the real app.
+
 ## 0.7.15 — 2026-12-10
 
 The workspaces made visible: what Datum Pipe can do is now in plain sight on the first page and in the ribbon.

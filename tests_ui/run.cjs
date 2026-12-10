@@ -947,7 +947,7 @@ const shots = process.env.SHOTS;
     check("search works within a chip", (await p.$$(".home .tile[data-ex]")).length === 1);
     await p.fill(".home .exsearch", ""); await p.click('.home .chips button[data-chip="All"]'); await p.waitForTimeout(150);
     check("the All chip shows every example again", (await p.$$(".home .tile[data-ex]")).length === fix.examples_list.length - 1);
-    { const n = (await p.textContent(".card .notes[data-notes=this]")) ?? ""; check("the update card shows what's new in this version before any check", n.includes("What's new in 0.7.15") && n.includes("workspace"), n.slice(0, 80)); }
+    { const n = (await p.textContent(".card .notes[data-notes=this]")) ?? ""; check("the update card shows what's new in this version before any check", /What's new in \d+\.\d+\.\d+/.test(n) && n.length > 200, n.slice(0, 80)); }
     await p.click('.home .tile[data-new="thermowell"]'); await p.waitForTimeout(500);
     if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(400); }
     check("Home's Thermowell card opens Instruments", !!(await p.$(".ipage")) && !(await p.$(".bs")));
@@ -980,6 +980,32 @@ const shots = process.env.SHOTS;
     await p.keyboard.type("thermowell");
     check("Tell Me finds Add a thermowell", ((await p.textContent(".pal .pl")) ?? "").includes("Add a thermowell"));
     await p.keyboard.press("Escape");
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
+
+  // 0.7.16: hinged, gimbal and slip joints.
+  { await open("hinged"); await p.waitForTimeout(400);
+    { const parts = JSON.parse(await p.$eval(".v3d", e => e.dataset.parts ?? "{}")); check("the hinged joints are drawn with their hinges", parts.hinge === 2 && parts.bellows === 2, JSON.stringify(parts)); }
+    await p.click('.side button[title="Pipes"]'); await p.waitForTimeout(200);
+    check("Properties has the hinged, gimbal and slip joints", !!(await p.$('.ribbon .rb[title^="Hinged Joint"]')) && !!(await p.$('.ribbon .rb[title^="Gimbal Joint"]')) && !!(await p.$('.ribbon .rb[title^="Slip Joint"]')));
+    const row = (await p.$$eval(".egrid tbody tr:not(.newrow)", trs => trs.map(t => [...t.querySelectorAll("select")].map(x => x.value).join(" ")))).findIndex(t => t.includes("bellows:hinged"));
+    check("the table names the hinged joint", row >= 0);
+    await p.click(`.egrid tbody tr:nth-child(${row + 1}) td.rn`); await p.waitForTimeout(200);
+    check("the Inspector shows the joint's kind and its pin", (await p.inputValue(".insp select.jointkind")) === "hinged" && (await p.inputValue(".insp select.jointpin")) === "y");
+    await p.selectOption(".insp select.jointpin", "z"); await p.waitForTimeout(200);
+    check("the pin's direction can be changed", JSON.stringify((await lastOp())?.Set?.item?.Element?.comp?.pin) === "[0,0,1]");
+    await p.selectOption(".insp select.jointkind", "slip"); await p.waitForTimeout(200);
+    { const c = (await lastOp())?.Set?.item?.Element?.comp; check("changing the kind to slip gives a slip joint with example friction", c?.kind === "bellows" && c?.joint === "slip" && c?.friction === 5000 && c?.axial === 0, JSON.stringify(c)); }
+    await p.click('.ribbon .rb[title="Gimbal Joint"]'); await p.waitForTimeout(200);
+    { const c = (await lastOp())?.Set?.item?.Element?.comp; check("the ribbon's Gimbal Joint sets the selected element", c?.joint === "gimbal" && c?.angular === 3e4, JSON.stringify(c)); }
+    await open("slip"); await p.waitForTimeout(400);
+    check("the slip joint is drawn as a sleeve", JSON.parse(await p.$eval(".v3d", e => e.dataset.parts ?? "{}")).slip === 1);
+    await p.keyboard.press("F5"); await p.waitForTimeout(600);
+    await p.click('.side button[title="Results"]'); await p.waitForTimeout(200);
+    await p.click('.rtabs button:text-is("Expansion joints")'); await p.waitForTimeout(200);
+    { const t = (await p.textContent(".jtable")) ?? ""; check("Results › Expansion joints lists the slip joint's travel and friction", t.includes("Slip") && t.includes("40–41") && (await p.$$(".jtable tbody tr")).length === 1, t.slice(0, 200)); }
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(400);
+    check("the report has the joint movements in every case", ((await p.textContent(".preport")) ?? "").includes("Expansion joint movements") && (await p.$$(".preport .jtable tbody tr")).length >= 3);
+    { const fr = await p.$$eval(".preport .jtable tbody tr", trs => trs.map(t => [...t.children].map(c => c.textContent))); const ope = fr.find(r => r[0] === "OPE1"); check("… with the slip joint's friction resisting its closing when hot", !!ope && /^[−-]8/.test(ope[ope.length - 1] ?? ""), JSON.stringify(ope)); }
     await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));

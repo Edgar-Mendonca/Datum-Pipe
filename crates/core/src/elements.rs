@@ -102,6 +102,33 @@ pub struct Props<'a> {
     pub rigid: bool,
     /// An expansion joint's own stiffness, replacing the section's: EA, κGA, GJ, EI.
     pub over: Option<[f64; 4]>,
+    /// A hinged, gimbal or slip joint's flexibility at one point (0.7.16).
+    pub joint: Option<Joint>,
+}
+
+/// A joint's flexibility at one point along an element (0.7.16): at fraction `at` of its length,
+/// an axial compliance (m/N) and a rotational one (rad/(N·m)) about the pin (`pin`, a unit vector
+/// across the pipe) or, with no pin, about any axis across the pipe. Everything else at that point
+/// is rigid; the rest of the element is given by `over`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Joint {
+    pub at: f64,
+    pub axial: f64,
+    pub rot: f64,
+    pub pin: Option<V>,
+}
+
+impl Joint {
+    /// The movement across the joint from a resultant [f; m] with the pipe direction t.
+    fn comply(&self, t: V, fm: &[f64; 6]) -> [f64; 6] {
+        let (f, m) = ([fm[0], fm[1], fm[2]], [fm[3], fm[4], fm[5]]);
+        let df = scale(t, self.axial * dot(f, t));
+        let dm = match self.pin {
+            Some(p) => scale(p, self.rot * dot(m, p)),
+            None => scale(sub(m, scale(t, dot(m, t))), self.rot),
+        };
+        [df[0], df[1], df[2], dm[0], dm[1], dm[2]]
+    }
 }
 
 /// The compliance C at a section, applied to a resultant [f; m] with the pipe direction t.
@@ -155,6 +182,18 @@ impl Elem {
                 }
             }
         }
+        // A joint's point flexibility: F += Bᵀ C B at its point.
+        if let Some(jt) = p.joint {
+            let (ps, t) = line.at(jt.at * l);
+            let b = shift(sub(pe, ps));
+            for j in 0..6 {
+                let col = [b[0][j], b[1][j], b[2][j], b[3][j], b[4][j], b[5][j]];
+                let bt = mv6(&t6(&b), &jt.comply(t, &col));
+                for i in 0..6 {
+                    f[i][j] += bt[i];
+                }
+            }
+        }
         let k = inv6(&f).ok_or("An element has no stiffness: check its pipe size and material.")?;
         Ok(Elem { line, k, ht: shift(sub(pe, line.start())), subs })
     }
@@ -193,6 +232,11 @@ impl Elem {
         let l = self.line.length();
         let pe = self.line.end();
         let mut d = [0.0; 6];
+        if let Some(jt) = p.joint {
+            let (ps, t) = self.line.at(jt.at * l);
+            let b = shift(sub(pe, ps));
+            d = mv6(&t6(&b), &jt.comply(t, &self.load_beyond(jt.at * l, q)));
+        }
         for k in 0..self.subs {
             for (x, w) in GAUSS4 {
                 let s = (k as f64 + x) / self.subs as f64 * l;
@@ -273,7 +317,7 @@ mod tests {
     use super::*;
 
     fn steel(sec: &dyn Fn(f64) -> Section, k: f64) -> Props<'_> {
-        Props { sec, e: 200e9, g: 200e9 / 2.6, k, rigid: false, over: None }
+        Props { sec, e: 200e9, g: 200e9 / 2.6, k, rigid: false, over: None, joint: None }
     }
 
     #[test]

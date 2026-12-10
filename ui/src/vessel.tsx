@@ -251,11 +251,13 @@ const FlangesTable = (p: { i: number; v: Vessel }) => {
   );
 };
 
+/** Adds a vessel with example values and shows it (the page, the ribbon and Home's New cards). */
+export const addVessel = (vertical: boolean) => { const n = list().length; setList([...list(), fresh(vertical, n + 1)]); setVesselNo(n); };
 export const VesselPage = () => {
   const i = () => Math.min(vesselNo(), Math.max(0, list().length - 1));
   const v = () => list()[i()];
   const chk = () => vchecks()[i()];
-  const addV = (vertical: boolean) => { setList([...list(), fresh(vertical, list().length + 1)]); setVesselNo(list().length); };
+  const addV = addVessel;
   return (
     <div class="page vpage">
       <h1>Vessels <Help k="vessels" /><span class="grow" /><button class="btn sm" onClick={() => addV(true)}>Add a vertical vessel</button><button class="btn sm" onClick={() => addV(false)}>Add a horizontal vessel</button></h1>

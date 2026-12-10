@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.15 — 2026-12-10
+
+The workspaces made visible: what Datum Pipe can do is now in plain sight on the first page and in the ribbon.
+
+**New, by workspace.** File › Home's New cards are grouped as Piping (a piping model, a .pcf file, a buried line), Vessels (a vertical or a horizontal vessel), Instruments (a thermowell, with orifice plates, restriction orifices, relief valve sizing and control valve sizing shown as planned) and Checks (Verification). Each card opens its workspace ready to edit.
+
+**Examples with filter chips.** All, Process piping, Other codes, Vessels, Instruments and Check by hand, with the search working inside a chip. A new example, Thermowells on their own: three wells without a piping model, one of them too close to resonance.
+
+**What's new.** The update card shows this version's notes before any check for updates.
+
+**Vessels and Instruments ribbon tabs.** Add a vessel or a thermowell, open the examples, and pick an instrument module from the ribbon. A workspace's tab opens its page, and a model tab takes you back to the model.
+
+**The left bar.** Two labelled groups, Analysis and Modules, and it tightens on short windows so every icon shows, down to 1024 × 600. Tell Me finds the vessels and thermowells too.
+
+**Checked.** Twenty-four new window checks; the real app.
+
 ## 0.7.14 — 2026-12-06
 
 The response spectrum: missing mass and a spectrum for each direction.

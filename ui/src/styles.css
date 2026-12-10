@@ -860,6 +860,12 @@ tr.behind td { background: var(--err-bg); }
 .flow.side button.done svg { color: var(--green); }
 .flow.side button.on svg { color: var(--blue); }
 .flow.side button.on span { font-weight: 600; }
+/* 0.7.15: the bar's two groups, labelled, and tighter on short windows so the last icon shows. */
+.flow.side .fgrp { font: 600 8.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); text-align: center; padding: 6px 0 2px; border-top: 1px solid var(--line); margin-top: 4px; }
+.flow.side .fgrp:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+@media (max-height: 880px) { .flow.side { gap: 0; padding-top: 4px; } .flow.side button { padding: 5px 2px 4px; gap: 2px; } .flow.side button svg { width: 20px; height: 20px; } .flow.side .fgrp { padding: 4px 0 1px; margin-top: 2px; } }
+@media (max-height: 680px) { .flow.side button { padding: 4px 2px 3px; } .flow.side button svg { width: 18px; height: 18px; } .flow.side button span { font-size: 8.5px; } }
+@media (max-height: 600px) { .flow.side button span { display: none; } .flow.side button { padding: 6px 2px; } }
 .top .title .facts { margin-left: 10px; font: 10.5px var(--mono); color: var(--muted); }
 .ptabs { display: flex; align-items: stretch; gap: 2px; margin: -5px 0 -5px -6px; height: 28px; }
 .ptabs button { display: flex; align-items: center; gap: 6px; padding: 0 10px; color: var(--text2); border-bottom: 2px solid transparent; font-size: 12px; }
@@ -977,7 +983,17 @@ textarea.paste { width: 100%; box-sizing: border-box; min-height: 160px; font: 1
 
 /* ---------- 0.6.7: File › Home: new tiles, examples in folders with search ---------- */
 .home h2.cap { font: 500 10.5px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 18px 0 8px; }
-.tiles.new { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+/* 0.7.15: New by workspace (Piping, Vessels, Instruments, Checks), and the examples' filter chips, as in Datum Plot. */
+.newgrid { display: flex; flex-wrap: wrap; gap: 14px 18px; }
+.ngrp { min-width: 0; }
+.home h3.ncap { font: 600 11.5px var(--sans); color: var(--text2); margin: 0 0 6px; padding-bottom: 3px; border-bottom: 2px solid var(--blue); display: inline-block; }
+.tile.planned { cursor: default; opacity: .62; }
+.tile.planned:hover { border-color: var(--line); box-shadow: none; }
+.tile.planned .pic { color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; }
+.chips button { padding: 4px 12px; font-size: 12px; border: 1px solid var(--line3); background: var(--panel); color: var(--text); }
+.chips button:hover { border-color: var(--blue); color: var(--blue); }
+.chips button.on { background: var(--blue); border-color: var(--blue); color: #fff; }
 .tiles.new .pic { height: 64px; }
 .exhead { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
 .exhead h2.cap { margin: 0; }

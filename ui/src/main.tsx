@@ -30,26 +30,28 @@ import * as D from "./dialogs";
 import { solving, results, stale } from "./rstate";
 import { Tree, cardOpen, setCardOpen } from "./tree";
 
-const SIDE: ([View, string, string] | "-")[] = [["model", "model", "Model"], "-", ["results", "table", "Results"], ["iso", "iso", "Isometric"], ["vessel", "vessel", "Vessels"], ["instruments", "temp", "Instruments"], ["report", "report", "Report"]];
+const SIDE: ([View, string, string] | "-")[] = [["model", "model", "Model"], "-", ["results", "table", "Results"], ["iso", "iso", "Isometric"], ["vessel", "vessel", "Vessels"], ["instruments", "well", "Instruments"], ["report", "report", "Report"]];
 
 /** The workflow bar (0.6.1, after Datum Mesh): the steps of a piping analysis down the left, each
  *  icon green once done, no numbers (the owner's choice). A click opens the step's ribbon tab and
- *  view; Isometric and Vessels follow a rule. */
+ *  view. 0.7.15: two labelled groups, the analysis and the modules (Vessels, Instruments), so the
+ *  workspaces are seen; the bar tightens on short windows so its last icon always shows. */
 type Step = { k: string; i: string; l: string; go: () => void; done: () => boolean; on: () => boolean };
-const STEPS: (Step | "-")[] = [
+const STEPS: (Step | string)[] = [
+  "Analysis",
   { k: "route", i: "pipe", l: "Route", go: () => { setView("model"); setTab("home"); }, done: () => !!model()?.elements.length, on: () => view() === "model" && tab() === "home" },
   { k: "props", i: "material", l: "Pipes", go: () => { setView("model"); setTab("model"); }, done: () => !!model()?.elements.length, on: () => view() === "model" && tab() === "model" },
   { k: "supports", i: "anchor", l: "Supports", go: () => { setView("model"); setTab("supports"); }, done: () => !!model()?.supports.length, on: () => view() === "model" && tab() === "supports" },
   { k: "loads", i: "force", l: "Loads", go: () => { setView("model"); setTab("loads"); }, done: () => !!model()?.cases.length && !!model()?.elements.length, on: () => view() === "model" && tab() === "loads" },
   { k: "analyze", i: "solve", l: "Analyze", go: () => { setView("model"); setTab("analyze"); C.analyze(); }, done: () => !!results() && !stale(), on: () => view() === "model" && tab() === "analyze" },
   { k: "results", i: "table", l: "Results", go: () => { setView("results"); setTab("results"); }, done: () => !!results() && !stale(), on: () => view() === "results" },
-  { k: "report", i: "report", l: "Report", go: () => setView("report"), done: () => false, on: () => view() === "report" },
-  "-",
   { k: "iso", i: "iso", l: "Isometric", go: () => { setView("iso"); setTab("isometric"); }, done: () => false, on: () => view() === "iso" },
+  { k: "report", i: "report", l: "Report", go: () => setView("report"), done: () => false, on: () => view() === "report" },
+  "Modules",
   { k: "vessel", i: "vessel", l: "Vessels", go: () => setView("vessel"), done: () => !!model()?.vessels?.length, on: () => view() === "vessel" },
-  { k: "instruments", i: "temp", l: "Instruments", go: () => setView("instruments"), done: () => !!model()?.thermowells?.length, on: () => view() === "instruments" },
+  { k: "instruments", i: "well", l: "Instruments", go: () => setView("instruments"), done: () => !!model()?.thermowells?.length, on: () => view() === "instruments" },
 ];
-const Flow = () => <nav class="flow side"><For each={STEPS}>{s => s === "-" ? <hr /> : <button classList={{ on: s.on(), done: s.done() }} onClick={s.go} title={s.l}><Icon n={s.i} /><span>{s.l}</span></button>}</For></nav>;
+const Flow = () => <nav class="flow side"><For each={STEPS}>{s => typeof s === "string" ? <small class="fgrp">{s}</small> : <button classList={{ on: s.on(), done: s.done() }} data-step={s.k} onClick={s.go} title={s.l}><Icon n={s.i} /><span>{s.l}</span></button>}</For></nav>;
 
 const Status = () => (
   <footer class="status">

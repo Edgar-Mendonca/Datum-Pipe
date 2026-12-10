@@ -559,6 +559,23 @@
       ]
     },
     {
+      "v": "0.7.15",
+      "title": "The workspaces made visible",
+      "when": "Done",
+      "items": [
+        "Home's New cards by workspace, the examples' filter chips, this version's notes",
+        "Vessels and Instruments ribbon tabs; a left bar that fits short windows"
+      ]
+    },
+    {
+      "v": "0.7.16",
+      "title": "Hinged, gimbal and slip joints",
+      "when": "Next",
+      "items": [
+        "Then the report builder and the 0.8.0 milestone"
+      ]
+    },
+    {
       "v": "0.8",
       "title": "More options",
       "when": "Next",

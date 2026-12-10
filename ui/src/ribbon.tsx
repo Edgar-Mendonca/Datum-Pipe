@@ -1,7 +1,7 @@
 // Title bar, quick access toolbar, Tell Me and the ribbon (Home · Model · Loads · Supports · Analyze
-// · Results · Isometric · View · Help). Copied from Datum Plan's ribbon by way of Datum Mesh;
+// · Results · Isometric · Vessels · Instruments · View · Help; the workspaces' tabs 0.7.15). Copied from Datum Plan's ribbon by way of Datum Mesh;
 // planned tools are shown dimmed with the release they arrive in.
-import { For, Show, JSX, createSignal, createMemo, onMount } from "solid-js";
+import { For, Show, JSX, createSignal, createMemo, createEffect, on, onMount } from "solid-js";
 import { call, out, model, tab, setTab, setBackstage, openMenu, openDialog, closeDialog, theme, setTheme, sel, setSel, opts, setOpts, act, view, setView, toast } from "./store";
 import { C, ALL_CMDS, SUPPORTS } from "./cmds";
 import { ResultsRibbon } from "./results";
@@ -16,6 +16,8 @@ import { Icon } from "./ui";
 import { Help, helpCard, HELP, sourcesDialog } from "./help";
 import { invoke, Example } from "./api";
 import { COMPS, compFrom, compKey } from "./table";
+import { MODULES, mod, setMod, addThermowell } from "./instruments";
+import { addVessel } from "./vessel";
 
 const GH = "https://github.com/Edgar-Mendonca/Datum-Pipe";
 
@@ -53,7 +55,19 @@ export const palette = () => openDialog(() => {
   );
 });
 
-export const TABS: [string, string][] = [["home", "Route"], ["model", "Properties"], ["loads", "Loads"], ["supports", "Supports"], ["analyze", "Analyze"], ["results", "Results"], ["isometric", "Isometric"], ["view", "View"], ["help", "Help"]];
+export const TABS: [string, string][] = [["home", "Route"], ["model", "Properties"], ["loads", "Loads"], ["supports", "Supports"], ["analyze", "Analyze"], ["results", "Results"], ["isometric", "Isometric"], ["vessels", "Vessels"], ["instruments", "Instruments"], ["view", "View"], ["help", "Help"]];
+/** The workspaces' tabs and their views (0.7.15): a click on Vessels or Instruments opens its page,
+ *  a click on a model tab from there goes back to the model; opening a page anywhere else (the left
+ *  bar, the tree, Home) shows its tab. */
+const TAB_VIEW: Record<string, string> = { vessels: "vessel", instruments: "instruments" };
+const MODEL_TABS = ["home", "model", "loads", "supports", "analyze", "view", "element"];
+export const openTab = (k: string) => {
+  setTab(k);
+  if (TAB_VIEW[k]) setView(TAB_VIEW[k] as never);
+  else if (MODEL_TABS.includes(k) && (view() === "vessel" || view() === "instruments")) setView("model");
+};
+/** The icons of the Instruments modules. */
+const MOD_ICON: Record<string, string> = { thermowells: "well", orifices: "orifice", ro: "orifice", psv: "relief", cv: "cvalve" };
 
 export const TitleBar = (p: { update: string | null }) => (
   <header class="top">
@@ -72,8 +86,8 @@ export const TitleBar = (p: { update: string | null }) => (
     </div>
     <nav class="tabs">
       <button class="file" onClick={() => setBackstage("home")}>File</button>
-      <For each={TABS}>{([k, l]) => <button classList={{ on: tab() === k }} onClick={() => setTab(k)}>{l}</button>}</For>
-      <div class="ctxgrp" style={{ visibility: selEl() ? "visible" : "hidden" }}><small>Element Tools</small><button classList={{ on: tab() === "element" }} onClick={() => setTab("element")}>Component</button></div>
+      <For each={TABS}>{([k, l]) => <button classList={{ on: tab() === k }} data-tab={k} onClick={() => openTab(k)}>{l}</button>}</For>
+      <div class="ctxgrp" style={{ visibility: selEl() ? "visible" : "hidden" }}><small>Element Tools</small><button classList={{ on: tab() === "element" }} onClick={() => openTab("element")}>Component</button></div>
     </nav>
   </header>
 );
@@ -112,6 +126,11 @@ const Sup = (p: { k: string; i: string; big?: boolean; l?: string }) => <B i={p.
 
 export const Ribbon = () => {
   const m = () => model();
+  createEffect(on(view, v => {
+    const k = Object.keys(TAB_VIEW).find(t => TAB_VIEW[t] === v);
+    if (k) { if (tab() !== k) setTab(k); }
+    else if (TAB_VIEW[tab()]) setTab(v === "results" ? "results" : v === "iso" ? "isometric" : "home");
+  }));
   return (
     <section class="ribbon" ref={fitRibbon}>
       <Show when={tab() === "home"}>
@@ -153,6 +172,16 @@ export const Ribbon = () => {
       </Show>
       <Show when={tab() === "results"}><ResultsRibbon /></Show>
       <Show when={tab() === "isometric"}><IsoRibbon /></Show>
+      <Show when={tab() === "vessels"}>
+        <G l="Add" h="vessels"><B big i="vessel" l="Vertical Vessel" run={() => { setView("vessel"); addVessel(true); }} title="A vertical vessel: two heads and a shell, with example values to change" /><B big i="vessel" l="Horizontal Vessel" run={() => { setView("vessel"); addVessel(false); }} title="A horizontal vessel: two heads and a shell, with example values to change" /></G>
+        <G l="Examples" h="examples"><S><B i="open" l="Vertical separator V-101" run={() => C.newModel("separator", () => setView("vessel"))} /><B i="open" l="Horizontal drum D-201" run={() => C.newModel("drum", () => setView("vessel"))} /></S></G>
+        <G l="Report"><B big i="report" l="Report" run={() => setView("report")} title="The vessels' calculations are in the report" /></G>
+      </Show>
+      <Show when={tab() === "instruments"}>
+        <G l="Modules" h="instruments"><For each={MODULES}>{([k, l, built]) => <B big i={MOD_ICON[k] ?? "temp"} l={l} on={view() === "instruments" && mod() === k} off={!built} title={built ? l : `${l}: planned (Help › Roadmap)`} run={() => { setMod(k); setView("instruments"); }} />}</For></G>
+        <G l="Thermowells" h="instruments"><B big i="well" l="Add Thermowell" run={() => { setView("instruments"); addThermowell(); }} title="A tapered well with example values to change: on its own, or at a node of the piping" /><S><B i="open" l="Example: thermowells on their own" run={() => C.newModel("thermowells", () => setView("instruments"))} /><B i="open" l="Example: steam line with TW-301" run={() => C.newModel("steam", () => setView("instruments"))} /></S></G>
+        <G l="Report"><B big i="report" l="Report" run={() => setView("report")} title="The thermowells' checks are in the report" /></G>
+      </Show>
       <Show when={tab() === "view"}>
         <G l="Zoom" h="view"><B big i="fit" l="Fit" run={C.fit} /></G>
         <G l="Standard Views" h="view"><B big i="cube" l="Isometric" run={() => C.std("iso")} /><S><B i="plan" l="Plan (from above)" run={() => C.std("plan")} /><B i="front" l="Front (from south)" run={() => C.std("front")} /><B i="side" l="Side (from east)" run={() => C.std("side")} /></S></G>

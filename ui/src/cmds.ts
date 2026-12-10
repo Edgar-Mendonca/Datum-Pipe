@@ -109,6 +109,8 @@ export const ALL_CMDS: [string, () => void, string?][] = [
   ["SI units", () => C.units("SI")], ["US units", () => C.units("US")],
   ["Fit the model", C.fit, "F"], ["Isometric view", () => C.std("iso"), "1"], ["Plan view", () => C.std("plan"), "2"], ["Front view", () => C.std("front"), "3"], ["Side view", () => C.std("side"), "4"],
   ["Results tables", () => setView("results")], ["Isometric drawing", () => setView("iso")], ["Stress report", () => setView("report")],
+  ["Vessels", () => setView("vessel")], ["Add a vertical vessel", () => { setView("vessel"); import("./vessel").then(v => v.addVessel(true)); }], ["Add a horizontal vessel", () => { setView("vessel"); import("./vessel").then(v => v.addVessel(false)); }],
+  ["Instruments", () => setView("instruments")], ["Add a thermowell (wake frequency check)", () => { setView("instruments"); import("./instruments").then(i => i.addThermowell()); }],
   ["Options", () => setBackstage("options")], ["Check for updates", () => setBackstage("about")], ["Roadmap", () => setBackstage("roadmap")],
   ["Keyboard shortcuts", () => D.shortcuts(), "F1"], ["Getting started", () => D.gettingStarted()], ["Glossary", () => D.glossary()],
 ];

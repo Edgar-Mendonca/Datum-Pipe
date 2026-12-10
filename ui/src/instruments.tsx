@@ -19,9 +19,11 @@ onEditHook(refresh);
 onLoadHook(refresh);
 
 /** The modules of the workspace: those built, and those planned (shown, not yet usable). */
-const MODULES: [string, string, boolean][] = [["thermowells", "Thermowells", true], ["orifices", "Orifice plates", false], ["ro", "Restriction orifices", false], ["psv", "Relief valve sizing", false], ["cv", "Control valve sizing", false]];
+export const MODULES: [string, string, boolean][] = [["thermowells", "Thermowells", true], ["orifices", "Orifice plates", false], ["ro", "Restriction orifices", false], ["psv", "Relief valve sizing", false], ["cv", "Control valve sizing", false]];
 
 const [twNo, setTwNo] = createSignal(0);
+/** The module shown (0.7.15: set by the ribbon's Instruments tab as well as the page's tabs). */
+export const [mod, setMod] = createSignal("thermowells");
 const list = () => model()?.thermowells ?? [];
 const setList = (l: Thermowell[]) => act({ SetThermowells: { list: l } });
 const putW = (i: number, x: Partial<Thermowell>) => setList(list().map((w, k) => k === i ? { ...w, ...x } : w));
@@ -77,12 +79,13 @@ const TwResults = (p: { c: ThermowellCheck }) => {
   </>;
 };
 
+/** Adds a thermowell with example values and shows it (the page, the ribbon and Home's New card). */
+export const addThermowell = () => { const n = list().length; setList([...list(), fresh(n + 1)]); setTwNo(n); setMod("thermowells"); };
 export const InstrumentsPage = () => {
-  const [mod, setMod] = createSignal("thermowells");
   const i = () => Math.min(twNo(), Math.max(0, list().length - 1));
   const w = () => list()[i()];
   const chk = () => twChecks()[i()];
-  const add = () => { setList([...list(), fresh(list().length + 1)]); setTwNo(list().length); };
+  const add = addThermowell;
   const nodes = () => model()?.nodes.map(n => n.num) ?? [];
   const pos = (f: (v: number) => void, what: string) => (v: number) => v >= 0 ? f(v) : toast(`${what} must be 0 or more.`);
   return (

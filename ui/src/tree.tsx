@@ -65,7 +65,7 @@ const ModelTree = () => {
       <Head>Analysis</Head>
       <Group k="dyn" i="wave" l="Dynamics" n={(m().settings.modes ?? 0) > 0 ? `${m().settings.modes} modes` : "off"} go={() => { setSel(null); openCard(); }} />
       <Group k="vessels" i="vessel" l="Vessels" n={(m().vessels ?? []).length} go={() => setView("vessel")} />
-      <Group k="instruments" i="temp" l="Instruments" n={(m().thermowells ?? []).length} go={() => setView("instruments")} />
+      <Group k="instruments" i="well" l="Instruments" n={(m().thermowells ?? []).length} go={() => setView("instruments")} />
       <Group k="settings" i="opts" l="Settings" n={`${(m().settings.code ?? "b31.3").toUpperCase().replace("EN13480", "EN 13480")} · ${m().units === "US" ? "US" : "SI"}`} go={() => { setSel(null); openCard(); }} />
     </div>
   );

@@ -80,7 +80,7 @@ const shots = process.env.SHOTS;
   const tiles = await p.$$eval(".home .tile b", els => els.map(e => e.textContent));
   check("File page shows every worked example", fix.examples_list.filter(e => e.id !== "blank").every(e => tiles.includes(e.name)) && tiles.includes("Piping model"), JSON.stringify(tiles));
   { const t = (await p.textContent(".home")) ?? "";
-    check("File › Home has the New tiles and the examples in folders", ["Piping model", "From a .pcf file", "Pressure vessel", "Buried line", "Verification"].every(x => t.includes(x)) && ["Process piping", "Other codes", "Vessels", "Check by hand"].every(x => t.includes(x))); }
+    check("File › Home has the New tiles and the examples in folders", ["Piping model", "From a .pcf file", "Vertical vessel", "Horizontal vessel", "Buried line", "Thermowell", "Verification"].every(x => t.includes(x)) && ["Process piping", "Other codes", "Vessels", "Check by hand"].every(x => t.includes(x))); }
   await p.fill(".home .exsearch", "turbine"); await p.waitForTimeout(150);
   { const names = await p.$$eval(".home .tiles:not(.new) .tile b", els => els.map(e => e.textContent));
     check("searching the examples leaves the ones that match", names.length === 1 && names[0] === "Steam line on a pipe rack", JSON.stringify(names)); }
@@ -99,7 +99,7 @@ const shots = process.env.SHOTS;
   if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(250); }
   check("File › Export › Import calls the shell's import", await p.evaluate(() => window.__calls.some(c => c[0] === "import_pcf")));
   await p.keyboard.press("Escape"); await p.waitForTimeout(150);
-  check("ribbon tabs", JSON.stringify(await p.$$eval(".tabs > button:not(.file)", els => els.map(e => e.textContent))) === JSON.stringify(["Route", "Properties", "Loads", "Supports", "Analyze", "Results", "Isometric", "View", "Help"]));
+  check("ribbon tabs", JSON.stringify(await p.$$eval(".tabs > button:not(.file)", els => els.map(e => e.textContent))) === JSON.stringify(["Route", "Properties", "Loads", "Supports", "Analyze", "Results", "Isometric", "Vessels", "Instruments", "View", "Help"]));
   check("the table says where to start", (await p.textContent(".etable")).includes("Start here"));
   check("the Inspector shows the model's settings", (await p.textContent(".insp")).includes("Installed temperature"));
   await p.click('.insp label.chk:has-text("Pressure elongation") input'); await p.waitForTimeout(200);
@@ -507,7 +507,7 @@ const shots = process.env.SHOTS;
   // 0.6.1: the workflow bar (no numbers), the title bar's facts, Messages and the solver log.
   await open("steam");
   { const steps = await p.$$eval(".flow button", els => els.map(e => e.textContent.trim()));
-    check("the workflow bar has the steps in order, without numbers", JSON.stringify(steps) === JSON.stringify(["Route", "Pipes", "Supports", "Loads", "Analyze", "Results", "Report", "Isometric", "Vessels", "Instruments"]) && !steps.some(t => /[0-9]/.test(t)), JSON.stringify(steps)); }
+    check("the workflow bar has the steps in order, without numbers", JSON.stringify(steps) === JSON.stringify(["Route", "Pipes", "Supports", "Loads", "Analyze", "Results", "Isometric", "Report", "Vessels", "Instruments"]) && !steps.some(t => /[0-9]/.test(t)), JSON.stringify(steps)); }
   check("finished steps are marked done", (await p.$$(".flow button.done")).length >= 3);
   check("the title bar says what the file is", ((await p.textContent(".top .title .facts")) ?? "").includes("B31.3 · SI · 7 elements"));
   await p.click('.flow button[title="Supports"]'); await p.waitForTimeout(150);
@@ -928,6 +928,58 @@ const shots = process.env.SHOTS;
     await open("steam");
     await p.click('.side button[title="Report"]'); await p.waitForTimeout(300);
     { const rep = (await p.textContent(".preport")) ?? ""; check("the report states the own spectrum in Y and the missing-mass correction", rep.includes("in Y its own spectrum") && rep.includes("with the missing-mass correction")); }
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
+
+  // 0.7.15: the workspaces made visible: Home's New by workspace, the examples' chips, this
+  // version's notes, the Vessels and Instruments ribbon tabs, and a left bar that fits.
+  { await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(300);
+    const groups = await p.$$eval(".home .ngrp", els => els.map(e => e.dataset.group));
+    check("Home's New cards are grouped by workspace", JSON.stringify(groups) === JSON.stringify(["Piping", "Vessels", "Instruments", "Checks"]), JSON.stringify(groups));
+    const planned = await p.$$eval('.home .ngrp[data-group="Instruments"] .tile[disabled]', els => els.map(e => e.querySelector("b").textContent));
+    check("the planned instrument modules are shown on Home, dimmed and not usable", planned.length === 4 && planned.includes("Orifice plates") && planned.includes("Control valve sizing"), JSON.stringify(planned));
+    const chips = await p.$$eval(".home .chips button", els => els.map(e => e.textContent));
+    check("the examples have filter chips as in Datum Plot", JSON.stringify(chips) === JSON.stringify(["All", "Process piping", "Other codes", "Vessels", "Instruments", "Check by hand"]), JSON.stringify(chips));
+    await p.click('.home .chips button[data-chip="Instruments"]'); await p.waitForTimeout(150);
+    { const ids = await p.$$eval(".home .tile[data-ex]", els => els.map(e => e.dataset.ex)); check("the Instruments chip shows the thermowell examples, the steam rack's too", JSON.stringify(ids.sort()) === JSON.stringify(["steam", "thermowells"]), JSON.stringify(ids)); }
+    await p.click('.home .chips button[data-chip="Vessels"]'); await p.waitForTimeout(150);
+    { const ids = await p.$$eval(".home .tile[data-ex]", els => els.map(e => e.dataset.ex)); check("the Vessels chip shows the vessel examples", JSON.stringify(ids.sort()) === JSON.stringify(["drum", "separator"]), JSON.stringify(ids)); }
+    await p.fill(".home .exsearch", "drum"); await p.waitForTimeout(100);
+    check("search works within a chip", (await p.$$(".home .tile[data-ex]")).length === 1);
+    await p.fill(".home .exsearch", ""); await p.click('.home .chips button[data-chip="All"]'); await p.waitForTimeout(150);
+    check("the All chip shows every example again", (await p.$$(".home .tile[data-ex]")).length === fix.examples_list.length - 1);
+    { const n = (await p.textContent(".card .notes[data-notes=this]")) ?? ""; check("the update card shows what's new in this version before any check", n.includes("What's new in 0.7.15") && n.includes("workspace"), n.slice(0, 80)); }
+    await p.click('.home .tile[data-new="thermowell"]'); await p.waitForTimeout(500);
+    if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(400); }
+    check("Home's Thermowell card opens Instruments", !!(await p.$(".ipage")) && !(await p.$(".bs")));
+    { const l = (await lastOp())?.SetThermowells?.list ?? []; check("… with a thermowell added", l.length === 1 && l[0].shape === "tapered", JSON.stringify(l).slice(0, 80)); }
+    check("… and the Instruments ribbon tab open", (await p.textContent(".tabs button.on")) === "Instruments");
+    check("the Instruments tab has every module, the planned ones not usable", (await p.$$('.ribbon .rb[disabled]')).length === 4 && !!(await p.$('.ribbon .rb[title="Thermowells"]')));
+    await p.click('.ribbon .rb[title^="A tapered well"]'); await p.waitForTimeout(300);
+    check("the ribbon's Add Thermowell adds a well", ((await lastOp())?.SetThermowells?.list ?? []).length === 2);
+    await p.click('.tabs button[data-tab="vessels"]'); await p.waitForTimeout(300);
+    check("the Vessels tab opens the Vessels page", !!(await p.$(".vpage:not(.ipage)")));
+    await p.click('.ribbon .rb[title^="A horizontal vessel"]'); await p.waitForTimeout(300);
+    { const l = (await lastOp())?.SetVessels?.list ?? []; check("the ribbon adds a horizontal vessel", l.length === 1 && l[0].vertical === false); }
+    await p.click('.tabs button[data-tab="supports"]'); await p.waitForTimeout(300);
+    check("a model tab from a workspace goes back to the model", !(await p.$(".vpage")) && !!(await p.$(".v3d")));
+    await p.click('.side button[title="Instruments"]'); await p.waitForTimeout(300);
+    check("the left bar's Instruments shows its ribbon tab", (await p.textContent(".tabs button.on")) === "Instruments");
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(300);
+    check("leaving a workspace leaves its tab", (await p.textContent(".tabs button.on")) === "Route");
+    await open("thermowells"); await p.waitForTimeout(300);
+    check("the thermowells example opens on Instruments with its three wells", !!(await p.$(".ipage")) && (await p.$$(".ipage .ctabs button")).length === 3);
+    const labels = await p.$$eval(".flow .fgrp", els => els.map(e => e.textContent));
+    check("the left bar is in two labelled groups", JSON.stringify(labels) === JSON.stringify(["Analysis", "Modules"]), JSON.stringify(labels));
+    for (const [w, h] of [[1366, 768], [1280, 720], [1024, 600]]) {
+      await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(250);
+      const r = await p.$eval(".flow", nav => { const last = [...nav.querySelectorAll("button")].pop().getBoundingClientRect(), b = nav.getBoundingClientRect(); return { fits: last.bottom <= b.bottom + 0.5, over: nav.scrollHeight - nav.clientHeight }; });
+      check(`every left-bar icon shows at ${w}×${h}`, r.fits && r.over <= 0, JSON.stringify(r));
+    }
+    await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(200);
+    await p.keyboard.press("Control+k"); await p.waitForTimeout(150);
+    await p.keyboard.type("thermowell");
+    check("Tell Me finds Add a thermowell", ((await p.textContent(".pal .pl")) ?? "").includes("Add a thermowell"));
+    await p.keyboard.press("Escape");
     await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));

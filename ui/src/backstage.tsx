@@ -8,6 +8,11 @@ import { verification } from "./props";
 import { C } from "./cmds";
 import * as D from "./dialogs";
 import { Icon, Text, Pick, Check } from "./ui";
+import { addThermowell, MODULES } from "./instruments";
+import { addVessel } from "./vessel";
+
+/** This version's notes from the change log, built in (vite.config.ts). */
+declare const __NOTES__: { version: string; body: string };
 
 type Info = { current: string; latest: string | null; beta: boolean; available: boolean; notes: string; published: string; url: string | null; sums: string | null; size: number; page: string };
 export const [update, setUpdate] = createSignal<Info | null>(null);
@@ -54,36 +59,67 @@ const ExampleArt = (p: { id: string }) => {
   return <svg viewBox="0 0 100 60" class="exart"><path d={pics[p.id] ?? pics.blank} {...s} /></svg>;
 };
 
-/** The examples' folders (0.6.7, after Datum Mesh): by kind, in this order. */
-const FOLDERS: [string, string[]][] = [["Process piping", ["pump", "compressor", "steam", "tank", "relief", "bellows", "header", "jacketed"]], ["Other codes", ["power", "buried"]], ["Vessels", ["separator", "drum"]], ["Check by hand", ["lbend", "zbend"]]];
+/** The examples' folders (0.6.7, after Datum Mesh): by kind, in this order. 0.7.15: each folder is
+ *  also a filter chip, as in Datum Plot; an example can show under a second chip (the steam rack
+ *  has a thermowell, so it is under Instruments too). */
+const FOLDERS: [string, string[]][] = [["Process piping", ["pump", "compressor", "steam", "tank", "relief", "bellows", "header", "jacketed"]], ["Other codes", ["power", "buried"]], ["Vessels", ["separator", "drum"]], ["Instruments", ["thermowells"]], ["Check by hand", ["lbend", "zbend"]]];
+const ALSO: Record<string, string[]> = { steam: ["Instruments"] };
 const folderOf = (id: string) => FOLDERS.find(f => f[1].includes(id))?.[0] ?? "More";
+const inChip = (id: string, chip: string) => chip === "All" || folderOf(id) === chip || (ALSO[id] ?? []).includes(chip);
+/** The page an example opens on: a model with no piping opens on its workspace. */
+const EX_VIEW: Record<string, "instruments"> = { thermowells: "instruments" };
+
+/** File › Home's New cards, by workspace (0.7.15): what Datum Pipe can start, so its modules are
+ *  seen before a model is open. Planned modules are shown, dimmed. */
+type NewCard = { k: string; l: string; w: string; pic: () => JSX.Element; go?: () => void };
+const ic = (n: string) => () => <svg class="ic"><use href={`#i-${n}`} /></svg>;
+const MOD_ICON: Record<string, string> = { orifices: "orifice", ro: "orifice", psv: "relief", cv: "cvalve" };
+const NEW: [string, NewCard[]][] = [
+  ["Piping", [
+    { k: "blank", l: "Piping model", w: "Type the route in the table", pic: () => <ExampleArt id="blank" />, go: () => C.newModel("blank") },
+    { k: "pcf", l: "From a .pcf file", w: "A design tool's pipeline", pic: ic("import"), go: () => C.importPcf() },
+    { k: "soil", l: "Buried line", w: "With a soil to start", pic: ic("soil"), go: () => C.newModel("blank", () => act({ SetSoils: { list: [{ ...SAND, id: 1 }] } }, true)) },
+  ]],
+  ["Vessels", [
+    { k: "vessel", l: "Vertical vessel", w: "Two heads and a shell to change", pic: () => <ExampleArt id="separator" />, go: () => C.newModel("blank", () => { setView("vessel"); addVessel(true); }) },
+    { k: "hvessel", l: "Horizontal vessel", w: "On two saddles", pic: () => <ExampleArt id="drum" />, go: () => C.newModel("blank", () => { setView("vessel"); addVessel(false); }) },
+  ]],
+  ["Instruments", [
+    { k: "thermowell", l: "Thermowell", w: "Wake frequency and stresses", pic: ic("well"), go: () => C.newModel("blank", () => { setView("instruments"); addThermowell(); }) },
+    ...MODULES.filter(m => !m[2]).map(([k, l]) => ({ k, l, w: "Planned", pic: ic(MOD_ICON[k] ?? "temp") })),
+  ]],
+  ["Checks", [
+    { k: "verify", l: "Verification", w: "Benchmarks solved in front of you", pic: ic("verify"), go: () => verification() },
+  ]],
+];
 
 const Home = () => {
   const [ex] = createResource(() => call<Example[]>("examples_list"));
   const [recent] = createResource(() => call<{ path: string; name: string; modified: string }[]>("recent"));
   const [q, setQ] = createSignal("");
-  const shown = () => (ex() ?? []).filter(t => t.id !== "blank" && (!q().trim() || `${t.name} ${t.what}`.toLowerCase().includes(q().trim().toLowerCase())));
-  const groups = () => [...FOLDERS.map(f => f[0]), "More"].map(f => [f, shown().filter(t => folderOf(t.id) === f)] as [string, Example[]]).filter(g => g[1].length);
-  // New: a blank model, a .pcf file, a vessel or a buried line to start from.
-  const NEW: [string, string, string, () => void][] = [
-    ["blank", "Piping model", "Type the route in the table", () => C.newModel("blank")],
-    ["pcf", "From a .pcf file", "A design tool's pipeline", () => C.importPcf()],
-    ["vessel", "Pressure vessel", "Vertical or horizontal", () => C.newModel("blank", () => setView("vessel"))],
-    ["soil", "Buried line", "With a soil to start", () => C.newModel("blank", () => act({ SetSoils: { list: [{ ...SAND, id: 1 }] } }, true))],
-    ["verify", "Verification", "Benchmarks solved in front of you", () => verification()],
-  ];
+  const [chip, setChip] = createSignal("All");
+  const shown = () => (ex() ?? []).filter(t => t.id !== "blank" && inChip(t.id, chip()) && (!q().trim() || `${t.name} ${t.what}`.toLowerCase().includes(q().trim().toLowerCase())));
+  const groups = () => chip() !== "All" ? [[chip(), shown()] as [string, Example[]]].filter(g => g[1].length) : [...FOLDERS.map(f => f[0]), "More"].map(f => [f, shown().filter(t => folderOf(t.id) === f)] as [string, Example[]]).filter(g => g[1].length);
+  const chips = () => ["All", ...FOLDERS.map(f => f[0]).filter(f => (ex() ?? []).some(t => inChip(t.id, f)))];
+  const openEx = (id: string) => C.newModel(id, EX_VIEW[id] ? () => setView(EX_VIEW[id]) : undefined);
   return (
     <div class="home">
       <div>
         <h1>Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}</h1>
         <h2 class="cap">New</h2>
-        <div class="tiles new">
-          <For each={NEW}>{([k, l, w, go]) => <button class="tile" data-new={k} onClick={go}><div class="pic"><Show when={k === "blank"} fallback={<svg class="ic"><use href={`#i-${k === "pcf" ? "import" : k === "vessel" ? "vessel" : k === "soil" ? "soil" : "verify"}`} /></svg>}><ExampleArt id="blank" /></Show></div><b>{l}</b><span>{w}</span></button>}</For>
+        <div class="newgrid">
+          <For each={NEW}>{([g, cards]) => <div class="ngrp" data-group={g} style={{ flex: `${cards.length} 1 ${cards.length * 118}px` }}>
+            <h3 class="ncap">{g}</h3>
+            <div class="tiles new" style={{ "grid-template-columns": `repeat(${cards.length}, minmax(0, 1fr))` }}>
+              <For each={cards}>{c => <button class="tile" classList={{ planned: !c.go }} data-new={c.k} disabled={!c.go} title={c.go ? c.l : `${c.l}: planned (File › Roadmap)`} onClick={() => c.go?.()}><div class="pic">{c.pic()}<Show when={!c.go}><small>Planned</small></Show></div><b>{c.l}</b><span>{c.w}</span></button>}</For>
+            </div>
+          </div>}</For>
         </div>
-        <div class="exhead"><h2 class="cap">Examples</h2><input class="exsearch" placeholder="Search the examples: loop, turbine, buried, vessel, spectrum…" value={q()} onInput={e => setQ(e.currentTarget.value)} aria-label="Search the examples" /></div>
-        <For each={groups()} fallback={<p class="muted">No example matches “{q()}”.</p>}>{([f, list]) => <>
+        <div class="exhead"><h2 class="cap">Examples</h2><span class="muted small">{(ex() ?? []).filter(t => t.id !== "blank").length} ready-made models</span><input class="exsearch" placeholder="Search the examples: loop, turbine, buried, vessel, thermowell…" value={q()} onInput={e => setQ(e.currentTarget.value)} aria-label="Search the examples" /></div>
+        <div class="chips"><For each={chips()}>{c => <button classList={{ on: chip() === c }} data-chip={c} onClick={() => setChip(c)}>{c}</button>}</For></div>
+        <For each={groups()} fallback={<p class="muted">No example matches “{q()}”{chip() !== "All" ? ` in ${chip()}` : ""}.</p>}>{([f, list]) => <>
           <h3 class="folder"><svg class="ic"><use href="#i-open" /></svg>{f} <span class="muted">· {list.length}</span></h3>
-          <div class="tiles"><For each={list}>{t => <button class="tile" onClick={() => C.newModel(t.id)}><div class="pic"><ExampleArt id={t.id} /></div><b>{t.name}</b><span>{t.what}</span></button>}</For></div>
+          <div class="tiles"><For each={list}>{t => <button class="tile" data-ex={t.id} onClick={() => openEx(t.id)}><div class="pic"><ExampleArt id={t.id} /></div><b>{t.name}</b><span>{t.what}</span></button>}</For></div>
         </>}</For>
         <button class="wide" onClick={() => setBackstage("roadmap")}><svg class="ic"><use href="#i-list" /></svg><b>Roadmap</b><span class="muted">Everything Datum Pipe will do, and when</span></button>
         <h2>Recent</h2>
@@ -111,8 +147,9 @@ const UpdateCard = () => {
         <button class="btn wide" disabled={checking()} onClick={() => checkUpdate(false)}>{checking() ? <><i class="spin" /> Checking…</> : "Check again"}</button>
         <Show when={checkedAt() && !checking()}><span class="muted small">Checked at {checkedAt()}</span></Show>
         <GitHubLinks />
-        <div class="notes"><h4>What's new{u().latest ? ` in ${u().latest}` : ""}</h4><div innerHTML={md(u().notes || "Release notes will appear here.")} /></div>
+        <Show when={u().available && u().notes}><div class="notes"><h4>What's new in {u().latest}</h4><div innerHTML={md(u().notes)} /></div></Show>
       </>}</Show>
+      <Show when={!update()?.available && __NOTES__.body}><div class="notes" data-notes="this"><h4>What's new in {__NOTES__.version}</h4><div innerHTML={md(__NOTES__.body)} /></div></Show>
     </div>
   );
 };

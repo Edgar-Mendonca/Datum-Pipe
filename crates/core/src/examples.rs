@@ -21,6 +21,7 @@ pub fn list() -> Vec<Example> {
         Example { id: "relief", name: "Safety valve vent stack", what: "4\" steam safety valve on a header, discharging up a vent stack to the open air: the valve's thrust as an occasional load." },
         Example { id: "bellows", name: "Expansion joint between anchors", what: "8\" steam in a straight run with an untied bellows: guides each side, and main anchors that take the pressure thrust." },
         Example { id: "jacketed", name: "Steam-jacketed sulphur line", what: "4\" molten sulphur at 140 °C in a 6\" steam jacket at 148 °C: the core and jacket grow differently, and the jacket is hot before the sulphur flows (case 2)." },
+        Example { id: "thermowells", name: "Thermowells on their own", what: "Three wells checked without a piping model: a tapered well in cooling water, a long straight well in fast water that fails, and a stepped well in gas behind a shielded nozzle." },
         Example { id: "separator", name: "Vertical separator V-101", what: "A pressure vessel: 1.8 m two-phase separator with 2:1 heads at 16 bar and 200 °C; shell and head thickness, MAWP, test pressure and weights." },
         Example { id: "drum", name: "Horizontal drum D-201 on saddles", what: "A pressure vessel: 2.4 m horizontal drum on two 120° saddles; shell and heads, nozzles, and the saddle stresses by Zick's method." },
         Example { id: "power", name: "Boiler steam to a header (power piping)", what: "6\" Sch 80 steam at 300 °C and 40 bar, checked with the power piping code's equations: three bends and a rest between the boiler outlet and a header, and wind." },
@@ -48,6 +49,7 @@ pub fn get(id: &str) -> Option<Model> {
         "power" => Some(power()),
         "buried" => Some(buried()),
         "jacketed" => Some(jacketed()),
+        "thermowells" => Some(thermowells()),
         _ => None,
     }
 }
@@ -301,6 +303,21 @@ fn buried() -> Model {
 }
 
 /// A steam-jacketed molten sulphur line (0.7.13): a 4" core in a 6" jacket all along, an L between
+/// Thermowells on their own (0.7.15): the Instruments workspace without a piping model. Three
+/// wells, none at a node, so each has its own flow and pressure.
+fn thermowells() -> Model {
+    use crate::thermowell::{Thermowell, WellShape};
+    let mut d = Doc::new(Model::new());
+    meta(&mut d, "Thermowells on their own", "TW", "Three thermowells checked on their own, without a piping model (Instruments). TW-101: a tapered well in cooling water at 3 m/s, well clear of resonance. TW-102: a long straight well in water at 4 m/s: its natural frequency is too close to the vortex shedding frequency, so it fails; try it shorter or tapered. TW-103: a stepped well in natural gas at 12 m/s with 50 mm of it shielded in the nozzle. Every coefficient and limit is an input with a typical value: check against your standard.");
+    let wells = vec![
+        Thermowell { name: "TW-101".into(), shape: WellShape::Tapered, length: 0.2, root: 0.032, tip: 0.022, bore: 0.0066, velocity: 3.0, rho_f: 998.0, visc: 1e-3, pressure: 6e5, ..Default::default() },
+        Thermowell { name: "TW-102".into(), shape: WellShape::Straight, length: 0.4, root: 0.022, tip: 0.022, bore: 0.0066, velocity: 4.0, rho_f: 998.0, visc: 1e-3, pressure: 6e5, ..Default::default() },
+        Thermowell { name: "TW-103".into(), shape: WellShape::Stepped, length: 0.25, root: 0.032, tip: 0.019, bore: 0.0066, step: 0.1, shield: 0.05, sensor: 0.05, velocity: 12.0, rho_f: 45.0, visc: 1.2e-5, pressure: 60e5, ..Default::default() },
+    ];
+    d.apply(Op::SetThermowells { list: wells }).expect("thermowells");
+    d.m
+}
+
 /// two anchors on rests. Case 1 runs both hot; case 2 is warming up: the jacket hot before the
 /// sulphur flows, the core at 100 °C.
 fn jacketed() -> Model {

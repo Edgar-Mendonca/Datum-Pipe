@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.18 — 2026-12-11
+
+The isometric as DXF and DWG.
+
+**Save as DXF and Save as DWG.** The Isometric tab and the buttons above the sheet save the whole isometric as a CAD drawing: every sheet side by side on an A3 frame with its title block, in millimetres, ready to open in any CAD program and finish there. The engine draws it, so it is the same drawing the window shows: pipes (rigid elements thicker), bends, valves, flanges, bellows, reducers, supports and nozzles, node numbers, dimensions, continuation notes, the north arrow, and the stress ratio and support load tags when they are switched on.
+
+**Layers.** PIPE, COMPONENT, SUPPORT, DIMENSION, NODE, TAG, RATIO, NOTE, BORDER and TITLE, so a layer can be switched off or restyled in one go.
+
+**Formats.** The DXF is release 12 (AC1009) text, the oldest and most widely read version. The DWG is written with the acadrust library (MPL-2.0). Both are read back by the tests: every entity on its layer, the title, the dimensions and the node numbers.
+
 ## 0.7.17 — 2026-12-11
 
 The thermowell's full check.

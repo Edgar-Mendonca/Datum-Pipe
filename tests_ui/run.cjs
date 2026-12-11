@@ -264,6 +264,11 @@ const shots = process.env.SHOTS;
   check("the isometric draws every element's dimension", (await p.$$(".isosvg .dim")).length === fix.models.pump.m.elements.length);
   check("the isometric shows the stress ratio tags", (await p.textContent(".isosvg")).includes("0.") && (await p.textContent(".isosvg")).includes("P-101"));
   if (shots) await p.screenshot({ path: `${shots}/iso.png` });
+  // 0.7.18: the isometric saves as DXF and DWG, drawn by the engine with the ribbon's choices.
+  await p.click(".isopage .isodxf"); await p.waitForTimeout(150);
+  await p.click(".isopage .isodwg"); await p.waitForTimeout(150);
+  { const ex = await p.evaluate(() => window.__calls.filter(c => c[0] === "export_iso").map(c => c[1]));
+    check("the isometric saves as DXF and as DWG with the Show and Sheets choices", ex.length === 2 && ex[0].kind === "dxf" && ex[1].kind === "dwg" && ex[0].opts.dims === true && typeof ex[0].opts.perSheet === "number" && /^\d{4}-\d\d-\d\d$/.test(ex[0].date), JSON.stringify(ex)); }
   await p.keyboard.press("Control+p"); await p.waitForTimeout(700);
   check("the printout includes the isometric sheet", (await p.$$(".pprev .isosvg")).length >= 1);
   if (shots) await p.screenshot({ path: `${shots}/print.png` });

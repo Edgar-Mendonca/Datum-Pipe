@@ -2,7 +2,7 @@
 // the page, with pipe lines, bends, tees, valves, flanges, reducers, support and nozzle symbols, node
 // numbers, a dimension along every element, a north arrow, continuation notes, and optional result
 // tags (the highest stress ratio of each element, support loads). It prints with the report and
-// saves as SVG.
+// saves as SVG, or as DXF and DWG drawn by the engine (crates/core/src/isocad.rs).
 import { For, Show, createSignal, createResource, createMemo, onCleanup, JSX } from "solid-js";
 import { Model, num } from "./api";
 import { out, model, call, setBackstage, toast, setView } from "./store";
@@ -108,7 +108,7 @@ export const IsoSheet = (p: { sh: Sheet; w: number; h: number; m: Model; print?:
 };
 
 export const IsoRibbon = () => <>
-  <G l="Isometric" h="iso"><B big i="iso" l="Isometric" run={() => setView("iso")} /><B big i="print" l="Print" run={() => { setPs("iso", true); setBackstage("print"); }} /><S><B i="export" l="Save as SVG" run={saveSvg} /></S></G>
+  <G l="Isometric" h="iso"><B big i="iso" l="Isometric" run={() => setView("iso")} /><B big i="print" l="Print" run={() => { setPs("iso", true); setBackstage("print"); }} /><S><B i="export" l="Save as SVG" run={saveSvg} /><B i="export" l="Save as DXF" run={() => saveCad("dxf")} /><B i="export" l="Save as DWG" run={() => saveCad("dwg")} /></S></G>
   <G l="Show" h="iso"><S>
     <label class="chk"><input type="checkbox" checked={isoOpts().dims} onChange={e => setIsoOpts({ ...isoOpts(), dims: e.currentTarget.checked })} />Dimensions</label>
     <label class="chk"><input type="checkbox" checked={isoOpts().labels} onChange={e => setIsoOpts({ ...isoOpts(), labels: e.currentTarget.checked })} />Node numbers</label>
@@ -126,6 +126,14 @@ const saveSvg = async () => {
   if (path) toast(`Saved ${path}`, true);
 };
 
+/** The whole isometric, every sheet with its title block, as a CAD drawing drawn by the engine. */
+export const saveCad = async (kind: "dxf" | "dwg") => {
+  if (!model()?.elements.length) return toast("Nothing to draw yet: type the piping first.");
+  const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const path = await call<string | null>("export_iso", { kind, opts: isoOpts(), date });
+  if (path) toast(`Saved ${path}`, true);
+};
+
 export const IsoPage = () => {
   const [win, setWin] = createSignal([innerWidth, innerHeight]);
   const onResize = () => setWin([innerWidth, innerHeight]);
@@ -137,7 +145,7 @@ export const IsoPage = () => {
   return (
     <div class="page isopage">
       <h1>Isometric <Help k="iso" /><span class="muted">{sheets().length > 1 ? `${sheets().length} sheets` : ""}</span><span class="grow" />
-        <button class="btn sm" onClick={saveSvg}>Save as SVG</button><button class="btn sm pri" onClick={() => { setPs("iso", true); setBackstage("print"); }}>Print or save as PDF</button></h1>
+        <button class="btn sm" onClick={saveSvg}>Save as SVG</button><button class="btn sm isodxf" onClick={() => saveCad("dxf")}>Save as DXF</button><button class="btn sm isodwg" onClick={() => saveCad("dwg")}>Save as DWG</button><button class="btn sm pri" onClick={() => { setPs("iso", true); setBackstage("print"); }}>Print or save as PDF</button></h1>
       <Show when={sheets().length > 1}><div class="ctabs"><For each={sheets()}>{s => <button classList={{ on: s.n === sh()?.n }} onClick={() => setSheetNo(s.n)}><b>Sheet {s.n}</b><small>{s.dims.length} elements</small></button>}</For></div></Show>
       <Show when={sh() && model()} fallback={<div class="emptypage"><b>Nothing to draw yet</b><span>The isometric draws itself from the element table: type the piping first.</span></div>}>
         <div class="isowrap"><IsoSheet sh={sh()!} w={size()[0]} h={size()[1]} m={model()!} /><TitleBlock m={model()!} title={`Isometric, sheet ${sh()!.n} of ${sheets().length}`} /></div>

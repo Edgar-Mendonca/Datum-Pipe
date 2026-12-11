@@ -1,6 +1,6 @@
 [package]
 name = "datum-core"
-version = "0.7.17"
+version = "0.7.18"
 license = "MIT"
 edition = "2021"
 description = "Datum Pipe engine: the piping model and its edits, the pipe library, the 3D pipe element solver, load cases, code checks, isometrics and the verification benchmarks."
@@ -10,3 +10,5 @@ serde.workspace = true
 serde_json.workspace = true
 # Sparse Cholesky (MIT), https://github.com/sarah-quinones/faer-rs
 faer = { version = "0.24", default-features = false, features = ["std", "sparse-linalg"] }
+# DWG drawings written (MPL-2.0, used unmodified as a library), as Datum Schema reads them.
+acadrust = { version = "0.6.8", default-features = false }

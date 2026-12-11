@@ -31,7 +31,7 @@
     "Load cases built for you: sustained, operating, expansion range, hydrotest, and wind and static seismic as occasional cases",
     "Code stresses calculated using the equations of the process piping code: hoop stress and minimum wall (straight pipe, bends at their intrados, both ends of reducers), sustained stress, the displacement stress range and occasional stress, with PASS or FAIL at every point",
     "Support loads for the civil team, nozzle loads in the nozzle's own axes, and steam turbine, compressor and pump nozzle checks against their standards' published criteria; flange leakage by the equivalent pressure method; relief valve thrust at an open discharge as an occasional load; vessel and tank nozzle flexibility from your stiffness values; bellows expansion joints with their pressure thrust; wind by height and occasional loads in both directions",
-    "An automatic isometric drawing with dimensions, node numbers and result tags, and a printed stress report",
+    "An automatic isometric drawing with dimensions, node numbers and result tags, saved as DXF or DWG with layers, and a printed stress report",
     "Help › Verification: benchmark problems with known answers solved in front of you, and an equilibrium check after every solve; Help › Sources: where every equation is published",
     "Pressure vessels in the same app: shells and heads, MAWP, test pressure and weights",
     "Dynamics: natural frequencies and mode shapes animated in 3D, a response spectrum checked as an occasional load, and the response to a load at a frequency",
@@ -587,6 +587,15 @@
     },
     {
       "v": "0.7.18",
+      "title": "The isometric as DXF and DWG",
+      "when": "Done",
+      "items": [
+        "Save the isometric as DXF or DWG: every sheet on an A3 frame with its title block, in millimetres",
+        "Pipes, components, supports, dimensions, node numbers and result tags on their own layers"
+      ]
+    },
+    {
+      "v": "0.7.19",
       "title": "Report builder",
       "when": "Next",
       "items": [

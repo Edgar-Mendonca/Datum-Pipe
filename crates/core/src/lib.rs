@@ -17,6 +17,7 @@ pub mod export;
 pub mod geom;
 pub mod import;
 pub mod iso;
+pub mod isocad;
 mod hardening;
 pub mod library;
 pub mod mat;

@@ -108,7 +108,7 @@ export const ALL_CMDS: [string, () => void, string?][] = [
   ["Nozzle point", C.nozzle], ["Force or moment at a node", C.load], ["Recommend load cases", C.recommendCases],
   ["SI units", () => C.units("SI")], ["US units", () => C.units("US")],
   ["Fit the model", C.fit, "F"], ["Isometric view", () => C.std("iso"), "1"], ["Plan view", () => C.std("plan"), "2"], ["Front view", () => C.std("front"), "3"], ["Side view", () => C.std("side"), "4"],
-  ["Results tables", () => setView("results")], ["Isometric drawing", () => setView("iso")], ["Stress report", () => setView("report")],
+  ["Results tables", () => setView("results")], ["Isometric drawing", () => setView("iso")], ["Save the isometric as DXF", () => import("./iso").then(m => m.saveCad("dxf"))], ["Save the isometric as DWG", () => import("./iso").then(m => m.saveCad("dwg"))], ["Stress report", () => setView("report")],
   ["Vessels", () => setView("vessel")], ["Add a vertical vessel", () => { setView("vessel"); import("./vessel").then(v => v.addVessel(true)); }], ["Add a horizontal vessel", () => { setView("vessel"); import("./vessel").then(v => v.addVessel(false)); }],
   ["Instruments", () => setView("instruments")], ["Add a thermowell (wake frequency check)", () => { setView("instruments"); import("./instruments").then(i => i.addThermowell()); }], ["Thermowells: two worked examples", () => C.newModel("twworked", () => setView("instruments"))],
   ["Options", () => setBackstage("options")], ["Check for updates", () => setBackstage("about")], ["Roadmap", () => setBackstage("roadmap")],

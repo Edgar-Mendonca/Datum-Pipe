@@ -5,7 +5,9 @@ The window bundles SolidJS (MIT), three.js (MIT, https://threejs.org) for the 3D
 Plex fonts (SIL Open Font Licence 1.1). The desktop shell uses Tauri (MIT or Apache-2.0) and the
 Rust crates listed in Cargo.lock, each under MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0 or Unicode
 licences (checked by cargo deny, deny.toml). The sparse Cholesky solver is faer (MIT,
-https://github.com/sarah-quinones/faer-rs).
+https://github.com/sarah-quinones/faer-rs). The isometric is written as DWG with acadrust (MPL-2.0,
+https://github.com/hakanaktt/acadrust), used unmodified as a library; its source is available
+there. The DXF writer (crates/core/src/isocad.rs) follows Datum Schema's (MIT, same author).
 
 The unit table (crates/core/src/units.rs) is copied from Datum Calc (MIT, same author), with
 factors from NIST SP 811 (2008). Densities and room-temperature properties of the materials come

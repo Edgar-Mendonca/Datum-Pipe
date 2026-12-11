@@ -258,6 +258,20 @@ async fn save(app: AppHandle, st: State<'_, St>, as_new: bool) -> R<Option<Out>>
     Ok(Some(out(&a)))
 }
 
+/// The isometric as a CAD drawing (`kind` "dxf" or "dwg"), saved where the user picks.
+#[tauri::command]
+async fn export_iso(app: AppHandle, st: State<'_, St>, kind: String, opts: datum_core::isocad::Opts, date: String) -> R<Option<String>> {
+    // The model copied out, so the analysis behind the result tags does not hold the window.
+    let m = st.lock().doc.m.clone();
+    let d = datum_core::isocad::drawing(&m, &opts, &date)?;
+    let bytes = if kind == "dwg" { datum_core::isocad::dwg(&d)? } else { datum_core::isocad::dxf(&d).into_bytes() };
+    let name = m.name;
+    let ext = if kind == "dwg" { "dwg" } else { "dxf" };
+    let Some(path) = app.dialog().file().add_filter(ext.to_uppercase(), &[ext]).set_file_name(format!("{name} isometric.{ext}")).blocking_save_file().and_then(|f| f.into_path().ok()) else { return Ok(None) };
+    std::fs::write(&path, bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    Ok(Some(path.display().to_string()))
+}
+
 /// Saves a picture or a file the window made (SVG text, PNG data URL, CSV text).
 #[tauri::command]
 async fn save_file(app: AppHandle, name: String, data: String) -> R<Option<String>> {
@@ -465,7 +479,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            state, apply, history, examples_list, new_model, library, unit_table, analyze, verification, isometric, open, import_pcf, export_pcf, vessel_check, thermowell_check, save, save_file,
+            state, apply, history, examples_list, new_model, library, unit_table, analyze, verification, isometric, open, import_pcf, export_pcf, vessel_check, thermowell_check, export_iso, save, save_file,
             options, set_options, autosave, recovery, recover, recent, startup_file, open_url, version, quit, check_update, install_update
         ])
         .run(tauri::generate_context!())

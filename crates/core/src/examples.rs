@@ -24,6 +24,7 @@ pub fn list() -> Vec<Example> {
         Example { id: "slip", name: "Slip joint between anchors", what: "6\" hot water at 120 °C, 40 m between main anchors with a slip joint in the middle: the pressure on its sleeve and its packing's friction go to the anchors." },
         Example { id: "jacketed", name: "Steam-jacketed sulphur line", what: "4\" molten sulphur at 140 °C in a 6\" steam jacket at 148 °C: the core and jacket grow differently, and the jacket is hot before the sulphur flows (case 2)." },
         Example { id: "thermowells", name: "Thermowells on their own", what: "Three wells checked without a piping model: a tapered well in cooling water, a long straight well in fast water that fails, and a stepped well in gas behind a shielded nozzle." },
+        Example { id: "twworked", name: "Thermowells: two worked examples", what: "A tapered well in steam and a stepped well in hot water, the cases Help › Verification checks against their published answers." },
         Example { id: "separator", name: "Vertical separator V-101", what: "A pressure vessel: 1.8 m two-phase separator with 2:1 heads at 16 bar and 200 °C; shell and head thickness, MAWP, test pressure and weights." },
         Example { id: "drum", name: "Horizontal drum D-201 on saddles", what: "A pressure vessel: 2.4 m horizontal drum on two 120° saddles; shell and heads, nozzles, and the saddle stresses by Zick's method." },
         Example { id: "power", name: "Boiler steam to a header (power piping)", what: "6\" Sch 80 steam at 300 °C and 40 bar, checked with the power piping code's equations: three bends and a rest between the boiler outlet and a header, and wind." },
@@ -54,6 +55,7 @@ pub fn get(id: &str) -> Option<Model> {
         "hinged" => Some(hinged()),
         "slip" => Some(slip()),
         "thermowells" => Some(thermowells()),
+        "twworked" => Some(twworked()),
         _ => None,
     }
 }
@@ -355,16 +357,32 @@ fn buried() -> Model {
 }
 
 /// A steam-jacketed molten sulphur line (0.7.13): a 4" core in a 6" jacket all along, an L between
-/// Thermowells on their own (0.7.15): the Instruments workspace without a piping model. Three
-/// wells, none at a node, so each has its own flow and pressure.
+/// Thermowells on their own (0.7.15; the full check 0.7.17): the Instruments workspace without a
+/// piping model. Three wells, none at a node, so each has its own flow and pressure.
 fn thermowells() -> Model {
-    use crate::thermowell::{Thermowell, WellShape};
+    use crate::thermowell::{Mount, Thermowell, WellShape};
     let mut d = Doc::new(Model::new());
-    meta(&mut d, "Thermowells on their own", "TW", "Three thermowells checked on their own, without a piping model (Instruments). TW-101: a tapered well in cooling water at 3 m/s, well clear of resonance. TW-102: a long straight well in water at 4 m/s: its natural frequency is too close to the vortex shedding frequency, so it fails; try it shorter or tapered. TW-103: a stepped well in natural gas at 12 m/s with 50 mm of it shielded in the nozzle. Every coefficient and limit is an input with a typical value: check against your standard.");
+    meta(&mut d, "Thermowells on their own", "TW", "Three thermowells checked on their own, without a piping model (Instruments), by the full check: the Strouhal number from the Reynolds number, the acceptance rules of ASME PTC 19.3 TW, the mounting factor and the stress concentration at the root, the sensor in the bore and the tip's pressure rating. TW-101: a tapered well welded into a flange, in cooling water at 3 m/s, well clear of resonance. TW-102: a long straight threaded well in water at 4 m/s: its natural frequency is too close to the vortex shedding frequency, so it fails; try it shorter or tapered. TW-103: a stepped well in natural gas at 12 m/s with 50 mm of it shielded in the nozzle. Every coefficient and limit is an input with a typical value: check against your standard.");
+    let full = Thermowell { st_auto: true, rule: crate::thermowell::FreqRule::Ptc, mount: Mount::Welded, fillet: 0.003, tip_t: 0.0064, rho_s: 2700.0, e_ref: 195e9, ..Default::default() };
     let wells = vec![
-        Thermowell { name: "TW-101".into(), shape: WellShape::Tapered, length: 0.2, root: 0.032, tip: 0.022, bore: 0.0066, velocity: 3.0, rho_f: 998.0, visc: 1e-3, pressure: 6e5, ..Default::default() },
-        Thermowell { name: "TW-102".into(), shape: WellShape::Straight, length: 0.4, root: 0.022, tip: 0.022, bore: 0.0066, velocity: 4.0, rho_f: 998.0, visc: 1e-3, pressure: 6e5, ..Default::default() },
-        Thermowell { name: "TW-103".into(), shape: WellShape::Stepped, length: 0.25, root: 0.032, tip: 0.019, bore: 0.0066, step: 0.1, shield: 0.05, sensor: 0.05, velocity: 12.0, rho_f: 45.0, visc: 1.2e-5, pressure: 60e5, ..Default::default() },
+        Thermowell { name: "TW-101".into(), shape: WellShape::Tapered, length: 0.2, root: 0.032, tip: 0.022, bore: 0.0066, velocity: 3.0, rho_f: 998.0, visc: 1e-3, pressure: 6e5, ..full.clone() },
+        Thermowell { name: "TW-102".into(), shape: WellShape::Straight, length: 0.4, root: 0.022, tip: 0.022, bore: 0.0066, mount: Mount::Threaded, velocity: 4.0, rho_f: 998.0, visc: 1e-3, pressure: 6e5, ..full.clone() },
+        Thermowell { name: "TW-103".into(), shape: WellShape::Stepped, length: 0.23, root: 0.032, tip: 0.019, bore: 0.0066, step: 0.1, fillet_step: 0.003, shield: 0.05, sensor: 0.05, velocity: 12.0, rho_f: 45.0, visc: 1.2e-5, pressure: 60e5, ..full },
+    ];
+    d.apply(Op::SetThermowells { list: wells }).expect("thermowells");
+    d.m
+}
+
+/// Two worked thermowells (0.7.17), the cases Help › Verification checks against their published
+/// answers: a tapered well welded in, in steam; a stepped well threaded in, in hot water.
+fn twworked() -> Model {
+    use crate::thermowell::{FreqRule, Mount, Thermowell, WellShape};
+    let (psi, inch) = (6894.757293168, 0.0254);
+    let mut d = Doc::new(Model::new());
+    meta(&mut d, "Thermowells: two worked examples", "TW", "The two thermowells that Help › Verification checks against their published answers. TW-S: a tapered well welded in, in superheated steam at 90 m/s and 16 bar (the ASME PTC 19.3 TW example problem, in SI). TW-W: a stepped well threaded in, in hot water at 10 m/s. The natural frequency comes from the beam model (with shear), within a few per cent of the standard's fitted equation; everything else follows the standard's equations.");
+    let wells = vec![
+        Thermowell { name: "TW-S".into(), shape: WellShape::Tapered, length: 4.06 * inch, root: 1.5 * inch, tip: 1.0 * inch, bore: 0.26 * inch, tip_t: 0.188 * inch, e: 27.5e6 * psi, e_ref: 29.3e6 * psi, allow: 19.8e3 * psi, fatigue: 3.0e3 * psi, rho_m: 0.284 * 27679.9047102, rho_s: 169.0 * 16.01846337396, mount: Mount::Welded, velocity: 295.0 * 0.3048, rho_f: 0.499 * 16.01846337396, visc: 0.0171e-3, pressure: 235.0 * psi, st_auto: true, rule: FreqRule::Ptc, ..Default::default() },
+        Thermowell { name: "TW-W".into(), shape: WellShape::Stepped, length: 0.19, root: 0.0222, tip: 0.0127, bore: 0.0066, step: 0.19 - 0.0635, tip_t: 0.0048, fillet_step: 0.0032, e: 191e9, e_ref: 195e9, allow: 122e6, fatigue: 37.2e6, rho_m: 8000.0, rho_s: 2700.0, mount: Mount::Threaded, velocity: 10.0, rho_f: 968.8, visc: 0.3334e-3, pressure: 0.4e6, st_auto: true, rule: FreqRule::Ptc, ..Default::default() },
     ];
     d.apply(Op::SetThermowells { list: wells }).expect("thermowells");
     d.m
@@ -602,7 +620,7 @@ fn steam() -> Model {
     d.apply(Op::SetSettings { s: st, units: "SI".into() }).expect("occasional loads");
     // A thermowell (0.7.9) at node 40, linked to the line: its pressure and steam density come from
     // there; 30 m/s of steam. Example values: the allowable and fatigue limit are yours to check.
-    let tw = crate::thermowell::Thermowell { name: "TW-301".into(), node: 40, shape: crate::thermowell::WellShape::Tapered, length: 0.14, root: 0.032, tip: 0.022, bore: 0.0066, sensor: 0.05, velocity: 30.0, rho_f: 12.0, visc: 1.8e-5, e: 186e9, ..Default::default() };
+    let tw = crate::thermowell::Thermowell { name: "TW-301".into(), node: 40, shape: crate::thermowell::WellShape::Tapered, length: 0.14, root: 0.032, tip: 0.022, bore: 0.0066, sensor: 0.05, velocity: 30.0, rho_f: 12.0, visc: 1.8e-5, e: 186e9, e_ref: 195e9, tip_t: 0.0064, rho_s: 2700.0, fillet: 0.003, mount: crate::thermowell::Mount::Welded, st_auto: true, rule: crate::thermowell::FreqRule::Ptc, ..Default::default() };
     d.apply(Op::SetThermowells { list: vec![tw] }).expect("thermowell");
     // A load combination (0.7.6): the sustained loads and the wind's own effect, sizes added,
     // checked as occasional.

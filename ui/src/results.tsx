@@ -21,7 +21,8 @@ const CHECK0: Record<string, string> = { sus: "Sustained stress ≤ Sh", exp: "S
 export const checkText = (kind: string) => kind === "occ" ? `≤ ${model()?.settings.occ_k ?? 1.33} Sh` : CHECK0[kind];
 const openTable = (k: string) => { setTableKind(k); setView("results"); };
 
-export const Badge = (p: { pass: boolean | null | undefined }) => p.pass === null || p.pass === undefined ? <span class="muted">—</span> : <span class={p.pass ? "pass" : "fail"}>{p.pass ? "PASS" : "FAIL"}</span>;
+// Reactive (0.7.17): a badge drawn before its check arrives (the thermowell tabs) follows it.
+export const Badge = (p: { pass: boolean | null | undefined }) => <>{p.pass === null || p.pass === undefined ? <span class="muted">—</span> : <span class={p.pass ? "pass" : "fail"}>{p.pass ? "PASS" : "FAIL"}</span>}</>;
 /** A case passes when its stresses, nozzle loads and equipment checks all do; null when nothing in it is checked. */
 const casePass = (c: CaseResult) => {
   const eq = c.equipment ?? [];

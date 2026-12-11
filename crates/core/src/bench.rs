@@ -1099,7 +1099,7 @@ pub fn run() -> Vec<Check> {
     // length s: M = q Cd D (L² − s²) / 2; tapered: M = q Cd (A L²/2 + (B − A) L²/3)); the cyclic lift
     // stress with its dynamic factor; and Lamé's hoop stress 2 P D² / (D² − d²).
     {
-        use crate::thermowell::{check, natural_frequency, Thermowell, WellShape};
+        use crate::thermowell::{check, natural_frequency_eb as natural_frequency, Thermowell, WellShape};
         let pi = std::f64::consts::PI;
         let name = "Thermowell: frequencies and stresses";
         let base = Thermowell { name: "TW".into(), shape: WellShape::Straight, length: 0.2, root: 0.025, tip: 0.025, bore: 0.0066, shield: 0.0, e: 186e9, rho_m: 8000.0, rho_f: 0.0, velocity: 10.0, visc: 1e-3, sensor: 0.0, mount_k: 0.0, ..Default::default() };
@@ -1121,7 +1121,7 @@ pub fn run() -> Vec<Check> {
             }
             0.5 * (lo + hi)
         };
-        out.push(row(44, name, "Straight well, rigid mounting: natural frequency", "freq", f_of(1.875_104_068_711_96), natural_frequency(&base, 0.0), 1e-6, "Clamped-free beam: f = λ² / (2π L²) √(EI / m), λ = 1.8751"));
+        out.push(row(44, name, "Straight well, rigid mounting: natural frequency (simple bending)", "freq", f_of(1.875_104_068_711_96), natural_frequency(&base, 0.0), 1e-6, "Clamped-free beam: f = λ² / (2π L²) √(EI / m), λ = 1.8751"));
         let mu = 0.15 / (mpl * l);
         let lam = root(&|x: f64| 1.0 + x.cos() * x.cosh() + mu * x * (x.cos() * x.sinh() - x.sin() * x.cosh()));
         out.push(row(44, name, "With a 0.15 kg sensor at the tip", "freq", f_of(lam), natural_frequency(&Thermowell { sensor: 0.15, ..base.clone() }, 0.0), 1e-6, "1 + cos λ cosh λ + μ λ (cos λ sinh λ − sin λ cosh λ) = 0"));
@@ -1141,8 +1141,8 @@ pub fn run() -> Vec<Check> {
         let m_root = q * 1.4 * d * (l * l - 0.05 * 0.05) / 2.0;
         out.push(row(44, name, "Steady drag stress at the root, 50 mm shielded", "stress", m_root * d / 2.0 / i, c.steady_root, 1e-6, "M = q Cd D (L² − s²) / 2; σ = M c / I"));
         let r = c.fs / c.fn_;
-        let f_amp = 1.0 / ((1.0 - r * r).powi(2) + (2.0 * 0.0005 * r).powi(2)).sqrt();
-        out.push(row(44, name, "Cyclic lift stress with its dynamic factor", "stress", q * 1.0 * d * (l * l - 0.05 * 0.05) / 2.0 * d / 2.0 / i * f_amp, c.cyclic_lift, 1e-6, "Cl in place of Cd, times 1 / √((1 − r²)² + (2ζr)²)"));
+        let f_amp = 1.0 / (1.0 - r * r).abs();
+        out.push(row(44, name, "Cyclic lift stress with its dynamic factor", "stress", q * 1.0 * d * (l * l - 0.05 * 0.05) / 2.0 * d / 2.0 / i * f_amp, c.cyclic_lift, 1e-6, "Cl in place of Cd, times 1 / |1 − r²|"));
         let tap = Thermowell { shape: WellShape::Tapered, root: 0.032, tip: 0.022, rho_f: 1000.0, ..base.clone() };
         let ir = pi / 64.0 * (0.032f64.powi(4) - bo.powi(4));
         let mt = q * 1.4 * (0.032 * l * l / 2.0 + (0.022 - 0.032) * l * l / 3.0);
@@ -1427,6 +1427,92 @@ pub fn run() -> Vec<Check> {
         let jm = r.cases.iter().find(|c| c.name == "OPE1").and_then(|c| c.joints.first().cloned());
         out.push(row(50, name, "Slip: its friction, resisting its closing", "force", -5000.0, jm.as_ref().map_or(f64::NAN, |j| j.friction), 1e-9, src));
         out.push(row(50, name, "Slip: its closing", "len", -(12.0 * eps - 12.0 * f / ea), jm.as_ref().map_or(f64::NAN, |j| j.axial), 1e-6, src));
+    }
+    // 51. Thermowells, the full check (0.7.17). The Timoshenko beam (shear and rotary inertia)
+    // against the beam's own differential equations integrated along the well (Runge–Kutta, the
+    // free end's conditions by a shooting search): a short straight well and a tapered one. Then two
+    // worked examples with their published answers: a tapered well in steam (the ASME PTC 19.3 TW
+    // example problem) and a stepped well in hot water on a threaded mounting. The standard fits
+    // the natural frequency with a correlation; the beam model finds it, so those rows have a few
+    // per cent of tolerance, as do the cyclic stress and the in-line resonance velocity built on it
+    // (the standard's velocity is an approximation of the root the engine solves for).
+    {
+        use crate::thermowell::{check, natural_frequency, shear_coef, FreqRule, Mount, Thermowell, WellShape};
+        let pi = std::f64::consts::PI;
+        let name = "Thermowell: shear, mounting and worked examples";
+        // The Timoshenko equations: w' = ψ − V/(κGA), ψ' = M/EI, M' = V − ρI ω² ψ, V' = m ω² w;
+        // clamped at the root, M = V = 0 at the tip.
+        let shoot = |w: &Thermowell| -> f64 {
+            let g = w.e / 2.6;
+            let det = |om: f64| -> f64 {
+                let n = 4000;
+                let h = w.length / n as f64;
+                let rhs = |x: f64, y: [f64; 4]| -> [f64; 4] {
+                    let d = w.d_at(x);
+                    let (a, i) = (pi / 4.0 * (d * d - w.bore * w.bore), pi / 64.0 * (d.powi(4) - w.bore.powi(4)));
+                    [y[1] - y[3] / (shear_coef(d, w.bore) * g * a), y[2] / (w.e * i), y[3] - w.rho_m * i * om * om * y[1], w.rho_m * a * om * om * y[0]]
+                };
+                let run = |y0: [f64; 4]| {
+                    let mut y = y0;
+                    for k in 0..n {
+                        let x = k as f64 * h;
+                        let add = |y: [f64; 4], k: [f64; 4], f: f64| [y[0] + f * k[0], y[1] + f * k[1], y[2] + f * k[2], y[3] + f * k[3]];
+                        let k1 = rhs(x, y);
+                        let k2 = rhs(x + h / 2.0, add(y, k1, h / 2.0));
+                        let k3 = rhs(x + h / 2.0, add(y, k2, h / 2.0));
+                        let k4 = rhs(x + h, add(y, k3, h));
+                        for j in 0..4 {
+                            y[j] += h / 6.0 * (k1[j] + 2.0 * k2[j] + 2.0 * k3[j] + k4[j]);
+                        }
+                    }
+                    y
+                };
+                let (a, b) = (run([0.0, 0.0, 1.0, 0.0]), run([0.0, 0.0, 0.0, 1.0]));
+                a[2] * b[3] - a[3] * b[2]
+            };
+            let (mut lo, mut hi) = (1.0, 1.0);
+            let f0 = det(lo);
+            while det(hi).signum() == f0.signum() {
+                lo = hi;
+                hi *= 1.05;
+            }
+            for _ in 0..100 {
+                let mid = 0.5 * (lo + hi);
+                if det(mid).signum() == f0.signum() { lo = mid } else { hi = mid }
+            }
+            0.5 * (lo + hi) / (2.0 * pi)
+        };
+        let short = Thermowell { shape: WellShape::Straight, length: 0.08, root: 0.025, tip: 0.025, bore: 0.0066, rho_f: 0.0, ..Default::default() };
+        out.push(row(51, name, "Short straight well (L/D 3.2): natural frequency with shear", "freq", shoot(&short), natural_frequency(&short, 0.0), 1e-5, "Timoshenko beam, integrated along the well"));
+        let tap = Thermowell { shape: WellShape::Tapered, length: 0.1, root: 0.038, tip: 0.025, bore: 0.0066, rho_f: 0.0, ..Default::default() };
+        out.push(row(51, name, "Short tapered well: natural frequency with shear", "freq", shoot(&tap), natural_frequency(&tap, 0.0), 5e-4, "Timoshenko beam, integrated along the well"));
+        let (psi, inch) = (6894.757293168, 0.0254);
+        let src = "ASME PTC 19.3 TW example problem (tapered well in steam)";
+        let steam = Thermowell { name: "Steam".into(), shape: WellShape::Tapered, length: 4.06 * inch, root: 1.5 * inch, tip: 1.0 * inch, bore: 0.26 * inch, tip_t: 0.188 * inch, e: 27.5e6 * psi, e_ref: 29.3e6 * psi, allow: 19.8e3 * psi, fatigue: 3.0e3 * psi, rho_m: 0.284 * 27679.9047102, rho_s: 169.0 * 16.01846337396, mount: Mount::Welded, velocity: 295.0 * 0.3048, rho_f: 0.499 * 16.01846337396, visc: 0.0171e-3, pressure: 235.0 * psi, st_auto: true, rule: FreqRule::Ptc, ..Default::default() };
+        let c = check(&steam);
+        out.push(row(51, name, "Steam: Reynolds number", "ratio", 1.068e6, c.reynolds, 1e-3, src));
+        out.push(row(51, name, "Steam: shedding frequency f_s", "freq", 778.8, c.fs, 1e-3, src));
+        out.push(row(51, name, "Steam: natural frequency (before the mounting)", "freq", 2809.0, c.fn_beam, 0.03, src));
+        out.push(row(51, name, "Steam: mounting factor H_c (welded)", "ratio", 0.7746, c.hc, 1e-3, src));
+        out.push(row(51, name, "Steam: natural frequency f_nc", "freq", 2176.0, c.fn_, 0.03, src));
+        out.push(row(51, name, "Steam: frequency ratio", "ratio", 0.358, c.ratio, 0.03, src));
+        out.push(row(51, name, "Steam: cyclic stress", "stress", 348.9 * psi, c.cyclic, 0.03, src));
+        out.push(row(51, name, "Steam: fatigue limit F_T F_E S_f", "stress", 2816.0 * psi, c.fatigue_allow, 1e-3, src));
+        out.push(row(51, name, "Steam: steady von Mises stress", "stress", 191.0 * psi, c.vm, 5e-3, src));
+        out.push(row(51, name, "Steam: steady limit 1.5 S", "stress", 29700.0 * psi, c.vm_allow, 1e-9, src));
+        out.push(row(51, name, "Steam: pressure rating", "press", 9389.0 * psi, c.p_rating, 1e-3, src));
+        let src = "A stepped well in hot water, threaded (worked reference case)";
+        let water = Thermowell { name: "Water".into(), shape: WellShape::Stepped, length: 0.19, root: 0.0222, tip: 0.0127, bore: 0.0066, step: 0.19 - 0.0635, tip_t: 0.0048, fillet_step: 0.0032, e: 191e9, e_ref: 195e9, allow: 122e6, fatigue: 37.2e6, rho_m: 8000.0, rho_s: 2700.0, mount: Mount::Threaded, velocity: 10.0, rho_f: 968.8, visc: 0.3334e-3, pressure: 0.4e6, st_auto: true, rule: FreqRule::Ptc, ..Default::default() };
+        let c = check(&water);
+        let q = 0.5 * 968.8 * 100.0;
+        out.push(row(51, name, "Water: Strouhal number from the Reynolds number", "ratio", 0.2040, c.st, 1e-3, src));
+        out.push(row(51, name, "Water: shedding frequency f_s", "freq", 160.6, c.fs, 1e-3, src));
+        out.push(row(51, name, "Water: natural frequency (before the mounting)", "freq", 609.1, c.fn_beam, 0.02, src));
+        out.push(row(51, name, "Water: mounting factor H_c (threaded)", "ratio", 0.8948, c.hc, 1e-3, src));
+        out.push(row(51, name, "Water: Scruton number", "ratio", 0.02974, c.scruton, 1e-3, src));
+        out.push(row(51, name, "Water: in-line resonance velocity", "speed", 16.01, c.v_ir, 0.03, src));
+        out.push(row(51, name, "Water: steady stress at the root over Cd q (G)", "ratio", 286.4, c.steady_root / (1.4 * q), 1e-3, src));
+        out.push(row(51, name, "Water: steady stress at the step over Cd q (G)", "ratio", 137.3, c.steady_step / (1.4 * q), 1e-3, src));
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {

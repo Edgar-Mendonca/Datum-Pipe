@@ -179,7 +179,7 @@ export const Ribbon = () => {
       </Show>
       <Show when={tab() === "instruments"}>
         <G l="Modules" h="instruments"><For each={MODULES}>{([k, l, built]) => <B big i={MOD_ICON[k] ?? "temp"} l={l} on={view() === "instruments" && mod() === k} off={!built} title={built ? l : `${l}: planned (Help › Roadmap)`} run={() => { setMod(k); setView("instruments"); }} />}</For></G>
-        <G l="Thermowells" h="instruments"><B big i="well" l="Add Thermowell" run={() => { setView("instruments"); addThermowell(); }} title="A tapered well with example values to change: on its own, or at a node of the piping" /><S><B i="open" l="Example: thermowells on their own" run={() => C.newModel("thermowells", () => setView("instruments"))} /><B i="open" l="Example: steam line with TW-301" run={() => C.newModel("steam", () => setView("instruments"))} /></S></G>
+        <G l="Thermowells" h="instruments"><B big i="well" l="Add Thermowell" run={() => { setView("instruments"); addThermowell(); }} title="A tapered well with example values to change: on its own, or at a node of the piping" /><S><B i="open" l="Example: thermowells on their own" run={() => C.newModel("thermowells", () => setView("instruments"))} /><B i="open" l="Example: steam line with TW-301" run={() => C.newModel("steam", () => setView("instruments"))} /><B i="open" l="Example: two worked thermowells" run={() => C.newModel("twworked", () => setView("instruments"))} /></S></G>
         <G l="Report"><B big i="report" l="Report" run={() => setView("report")} title="The thermowells' checks are in the report" /></G>
       </Show>
       <Show when={tab() === "view"}>

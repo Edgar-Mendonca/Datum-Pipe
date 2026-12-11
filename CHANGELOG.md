@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.17 — 2026-12-11
+
+The thermowell's full check.
+
+**The equations of ASME PTC 19.3 TW.** A thermowell now calculates using the standard's published equations: the Strouhal number from the Reynolds number, the mounting factor for a welded or a threaded root, the stress concentration at the root and at a step, the acceptance rules for the frequency, and the shank's and the tip's pressure ratings. The natural frequency still comes from a beam model of the well's real shape, not the standard's fitted tables.
+
+**Shear in the natural frequency.** The beam model now includes shear and rotary inertia (a Timoshenko beam). A short, thick well is less stiff than simple bending says: for the steam worked example simple bending gave a frequency 6 % too high, which is the unsafe side.
+
+**The frequency rules.** Below 0.4 of the natural frequency; between 0.6 and 0.8 as well when the cyclic stress at the in-line resonance velocity is within the fatigue limit; below 0.8 for a light gas (Scruton number over 2.5, Reynolds number below 10⁵). Or your own limit, as before. The in-line resonance velocity and the stress there are shown.
+
+**Stresses.** The cyclic stress combines the lift and the in-line drag, √(Sd² + Sl²), times the stress concentration, against the fatigue limit corrected by E/E_ref and the environment factor. The steady drag bending and the pressure's stresses are combined as a von Mises stress at the root (and a step) against 1.5 S.
+
+**New inputs.** Mounting (welded or flanged with its fillet radius, threaded, or a stiffness as before), the fillet at a step, the tip's thickness, the sensor's density in the bore, E_ref and the environment factor.
+
+**A graph of frequency over velocity.** The shedding frequency and twice it, from zero to 1.5 times the design velocity, against the natural frequency, the rule's limit and the band it rules out.
+
+**Range of the equations.** Where a well's dimensions are outside the range the standard's equations cover, the check says so (a note, not a fail).
+
+**Examples.** New: Thermowells: two worked examples (a tapered well in steam, a stepped well in hot water). The thermowells on their own and the steam line's TW-301 now use the full check; TW-103 is 230 mm long, so it still passes with the lower frequency.
+
+**Older files** open with their old meaning: a stiffness mounting, your limit and your Strouhal number. Their results change a little, because the frequency now includes shear, the cyclic stress has its stress concentration, and the steady stress is now checked as a von Mises stress against 1.5 S.
+
+**Fixed.** Opening a file showed the well picked in the last file; it now shows the first. The PASS and FAIL badges on the thermowell tabs stayed at "—" in the app, because they were drawn before the check arrived; they now follow it.
+
+**Verified.** Benchmark 51 (20 rows): the beam's frequency with shear against the beam's own equations integrated along a short straight and a short tapered well (within 10⁻⁵ and 10⁻⁴), and the two worked examples against their published answers. These match to 0.1 % or better: the Reynolds and Strouhal numbers, the shedding frequency, the mounting factors, the fatigue limit, the steady stress and its limit, the pressure rating, the Scruton number and the bending factors G. These are within 2.5 %: the natural frequency (the standard fits it, the beam model finds it), the frequency ratio, the cyclic stress, and the in-line resonance velocity (the standard approximates it, the engine solves for it).
+
+**Checked.** Fifteen new window checks; unit tests of the rules, the mounting factors and older files; the real app.
+
 ## 0.7.16 — 2026-12-10
 
 Hinged, gimbal and slip joints.

@@ -64,12 +64,12 @@ const ExampleArt = (p: { id: string }) => {
 /** The examples' folders (0.6.7, after Datum Mesh): by kind, in this order. 0.7.15: each folder is
  *  also a filter chip, as in Datum Plot; an example can show under a second chip (the steam rack
  *  has a thermowell, so it is under Instruments too). */
-const FOLDERS: [string, string[]][] = [["Process piping", ["pump", "compressor", "steam", "tank", "relief", "bellows", "hinged", "slip", "header", "jacketed"]], ["Other codes", ["power", "buried"]], ["Vessels", ["separator", "drum"]], ["Instruments", ["thermowells"]], ["Check by hand", ["lbend", "zbend"]]];
+const FOLDERS: [string, string[]][] = [["Process piping", ["pump", "compressor", "steam", "tank", "relief", "bellows", "hinged", "slip", "header", "jacketed"]], ["Other codes", ["power", "buried"]], ["Vessels", ["separator", "drum"]], ["Instruments", ["thermowells", "twworked"]], ["Check by hand", ["lbend", "zbend"]]];
 const ALSO: Record<string, string[]> = { steam: ["Instruments"] };
 const folderOf = (id: string) => FOLDERS.find(f => f[1].includes(id))?.[0] ?? "More";
 const inChip = (id: string, chip: string) => chip === "All" || folderOf(id) === chip || (ALSO[id] ?? []).includes(chip);
 /** The page an example opens on: a model with no piping opens on its workspace. */
-const EX_VIEW: Record<string, "instruments"> = { thermowells: "instruments" };
+const EX_VIEW: Record<string, "instruments"> = { thermowells: "instruments", twworked: "instruments" };
 
 /** File › Home's New cards, by workspace (0.7.15): what Datum Pipe can start, so its modules are
  *  seen before a model is open. Planned modules are shown, dimmed. */

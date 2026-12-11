@@ -1,23 +1,30 @@
-//! Thermowells (0.7.9): the first module of the Instruments workspace. A wake frequency and
-//! stress check by beam theory and the Strouhal relation (the owner's choice: from first
-//! principles, not a standard's text, so every factor is an input and every step can be checked):
+//! Thermowells (0.7.9; the full check 0.7.17): the first module of the Instruments workspace. A wake
+//! frequency and stress check that calculates using the equations of ASME PTC 19.3 TW where they are
+//! published equations, and a beam model of the well where the standard would need its tables:
 //!
 //! - Vortices shed from the well at f_s = St V / B (B the tip diameter: the highest frequency
-//!   along a tapered well). St is an input, 0.22 for a cylinder over the usual range.
-//! - The well's lowest natural frequency f_n by a beam model of its real shape: straight, tapered
-//!   or stepped, hollow; the fluid's added mass (Ca ρ π D²/4 per length on the wetted part), the
-//!   sensor's mass at the tip, and the mounting's flexibility as a rotational spring at the root.
-//!   Euler–Bernoulli elements with consistent mass; the lowest eigenvalue by inverse iteration.
-//! - The frequency ratio f_s / f_n against a limit (an input: 0.4 keeps the in-line resonance at
-//!   2 f_s below 0.8 f_n as well).
-//! - Steady stress from drag, ½ ρ V² Cd D per length on the wetted part, the bending stress M c / I
-//!   along the well, its largest against the allowable.
+//!   along a tapered well). St is an input (0.22 for a cylinder) or, from 0.7.17, from the Reynolds
+//!   number by the standard's correlation.
+//! - The well's lowest natural frequency by a beam model of its real shape: straight, tapered or
+//!   stepped, hollow; from 0.7.17 a Timoshenko beam (shear and rotary inertia: a short, thick well is
+//!   less stiff than simple bending says). The fluid's added mass (Ca ρ π D²/4 per length on the
+//!   wetted part), the sensor in the bore (its density over the bore's area), a mass at the tip, and
+//!   the mounting: a rotational spring at the root, or the standard's mounting factor H_c for a
+//!   threaded or a welded root (1 − 0.9 A/L; 1 − 0.61 (A/L) / (1 + 1.5 b/A)²).
+//! - The frequency ratio f_s / f_n against your limit, or against the standard's acceptance rules:
+//!   below 0.8 at a high Scruton number and a low Reynolds number; else below 0.4, or between 0.6
+//!   and 0.8 too when the cyclic stress at the in-line resonance (2 f_s = f_n) is acceptable.
+//! - Steady stress from drag, ½ ρ V² Cd D per length on the wetted part: the bending stress along
+//!   the well, and at the root (and a step) with the pressure's stresses as a von Mises stress
+//!   against 1.5 S.
 //! - Cyclic stress from the lift (Cl, across the flow, at f_s) and the in-line drag fluctuation
-//!   (Cd', at 2 f_s), each amplified by the single-mode factor 1 / √((1 − r²)² + (2 ζ r)²), the
-//!   larger against the fatigue limit.
-//! - External pressure: the hoop stress at the bore by Lamé, 2 P D² / (D² − d²), at the thinnest
-//!   wall, against the allowable.
-//! - The Scruton number π² ζ m / (ρ B²) and the Reynolds number ρ V B / μ, for information.
+//!   (Cd′, at 2 f_s), each amplified by the dynamic factor (1/|1 − r²|; 1/(2ζ) for r in 0.8–1.2),
+//!   combined as √(Sd² + Sl²) and times the stress concentration K_t at the root (2.3 threaded;
+//!   1.1 + 0.033 D/b with a fillet b, at most 2.2) and at a step, against the fatigue limit times
+//!   E/E_ref and the environment factor F_E.
+//! - External pressure: the shank's and the tip's ratings, and Lamé's hoop stress for information.
+//! - The Scruton number π² ζ (ρ_m/ρ) (1 − (d/B)²) and the Reynolds number ρ V B / μ.
+//! - Where the well lies outside the range of the standard's equations, a note (never a fail).
 
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +38,30 @@ pub enum WellShape {
     Tapered,
     /// The root's diameter for `step` from the root, then the tip's.
     Stepped,
+}
+
+/// How the well is held at its root (0.7.17).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mount {
+    /// A rotational spring of `mount_k` (0: rigid), in the beam model.
+    #[default]
+    Stiffness,
+    /// Screwed in: H_c = 1 − 0.9 A/L; K_t = 2.3 at the root.
+    Threaded,
+    /// Welded or flanged: H_c = 1 − 0.61 (A/L) / (1 + 1.5 b/A)², b the root's fillet.
+    Welded,
+}
+
+/// The frequency limit (0.7.17).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FreqRule {
+    /// f_s / f_n at most `limit`.
+    #[default]
+    Limit,
+    /// The acceptance rules of ASME PTC 19.3 TW.
+    Ptc,
 }
 
 /// A thermowell: its shape and material, the flow it stands in, and the coefficients and limits
@@ -53,29 +84,43 @@ pub struct Thermowell {
     pub step: f64,
     /// The length from the root that the flow does not reach (inside a nozzle or standoff) (m).
     pub shield: f64,
-    /// Material: elastic modulus at temperature (Pa), density (kg/m³), the allowable stress and
+    /// The tip's thickness (m; 0: the tip's pressure rating is not checked).
+    pub tip_t: f64,
+    /// The fillet radii at the root (b) and at a step (b_s) (m; 0: none).
+    pub fillet: f64,
+    pub fillet_step: f64,
+    /// Material: elastic modulus at temperature (Pa), density (kg/m³), the allowable stress S and
     /// the fatigue limit for the cyclic stress (Pa).
     pub e: f64,
     pub rho_m: f64,
     pub allow: f64,
     pub fatigue: f64,
-    /// The sensor's mass at the tip (kg).
+    /// The modulus the fatigue limit was found at (Pa; 0: the same as `e`), and the environment
+    /// factor on the fatigue limit.
+    pub e_ref: f64,
+    pub fe: f64,
+    /// The sensor: a mass at the tip (kg), and its density over the bore (kg/m³; 0: none).
     pub sensor: f64,
-    /// The mounting's rotational stiffness at the root (N·m/rad; 0: rigid).
+    pub rho_s: f64,
+    /// The mounting, and its rotational stiffness at the root for `Stiffness` (N·m/rad; 0: rigid).
+    pub mount: Mount,
     pub mount_k: f64,
     /// The flow: velocity (m/s), density (kg/m³), viscosity (Pa·s), and the pressure outside (Pa).
     pub velocity: f64,
     pub rho_f: f64,
     pub visc: f64,
     pub pressure: f64,
-    /// Strouhal number; drag, lift and in-line fluctuating drag coefficients; the added mass
-    /// coefficient; the damping ratio; and the limit on f_s / f_n.
+    /// Strouhal number (used when `st_auto` is off: from the Reynolds number when on); drag, lift
+    /// and in-line fluctuating drag coefficients; the added mass coefficient; the damping ratio;
+    /// the rule for the frequency, and the limit on f_s / f_n for `FreqRule::Limit`.
     pub st: f64,
+    pub st_auto: bool,
     pub cd: f64,
     pub cl: f64,
     pub cdi: f64,
     pub ca: f64,
     pub damping: f64,
+    pub rule: FreqRule,
     pub limit: f64,
 }
 
@@ -91,22 +136,31 @@ impl Default for Thermowell {
             bore: 0.0066,
             step: 0.0,
             shield: 0.0,
+            tip_t: 0.0,
+            fillet: 0.0,
+            fillet_step: 0.0,
             e: 186e9,
             rho_m: 8000.0,
             allow: 138e6,
             fatigue: 48e6,
+            e_ref: 0.0,
+            fe: 1.0,
             sensor: 0.0,
+            rho_s: 0.0,
+            mount: Mount::Stiffness,
             mount_k: 0.0,
             velocity: 20.0,
             rho_f: 1000.0,
             visc: 1e-3,
             pressure: 10e5,
             st: 0.22,
+            st_auto: false,
             cd: 1.4,
             cl: 1.0,
             cdi: 0.1,
             ca: 1.0,
             damping: 0.0005,
+            rule: FreqRule::Limit,
             limit: 0.4,
         }
     }
@@ -121,28 +175,63 @@ pub struct ThermowellCheck {
     pub pressure: f64,
     pub rho_f: f64,
     pub reynolds: f64,
-    /// Vortex shedding frequency, the well's natural frequency (Hz), and their ratio.
+    /// The Strouhal number used.
+    pub st: f64,
+    /// Vortex shedding frequency, the beam model's natural frequency, the mounting factor H_c (1 for
+    /// a spring in the beam model), the natural frequency used (Hz), and their ratio.
     pub fs: f64,
+    pub fn_beam: f64,
+    pub hc: f64,
     pub fn_: f64,
     pub ratio: f64,
+    /// The rule applied, its upper limit, and whether 0.4–0.6 is ruled out.
+    pub rule: String,
+    pub upper: f64,
+    pub band: bool,
     pub freq_pass: bool,
-    /// The largest steady stress, where (m from the root), and at the root (Pa).
+    /// The largest steady bending stress, where (m from the root), and at the root (Pa).
     pub steady: f64,
     pub steady_at: f64,
     pub steady_root: f64,
-    /// The cyclic stress amplitudes across the flow (at f_s) and in line (at 2 f_s), and their
-    /// dynamic factors.
+    /// The steady bending stress just past a step (0: no step).
+    pub steady_step: f64,
+    /// The von Mises stress of the steady bending with the pressure, at the root or the step (the
+    /// larger, `vm_at` from the root), against 1.5 S.
+    pub vm: f64,
+    pub vm_at: f64,
+    pub vm_allow: f64,
+    /// The cyclic stress amplitudes across the flow (at f_s) and in line (at 2 f_s), the largest
+    /// along the well, and their dynamic factors.
     pub cyclic_lift: f64,
     pub cyclic_drag: f64,
     pub amp_lift: f64,
     pub amp_drag: f64,
-    /// The hoop stress from the outside pressure at the thinnest wall (Pa).
+    /// The stress concentrations at the root and the step (0: no step).
+    pub kt_root: f64,
+    pub kt_step: f64,
+    /// The combined cyclic stress K_t √(Sd² + Sl²) at the root or the step (the larger), where, and
+    /// the fatigue limit it is checked against (F_T F_E S_f).
+    pub cyclic: f64,
+    pub cyclic_at: f64,
+    pub fatigue_allow: f64,
+    /// The in-line resonance velocity (2 f_s = f_n) and the cyclic stress there.
+    pub v_ir: f64,
+    pub cyclic_ir: f64,
+    /// The hoop stress from the outside pressure at the thinnest wall (Pa), for information.
     pub hoop: f64,
+    /// The shank's and the tip's pressure ratings (0: not checked), and the lower (Pa).
+    pub p_shank: f64,
+    pub p_tip: f64,
+    pub p_rating: f64,
     pub scruton: f64,
     pub allow: f64,
     pub fatigue: f64,
     pub pass: bool,
     pub notes: Vec<String>,
+    /// Where the well is outside the range of the standard's equations.
+    pub scope: Vec<String>,
+    /// The shedding frequency over velocity: (V, f_s), 0 to 1.5 V.
+    pub sweep: Vec<[f64; 2]>,
 }
 
 impl Thermowell {
@@ -158,12 +247,12 @@ impl Thermowell {
     /// The data must make a well: what is wrong with it, if anything.
     pub fn check_data(&self) -> Result<(), String> {
         let fin = |v: f64| v.is_finite();
-        let all = [self.length, self.root, self.tip, self.bore, self.step, self.shield, self.e, self.rho_m, self.allow, self.fatigue, self.sensor, self.mount_k, self.velocity, self.rho_f, self.visc, self.pressure, self.st, self.cd, self.cl, self.cdi, self.ca, self.damping, self.limit];
+        let all = [self.length, self.root, self.tip, self.bore, self.step, self.shield, self.tip_t, self.fillet, self.fillet_step, self.e, self.rho_m, self.allow, self.fatigue, self.e_ref, self.fe, self.sensor, self.rho_s, self.mount_k, self.velocity, self.rho_f, self.visc, self.pressure, self.st, self.cd, self.cl, self.cdi, self.ca, self.damping, self.limit];
         if !all.iter().all(|v| fin(*v) && *v >= 0.0) {
             return Err(format!("The thermowell {} needs numbers of 0 or more.", self.name));
         }
-        if !(self.length > 0.0 && self.root > 0.0 && self.tip > 0.0 && self.e > 0.0 && self.rho_m > 0.0 && self.st > 0.0 && self.limit > 0.0 && self.visc > 0.0) {
-            return Err(format!("The thermowell {} needs a length, its diameters, the material's modulus and density, a viscosity, a Strouhal number and a frequency limit above 0.", self.name));
+        if !(self.length > 0.0 && self.root > 0.0 && self.tip > 0.0 && self.e > 0.0 && self.rho_m > 0.0 && self.st > 0.0 && self.limit > 0.0 && self.visc > 0.0 && self.fe > 0.0) {
+            return Err(format!("The thermowell {} needs a length, its diameters, the material's modulus and density, a viscosity, a Strouhal number, a frequency limit and an environment factor above 0.", self.name));
         }
         if self.bore >= self.tip.min(self.root) {
             return Err(format!("The thermowell {}'s bore must be smaller than its outside diameters.", self.name));
@@ -173,9 +262,48 @@ impl Thermowell {
         }
         Ok(())
     }
+
+    /// The mounting factor H_c on the beam model's frequency (1 for a spring, which is in the model).
+    pub fn hc(&self) -> f64 {
+        let al = self.root / self.length;
+        match self.mount {
+            Mount::Stiffness => 1.0,
+            Mount::Threaded => 1.0 - 0.9 * al,
+            Mount::Welded => 1.0 - 0.61 * al / (1.0 + 1.5 * self.fillet / self.root).powi(2),
+        }
+    }
+
+    /// The stress concentration at the root (`at_step` false) or at the step.
+    pub fn kt(&self, at_step: bool) -> f64 {
+        if !at_step && self.mount == Mount::Threaded {
+            return 2.3;
+        }
+        let (d, b) = if at_step { (self.tip, self.fillet_step) } else { (self.root, self.fillet) };
+        if b > 0.0 && d / b < 33.0 { 1.1 + 0.033 * d / b } else { 2.2 }
+    }
 }
 
 const PI: f64 = std::f64::consts::PI;
+
+/// Poisson's ratio for the shear modulus G = E / (2 (1 + ν)).
+const NU: f64 = 0.3;
+
+/// The Strouhal number of a cylinder from the Reynolds number, by the correlation of ASME PTC 19.3
+/// TW: 0.22 (1 − 22/Re) from 22 to 1300; 0.213 − 0.0248 R² + 0.0095 R³ (R = log₁₀(Re/1300)) to
+/// 5 × 10⁵; 0.22 above. Outside 22 to 5 × 10⁷, 0.22 and false.
+pub fn strouhal(re: f64) -> (f64, bool) {
+    if !(re.is_finite() && re >= 22.0) {
+        return (0.22, false);
+    }
+    if re < 1300.0 {
+        (0.22 * (1.0 - 22.0 / re), true)
+    } else if re < 5e5 {
+        let r = (re / 1300.0).log10();
+        (0.213 - 0.0248 * r * r + 0.0095 * r * r * r, true)
+    } else {
+        (0.22, re < 5e7)
+    }
+}
 
 /// The number of beam elements along the well.
 const N_EL: usize = 60;
@@ -213,36 +341,65 @@ fn solve_dense(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
     x
 }
 
-/// The well's lowest natural frequency (Hz) with the given fluid density for the added mass.
+/// The shear coefficient of a hollow circle (Cowper): 6 (1 + ν)(1 + m²)² / ((7 + 6ν)(1 + m²)² +
+/// (20 + 12ν) m²), m = d / D.
+pub fn shear_coef(d: f64, bore: f64) -> f64 {
+    let m2 = (bore / d).powi(2);
+    6.0 * (1.0 + NU) * (1.0 + m2).powi(2) / ((7.0 + 6.0 * NU) * (1.0 + m2).powi(2) + (20.0 + 12.0 * NU) * m2)
+}
+
+/// The well's lowest natural frequency (Hz) with the given fluid density for the added mass: the
+/// Timoshenko beam, with the mounting's spring (not H_c).
 pub fn natural_frequency(w: &Thermowell, rho_f: f64) -> f64 {
+    frequency(w, rho_f, true, true)
+}
+
+/// As `natural_frequency` without shear and rotary inertia (the Euler–Bernoulli beam): for the
+/// benchmarks of simple bending.
+pub fn natural_frequency_eb(w: &Thermowell, rho_f: f64) -> f64 {
+    frequency(w, rho_f, false, true)
+}
+
+fn frequency(w: &Thermowell, rho_f: f64, timoshenko: bool, spring: bool) -> f64 {
     let h = w.length / N_EL as f64;
     // Unknowns: deflection and rotation at nodes 0..N; node 0's deflection is held, its rotation
-    // too unless the mounting is flexible.
+    // too unless the mounting is a spring.
     let nd = 2 * (N_EL + 1);
     let mut k = vec![0.0; nd * nd];
     let mut mm = vec![0.0; nd * nd];
+    let g = w.e / (2.0 * (1.0 + NU));
     for el in 0..N_EL {
         let xm = (el as f64 + 0.5) * h;
         let d = w.d_at(xm);
         let i = PI / 64.0 * (d.powi(4) - w.bore.powi(4));
         let a = PI / 4.0 * (d * d - w.bore * w.bore);
         let wet = xm >= w.shield;
-        let m = w.rho_m * a + if wet { w.ca * rho_f * PI * d * d / 4.0 } else { 0.0 };
-        let ei = w.e * i / h.powi(3);
-        let ke = [12.0, 6.0 * h, -12.0, 6.0 * h, 6.0 * h, 4.0 * h * h, -6.0 * h, 2.0 * h * h, -12.0, -6.0 * h, 12.0, -6.0 * h, 6.0 * h, 2.0 * h * h, -6.0 * h, 4.0 * h * h];
-        let me = [156.0, 22.0 * h, 54.0, -13.0 * h, 22.0 * h, 4.0 * h * h, 13.0 * h, -3.0 * h * h, 54.0, 13.0 * h, 156.0, -22.0 * h, -13.0 * h, -3.0 * h * h, -22.0 * h, 4.0 * h * h];
-        let mf = m * h / 420.0;
+        let m = w.rho_m * a + w.rho_s * PI * w.bore * w.bore / 4.0 + if wet { w.ca * rho_f * PI * d * d / 4.0 } else { 0.0 };
+        // Shear: Φ = 12 EI / (κ G A h²) (0 for simple bending); rotary inertia ρ_m I.
+        let phi = if timoshenko { 12.0 * w.e * i / (shear_coef(d, w.bore) * g * a * h * h) } else { 0.0 };
+        let ei = w.e * i / ((1.0 + phi) * h.powi(3));
+        let ke = [12.0, 6.0 * h, -12.0, 6.0 * h, 6.0 * h, (4.0 + phi) * h * h, -6.0 * h, (2.0 - phi) * h * h, -12.0, -6.0 * h, 12.0, -6.0 * h, 6.0 * h, (2.0 - phi) * h * h, -6.0 * h, (4.0 + phi) * h * h];
+        // The consistent mass of the Timoshenko element (translation, and rotation of the section),
+        // which with Φ = 0 is the simple beam's.
+        let p2 = phi * phi;
+        let t = m * h / (1.0 + phi).powi(2);
+        let (t1, t2, t3, t4) = (13.0 / 35.0 + 7.0 * phi / 10.0 + p2 / 3.0, (11.0 / 210.0 + 11.0 * phi / 120.0 + p2 / 24.0) * h, 9.0 / 70.0 + 3.0 * phi / 10.0 + p2 / 6.0, (13.0 / 420.0 + 3.0 * phi / 40.0 + p2 / 24.0) * h);
+        let (t5, t6) = ((1.0 / 105.0 + phi / 60.0 + p2 / 120.0) * h * h, (1.0 / 140.0 + phi / 60.0 + p2 / 120.0) * h * h);
+        let me = [t1, t2, t3, -t4, t2, t5, t4, -t6, t3, t4, t1, -t2, -t4, -t6, -t2, t5];
+        let rf = if timoshenko { w.rho_m * i / ((1.0 + phi).powi(2) * h) } else { 0.0 };
+        let (r1, r2, r3, r4) = (1.2, (0.1 - phi / 2.0) * h, (2.0 / 15.0 + phi / 6.0 + p2 / 3.0) * h * h, (-1.0 / 30.0 - phi / 6.0 + p2 / 6.0) * h * h);
+        let mr = [r1, r2, -r1, r2, r2, r3, -r2, r4, -r1, -r2, r1, -r2, r2, r4, -r2, r3];
         for r in 0..4 {
             for c in 0..4 {
                 let (gr, gc) = (2 * el + r, 2 * el + c);
                 k[gr * nd + gc] += ei * ke[r * 4 + c];
-                mm[gr * nd + gc] += mf * me[r * 4 + c];
+                mm[gr * nd + gc] += t * me[r * 4 + c] + rf * mr[r * 4 + c];
             }
         }
     }
     // The sensor at the tip, the mounting at the root.
     mm[(nd - 2) * nd + nd - 2] += w.sensor;
-    let rigid = w.mount_k <= 0.0;
+    let rigid = !spring || w.mount != Mount::Stiffness || w.mount_k <= 0.0;
     if !rigid {
         k[nd + 1] += w.mount_k;
     }
@@ -270,14 +427,11 @@ pub fn natural_frequency(w: &Thermowell, rho_f: f64) -> f64 {
     lam.max(0.0).sqrt() / (2.0 * PI)
 }
 
-/// The bending stress along the well from a load per length `c ρ V²/2 D(x)` on the wetted part:
-/// (largest, where from the root, at the root).
-fn bending(w: &Thermowell, q: f64, coef: f64) -> (f64, f64, f64) {
-    let n = 400;
-    let h = w.length / n as f64;
+/// The bending moment at x from a load per length `q coef D(ξ)` on the wetted part beyond x.
+fn moment(w: &Thermowell, q: f64, coef: f64, x: f64) -> f64 {
     // M(x) = ∫ₓᴸ load(ξ) (ξ − x) dξ, Simpson's rule on each piece between the shield's edge and
     // a step (exact: on each piece the integrand is a polynomial of degree 2 at most).
-    let simpson = |a: f64, b: f64, x: f64| -> f64 {
+    let simpson = |a: f64, b: f64| -> f64 {
         if b <= a {
             return 0.0;
         }
@@ -286,22 +440,31 @@ fn bending(w: &Thermowell, q: f64, coef: f64) -> (f64, f64, f64) {
         let f = |xi: f64, at: f64| q * coef * w.d_at(at) * (xi - x);
         (b - a) / 6.0 * (f(a, a + 1e-12 * (b - a).max(1e-12)) + 4.0 * f(mid, mid) + f(b, b - 1e-12 * (b - a).max(1e-12)))
     };
-    let moment = |x: f64| -> f64 {
-        let a = x.max(w.shield);
-        let mut cuts = vec![a];
-        if w.shape == WellShape::Stepped && w.step > a && w.step < w.length {
-            cuts.push(w.step);
-        }
-        cuts.push(w.length);
-        cuts.windows(2).map(|c| simpson(c[0], c[1], x)).sum()
-    };
-    let stress = |x: f64| { let d = w.d_at(x); let i = PI / 64.0 * (d.powi(4) - w.bore.powi(4)); moment(x) * d / 2.0 / i };
-    let root = stress(0.0);
+    let a = x.max(w.shield);
+    let mut cuts = vec![a];
+    if w.shape == WellShape::Stepped && w.step > a && w.step < w.length {
+        cuts.push(w.step);
+    }
+    cuts.push(w.length);
+    cuts.windows(2).map(|c| simpson(c[0], c[1])).sum()
+}
+
+/// The bending stress at x (just past a step, on the smaller section).
+fn stress_at(w: &Thermowell, q: f64, coef: f64, x: f64) -> f64 {
+    let d = w.d_at(x);
+    let i = PI / 64.0 * (d.powi(4) - w.bore.powi(4));
+    moment(w, q, coef, x) * d / 2.0 / i
+}
+
+/// The bending stress along the well: (largest, where from the root, at the root).
+fn bending(w: &Thermowell, q: f64, coef: f64) -> (f64, f64, f64) {
+    let n = 400;
+    let h = w.length / n as f64;
+    let root = stress_at(w, q, coef, 0.0);
     let (mut best, mut at) = (root, 0.0);
     for k in 1..n {
         let x = k as f64 * h;
-        // Just past a step, the smaller section.
-        let s = stress(x);
+        let s = stress_at(w, q, coef, x);
         if s > best {
             (best, at) = (s, x);
         }
@@ -309,44 +472,150 @@ fn bending(w: &Thermowell, q: f64, coef: f64) -> (f64, f64, f64) {
     (best, at, root)
 }
 
+/// The dynamic factor of ASME PTC 19.3 TW: 1 / |1 − r²|, and 1 / (2ζ) for r from 0.8 to 1.2.
+pub fn dyn_factor(r: f64, zeta: f64) -> f64 {
+    if (0.8..=1.2).contains(&r) || (1.0 - r * r).abs() < 1e-12 { 1.0 / (2.0 * zeta) } else { 1.0 / (1.0 - r * r).abs() }
+}
+
+/// Where the well is outside the range of the standard's equations (dimensions from its scope).
+fn scope(w: &Thermowell) -> Vec<String> {
+    let mut s = vec![];
+    let mm = |v: f64| format!("{:.1} mm", v * 1e3);
+    let (a, b, d, l) = (w.root, w.tip, w.bore, w.length);
+    if l < 0.0635 {
+        s.push(format!("The length {} is below 63.5 mm.", mm(l)));
+    }
+    if (b - d) / 2.0 < 0.003 {
+        s.push(format!("The wall at the tip, {}, is thinner than 3 mm.", mm((b - d) / 2.0)));
+    }
+    if w.tip_t > 0.0 && w.tip_t < 0.003 {
+        s.push(format!("The tip, {}, is thinner than 3 mm.", mm(w.tip_t)));
+    }
+    if l > 0.6096 {
+        s.push(format!("The length {} is over 609.6 mm: the standard covers wells drilled from one bar.", mm(l)));
+    }
+    if w.shape != WellShape::Stepped {
+        if !(0.0092..=0.0465).contains(&b) {
+            s.push(format!("The tip diameter {} is outside 9.2–46.5 mm.", mm(b)));
+        }
+        if !(0.003175..=0.020955).contains(&d) {
+            s.push(format!("The bore {} is outside 3.2–21 mm.", mm(d)));
+        }
+        if !(0.58..=1.0 + 1e-9).contains(&(b / a)) {
+            s.push(format!("The taper B/A {:.2} is outside 0.58–1.", b / a));
+        }
+        if !(0.16..=0.71).contains(&(d / b)) {
+            s.push(format!("The bore ratio d/B {:.2} is outside 0.16–0.71.", d / b));
+        }
+        if l / b < 2.0 {
+            s.push(format!("The length is {:.1} tip diameters, less than 2.", l / b));
+        }
+    } else if (l - w.step) / l > 0.6 {
+        s.push(format!("The reduced length is {:.0} % of the length, more than 60 %.", (l - w.step) / l * 100.0));
+    }
+    s
+}
+
+/// The shedding frequency St(V) V / B and the Strouhal number at a velocity.
+fn shed(w: &Thermowell, rho_f: f64, v: f64) -> (f64, f64) {
+    let b = w.tip.min(w.root);
+    let st = if w.st_auto { strouhal(rho_f * v * b / w.visc).0 } else { w.st };
+    (st * v / b, st)
+}
+
 /// Checks a thermowell with the given pressure and fluid density.
 pub fn check_with(w: &Thermowell, pressure: f64, rho_f: f64) -> ThermowellCheck {
     let b = w.tip.min(w.root);
     let reynolds = rho_f * w.velocity * b / w.visc;
-    let fs = w.st * w.velocity / b;
-    let fn_ = natural_frequency(w, rho_f);
+    let (fs, st) = shed(w, rho_f, w.velocity);
+    let mut notes = vec![];
+    if w.st_auto && !strouhal(reynolds).1 {
+        notes.push(format!("The Reynolds number {reynolds:.3e} is outside the Strouhal correlation's range (22 to 5 × 10⁷): St 0.22 is used."));
+    }
+    let hc = w.hc();
+    let fn_beam = frequency(w, rho_f, true, true);
+    let fn_ = hc * fn_beam;
     let ratio = if fn_ > 0.0 { fs / fn_ } else { f64::INFINITY };
     let q = 0.5 * rho_f * w.velocity * w.velocity;
     let (steady, steady_at, steady_root) = bending(w, q, w.cd);
-    let amp = |r: f64| 1.0 / ((1.0 - r * r).powi(2) + (2.0 * w.damping * r).powi(2)).sqrt();
-    let (amp_lift, amp_drag) = (amp(ratio), amp(2.0 * ratio));
+    let (amp_lift, amp_drag) = (dyn_factor(ratio, w.damping), dyn_factor(2.0 * ratio, w.damping));
     let cyclic_lift = bending(w, q, w.cl).0 * amp_lift;
     let cyclic_drag = bending(w, q, w.cdi).0 * amp_drag;
+    // The checked sections: the root, and just past a step.
+    let stepped = w.shape == WellShape::Stepped;
+    let places: Vec<(f64, bool)> = if stepped { vec![(0.0, false), (w.step, true)] } else { vec![(0.0, false)] };
+    let (kt_root, kt_step) = (w.kt(false), if stepped { w.kt(true) } else { 0.0 });
+    let steady_step = if stepped { stress_at(w, q, w.cd, w.step) } else { 0.0 };
+    let worst = |f: &dyn Fn(f64, bool) -> f64| places.iter().map(|&(x, s)| (f(x, s), x)).fold((0.0f64, 0.0), |a, b| if b.0 > a.0 { b } else { a });
+    let (cyclic, cyclic_at) = worst(&|x, s| w.kt(s) * ((stress_at(w, q, w.cdi, x) * amp_drag).powi(2) + (stress_at(w, q, w.cl, x) * amp_lift).powi(2)).sqrt());
+    // Pressure with the steady bending: σ_r = P, σ_t = P (1 + q)/(1 − q), σ_a = P/(1 − q), q = (d/D)².
+    let (vm, vm_at) = worst(&|x, _| {
+        let qd = (w.bore / w.d_at(x)).powi(2);
+        let (sr, stt, sa) = (pressure, pressure * (1.0 + qd) / (1.0 - qd), pressure / (1.0 - qd));
+        let sm = stress_at(w, q, w.cd, x) + sa;
+        (((sm - sr).powi(2) + (sm - stt).powi(2) + (stt - sr).powi(2)) / 2.0).sqrt()
+    });
+    let ft = if w.e_ref > 0.0 { w.e / w.e_ref } else { 1.0 };
+    let fatigue_allow = ft * w.fe * w.fatigue;
+    let vm_allow = 1.5 * w.allow;
+    // The in-line resonance: the velocity where 2 f_s = f_n (by bisection: St may vary with V).
+    let v_ir = if fn_ > 0.0 {
+        let g = |v: f64| 2.0 * shed(w, rho_f, v).0 - fn_;
+        let mut hi = fn_ * b / (2.0 * 0.1);
+        while g(hi) < 0.0 && hi < 1e6 {
+            hi *= 2.0;
+        }
+        let mut lo = 0.0;
+        for _ in 0..200 {
+            let mid = 0.5 * (lo + hi);
+            if g(mid) < 0.0 { lo = mid } else { hi = mid }
+        }
+        0.5 * (lo + hi)
+    } else {
+        0.0
+    };
+    let q_ir = 0.5 * rho_f * v_ir * v_ir;
+    let cyclic_ir = worst(&|x, s| w.kt(s) * stress_at(w, q_ir, w.cdi, x) / (2.0 * w.damping)).0;
+    let scruton = if rho_f > 0.0 { PI * PI * w.damping * (w.rho_m / rho_f) * (1.0 - (w.bore / b).powi(2)) } else { f64::INFINITY };
+    let (rule, upper, band, freq_pass) = match w.rule {
+        FreqRule::Limit => (format!("f_s / f_n at most {:.2} (your limit).", w.limit), w.limit, false, ratio <= w.limit),
+        FreqRule::Ptc if reynolds < 1e5 && scruton > 2.5 => ("Scruton number over 2.5 at a Reynolds number below 10⁵ (a light gas): f_s / f_n below 0.8.".into(), 0.8, false, ratio < 0.8),
+        FreqRule::Ptc if w.fatigue <= 0.0 || cyclic_ir <= fatigue_allow => ("The cyclic stress at the in-line resonance is within the fatigue limit: f_s / f_n below 0.4, or between 0.6 and 0.8.".into(), 0.8, true, ratio < 0.4 || (ratio > 0.6 && ratio < 0.8)),
+        FreqRule::Ptc => ("The cyclic stress at the in-line resonance is over the fatigue limit, so the well may not pass through it: f_s / f_n below 0.4.".into(), 0.4, true, ratio < 0.4),
+    };
     // The thinnest wall: the smallest outside diameter.
     let dmin = w.root.min(w.tip);
     let hoop = 2.0 * pressure * dmin * dmin / (dmin * dmin - w.bore * w.bore);
-    let mean_mass = (0..20).map(|k| { let d = w.d_at((k as f64 + 0.5) / 20.0 * w.length); w.rho_m * PI / 4.0 * (d * d - w.bore * w.bore) }).sum::<f64>() / 20.0;
-    let scruton = if rho_f > 0.0 { PI * PI * w.damping * mean_mass / (rho_f * b * b) } else { f64::INFINITY };
-    let freq_pass = ratio <= w.limit;
-    let cyclic = cyclic_lift.max(cyclic_drag);
-    let mut notes = vec![];
+    let p_shank = 0.66 * w.allow * (2.167 / (2.0 * b / (b - w.bore)) - 0.0833);
+    let p_tip = if w.tip_t > 0.0 { w.allow / 0.13 * (w.tip_t / w.bore).powi(2) } else { 0.0 };
+    let p_rating = if p_tip > 0.0 { p_shank.min(p_tip) } else { p_shank };
+    let press_pass = w.allow <= 0.0 || pressure <= p_rating;
     if !freq_pass {
-        notes.push(format!("The shedding frequency is {:.2} of the natural frequency, above the limit {:.2}: shorten the well, make it stiffer, or add a support collar.", ratio, w.limit));
+        notes.push(format!("The shedding frequency is {ratio:.2} of the natural frequency, which the rule does not allow: shorten the well, make it stiffer, or add a support collar."));
     }
     if (0.8..1.25).contains(&ratio) || (0.8..1.25).contains(&(2.0 * ratio)) {
         notes.push("Near resonance the cyclic stress depends almost wholly on the damping ratio, which is uncertain: the stress shown is not reliable there.".into());
     }
-    if w.allow > 0.0 && steady > w.allow {
-        notes.push("The steady stress from the drag is above the allowable.".into());
+    if w.allow > 0.0 && vm > vm_allow {
+        notes.push("The steady stress from the drag and the pressure is above 1.5 S.".into());
     }
-    if w.fatigue > 0.0 && cyclic > w.fatigue {
+    if w.fatigue > 0.0 && cyclic > fatigue_allow {
         notes.push("The cyclic stress is above the fatigue limit.".into());
     }
-    if w.allow > 0.0 && hoop > w.allow {
-        notes.push("The hoop stress from the outside pressure is above the allowable.".into());
+    if !press_pass {
+        notes.push("The pressure is above the well's pressure rating.".into());
     }
-    let pass = freq_pass && (w.allow <= 0.0 || (steady <= w.allow && hoop <= w.allow)) && (w.fatigue <= 0.0 || cyclic <= w.fatigue);
-    ThermowellCheck { name: w.name.clone(), node: w.node, pressure, rho_f, reynolds, fs, fn_, ratio, freq_pass, steady, steady_at, steady_root, cyclic_lift, cyclic_drag, amp_lift, amp_drag, hoop, scruton, allow: w.allow, fatigue: w.fatigue, pass, notes }
+    if w.allow > 0.0 && w.tip_t <= 0.0 {
+        notes.push("The tip's thickness is not given: its pressure rating is not checked.".into());
+    }
+    let pass = freq_pass && (w.allow <= 0.0 || vm <= vm_allow) && (w.fatigue <= 0.0 || cyclic <= fatigue_allow) && press_pass;
+    let vmax = (1.5 * w.velocity).max(1e-6);
+    let sweep = (0..=60).map(|k| { let v = vmax * k as f64 / 60.0; [v, shed(w, rho_f, v).0] }).collect();
+    ThermowellCheck {
+        name: w.name.clone(), node: w.node, pressure, rho_f, reynolds, st, fs, fn_beam, hc, fn_, ratio, rule, upper, band, freq_pass,
+        steady, steady_at, steady_root, steady_step, vm, vm_at, vm_allow, cyclic_lift, cyclic_drag, amp_lift, amp_drag, kt_root, kt_step, cyclic, cyclic_at, fatigue_allow,
+        v_ir, cyclic_ir, hoop, p_shank, p_tip, p_rating, scruton, allow: w.allow, fatigue: w.fatigue, pass, notes, scope: scope(w), sweep,
+    }
 }
 
 /// Checks a thermowell with its own pressure and fluid density.
@@ -385,12 +654,16 @@ mod tests {
         let i = PI / 64.0 * (0.025f64.powi(4) - 0.0066f64.powi(4));
         let m = 8000.0 * PI / 4.0 * (0.025f64.powi(2) - 0.0066f64.powi(2));
         let exact = 1.875_104_068_711_96f64.powi(2) / (2.0 * PI * 0.04) * (186e9 * i / m).sqrt();
-        let f = natural_frequency(&w, 0.0);
+        let f = natural_frequency_eb(&w, 0.0);
         assert!((f - exact).abs() / exact < 1e-6, "{f} {exact}");
+        // Shear and rotary inertia lower it a little at L/D 8.
+        let ft = natural_frequency(&w, 0.0);
+        assert!(ft < f && ft > 0.97 * f, "{ft} {f}");
         assert!(w.check_data().is_ok());
         assert!(Thermowell { bore: 0.03, ..w.clone() }.check_data().is_err());
         assert!(Thermowell { shield: 0.3, ..w.clone() }.check_data().is_err());
         assert!(Thermowell { visc: 0.0, ..w.clone() }.check_data().is_err());
+        assert!(Thermowell { fe: 0.0, ..w.clone() }.check_data().is_err());
         assert!(Thermowell { shape: WellShape::Stepped, step: 0.0, ..w }.check_data().is_err());
     }
 
@@ -407,5 +680,39 @@ mod tests {
         assert!((c.steady - at_step).abs() / at_step < 1e-3 && (c.steady_at - 0.08).abs() < 1e-3, "{} {} {}", c.steady, at_step, c.steady_at);
         assert!((c.steady_root - at_root).abs() / at_root < 1e-9, "{} {}", c.steady_root, at_root);
         assert!(c.steady > c.steady_root);
+        // The cyclic and von Mises stresses are checked at the step too.
+        assert!((c.cyclic_at - 0.08).abs() < 1e-12 && (c.vm_at - 0.08).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_rules_mounting_and_older_files() {
+        // Strouhal: the three ranges and outside.
+        assert!((strouhal(1000.0).0 - 0.22 * (1.0 - 0.022)).abs() < 1e-12);
+        assert!((strouhal(1300.0).0 - 0.213).abs() < 1e-12 && strouhal(1e6) == (0.22, true) && !strouhal(10.0).1 && !strouhal(1e8).1);
+        // Mounting factors and stress concentrations.
+        let w = Thermowell { shape: WellShape::Straight, length: 0.2, root: 0.025, tip: 0.025, mount: Mount::Threaded, ..Default::default() };
+        assert!((w.hc() - (1.0 - 0.9 * 0.125)).abs() < 1e-12 && w.kt(false) == 2.3);
+        let wl = Thermowell { mount: Mount::Welded, fillet: 0.003, ..w.clone() };
+        assert!((wl.hc() - (1.0 - 0.61 * 0.125 / (1.0 + 1.5 * 0.12f64).powi(2))).abs() < 1e-12 && (wl.kt(false) - (1.1 + 0.033 * 0.025 / 0.003)).abs() < 1e-12);
+        assert_eq!(Thermowell { fillet: 0.0, ..wl.clone() }.kt(false), 2.2);
+        // Dynamic factor: 1/(2ζ) in 0.8–1.2.
+        assert_eq!(dyn_factor(0.9, 0.0005), 1000.0);
+        assert!((dyn_factor(0.5, 0.0005) - 1.0 / 0.75).abs() < 1e-12);
+        // The rules: a stiff short well in water passes, a slender fast one fails below 0.4 but
+        // between 0.6 and 0.8 may pass if the in-line resonance stress is low.
+        let ok = check(&Thermowell { rule: FreqRule::Ptc, velocity: 2.0, ..Default::default() });
+        assert!(ok.freq_pass && ok.band && ok.ratio < 0.4, "{}", ok.ratio);
+        // A light gas: Scruton over 2.5 and Re below 1e5 allows up to 0.8.
+        let gas = check(&Thermowell { rule: FreqRule::Ptc, rho_f: 1.2, visc: 1.8e-5, velocity: 2.0, damping: 0.0005, ..Default::default() });
+        assert!(gas.scruton > 2.5 && gas.reynolds < 1e5 && gas.upper == 0.8 && !gas.band, "{} {}", gas.scruton, gas.reynolds);
+        // The in-line resonance velocity: 2 St V / B = f_n.
+        assert!((2.0 * 0.22 * ok.v_ir / 0.022 - ok.fn_).abs() / ok.fn_ < 1e-9);
+        // An older file (no new fields) keeps its old meaning: spring mounting, your limit, fixed St.
+        let old: Thermowell = serde_json::from_str(r#"{"name":"TW","length":0.14,"root":0.032,"tip":0.022,"bore":0.0066,"mount_k":0,"limit":0.4,"st":0.22}"#).unwrap();
+        assert!(old.mount == Mount::Stiffness && old.rule == FreqRule::Limit && !old.st_auto && old.fe == 1.0 && old.rho_s == 0.0 && old.tip_t == 0.0);
+        let c = check(&old);
+        assert!(c.hc == 1.0 && c.notes.iter().any(|n| n.contains("tip's thickness")));
+        // The sweep runs to 1.5 V.
+        assert!((c.sweep.last().unwrap()[0] - 30.0).abs() < 1e-9 && c.sweep.len() == 61);
     }
 }

@@ -54,7 +54,8 @@ const shots = process.env.SHOTS;
           if (c === "vessel_check") return f.vessels?.[curKey()] ?? [];
           // A thermowell's check, from the engine's fixture for the example, or worked out from the
           // well's frequency ratio as the engine would (the mock has no engine) for ones added here.
-          if (c === "thermowell_check") return (window.__cur.m.thermowells ?? []).map((w, i) => f.thermowells?.[curKey()]?.[i] ?? { name: w.name, node: w.node, pressure: w.pressure, rho_f: w.rho_f, reynolds: 0, fs: w.st * w.velocity / w.tip, fn_: 1000, ratio: w.st * w.velocity / w.tip / 1000, freq_pass: w.st * w.velocity / w.tip / 1000 <= w.limit, steady: 1e6, steady_at: 0, steady_root: 1e6, cyclic_lift: 1e5, cyclic_drag: 1e4, amp_lift: 1, amp_drag: 1, hoop: 1e6, scruton: 1, allow: w.allow, fatigue: w.fatigue, pass: true, notes: [] });
+          // 0.7.17: answered a little later, as over the real bridge (a badge drawn before the answer must follow it).
+          if (c === "thermowell_check") { const r = (window.__cur.m.thermowells ?? []).map((w, i) => f.thermowells?.[curKey()]?.[i] ?? { name: w.name, node: w.node, pressure: w.pressure, rho_f: w.rho_f, reynolds: 0, st: w.st, fs: w.st * w.velocity / w.tip, fn_beam: 1000, hc: 1, fn_: 1000, ratio: w.st * w.velocity / w.tip / 1000, rule: "your limit", upper: w.limit, band: false, freq_pass: w.st * w.velocity / w.tip / 1000 <= w.limit, steady: 1e6, steady_at: 0, steady_root: 1e6, steady_step: 0, vm: 1e6, vm_at: 0, vm_allow: 1.5 * w.allow, cyclic_lift: 1e5, cyclic_drag: 1e4, amp_lift: 1, amp_drag: 1, kt_root: 2.2, kt_step: 0, cyclic: 2e5, cyclic_at: 0, fatigue_allow: w.fatigue, v_ir: 10, cyclic_ir: 1e6, hoop: 1e6, p_shank: 5e7, p_tip: 0, p_rating: 5e7, scruton: 1, allow: w.allow, fatigue: w.fatigue, pass: true, notes: [], scope: [], sweep: [[0, 0], [w.velocity * 1.5, w.st * w.velocity * 1.5 / w.tip]] }); return new Promise(ok => setTimeout(() => ok(r), 40)); }
           if (c in m) return m[c];
           return null;
         },
@@ -818,13 +819,14 @@ const shots = process.env.SHOTS;
     await p.click('.side button[title="Instruments"]'); await p.waitForTimeout(400);
     check("Instruments opens with its modules, the planned ones shown but not usable", !!(await p.$('.modtabs button:has-text("Thermowells")')) && (await p.$$(".modtabs button[disabled]")).length === 4);
     const t = (await p.textContent(".ipage")) ?? "";
-    check("the steam line's TW-301 is at node 40, checked: f_s/f_n 0.273, PASS", t.includes("TW-301") && t.includes("node 40") && t.includes("0.273") && t.includes("PASS"), t.slice(0, 300));
+    { const r = await p.$$eval(".twres tr", trs => trs.map(t => [...t.children].map(c => c.textContent))); const fr = r.find(x => x[0] === "Frequency ratio f_s / f_n");
+      check("the steam line's TW-301 is at node 40, checked: f_s/f_n 0.3 by the rules, PASS", t.includes("TW-301") && t.includes("node 40") && fr?.[1] === "0.3" && /below 0\.4/.test(fr?.[2] ?? "") && t.includes("PASS"), JSON.stringify(fr)); }
     check("the well is drawn from the side, with the flow", !!(await p.$("svg.twdraw polygon")));
     check("linked, it takes the line's pressure and fluid density", t.includes("Pressure and fluid density from the line at node 40"));
     await open("pump"); await p.waitForTimeout(200);
     await p.click('.side button[title="Instruments"]'); await p.waitForTimeout(300);
     await p.click('.ipage .emptypage button:has-text("Add a thermowell")'); await p.waitForTimeout(300);
-    { const l = (await lastOp())?.SetThermowells?.list ?? []; check("Add a thermowell adds a tapered well with example values", l.length === 1 && l[0].shape === "tapered" && l[0].st === 0.22 && l[0].limit === 0.4, JSON.stringify(l[0])); }
+    { const l = (await lastOp())?.SetThermowells?.list ?? []; check("Add a thermowell adds a tapered well welded in, on the full check", l.length === 1 && l[0].shape === "tapered" && l[0].mount === "welded" && l[0].st_auto === true && l[0].rule === "ptc" && l[0].tip_t === 0.0064 && l[0].rho_s === 2700, JSON.stringify(l[0])); }
     await p.waitForTimeout(200);
     { const f = await p.$('.ipage .iprow:has(label:text-is("Velocity")) input'); await f.fill("35"); await f.press("Tab"); await p.waitForTimeout(250); }
     check("the velocity is sent in SI", Math.abs(((await lastOp())?.SetThermowells?.list?.[0]?.velocity ?? 0) - 35) < 1e-9);
@@ -834,7 +836,7 @@ const shots = process.env.SHOTS;
     check("a stepped well asks for its step", !!(await p.$('.ipage .iprow:has(label:text-is("Step from the root"))')));
     await open("steam"); await p.waitForTimeout(300);
     await p.click('.side button[title="Report"]'); await p.waitForTimeout(500);
-    check("the report has the thermowells", ((await p.textContent("body")) ?? "").includes("Wake frequency and stress check by beam theory"));
+    check("the report has the thermowells", ((await p.textContent("body")) ?? "").includes("Wake frequency and stress check using the equations of ASME PTC 19.3 TW"));
     await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
 
   // 0.7.10: up to nine operating cases: the boiler line's four, adding one, the cases they make.
@@ -940,7 +942,7 @@ const shots = process.env.SHOTS;
     const chips = await p.$$eval(".home .chips button", els => els.map(e => e.textContent));
     check("the examples have filter chips as in Datum Plot", JSON.stringify(chips) === JSON.stringify(["All", "Process piping", "Other codes", "Vessels", "Instruments", "Check by hand"]), JSON.stringify(chips));
     await p.click('.home .chips button[data-chip="Instruments"]'); await p.waitForTimeout(150);
-    { const ids = await p.$$eval(".home .tile[data-ex]", els => els.map(e => e.dataset.ex)); check("the Instruments chip shows the thermowell examples, the steam rack's too", JSON.stringify(ids.sort()) === JSON.stringify(["steam", "thermowells"]), JSON.stringify(ids)); }
+    { const ids = await p.$$eval(".home .tile[data-ex]", els => els.map(e => e.dataset.ex)); check("the Instruments chip shows the thermowell examples, the steam rack's too", JSON.stringify(ids.sort()) === JSON.stringify(["steam", "thermowells", "twworked"]), JSON.stringify(ids)); }
     await p.click('.home .chips button[data-chip="Vessels"]'); await p.waitForTimeout(150);
     { const ids = await p.$$eval(".home .tile[data-ex]", els => els.map(e => e.dataset.ex)); check("the Vessels chip shows the vessel examples", JSON.stringify(ids.sort()) === JSON.stringify(["drum", "separator"]), JSON.stringify(ids)); }
     await p.fill(".home .exsearch", "drum"); await p.waitForTimeout(100);
@@ -981,6 +983,34 @@ const shots = process.env.SHOTS;
     check("Tell Me finds Add a thermowell", ((await p.textContent(".pal .pl")) ?? "").includes("Add a thermowell"));
     await p.keyboard.press("Escape");
     await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
+
+  // 0.7.17: the thermowell's full check.
+  { await open("twworked"); await p.waitForTimeout(400);
+    check("the worked thermowells open on Instruments with both wells, both passing", !!(await p.$(".ipage")) && (await p.$$(".ipage .ctabs button")).length === 2 && (await p.$$(".ipage .ctabs .pass")).length === 2);
+    check("a file opened shows its first well, not the last file's choice", ((await p.textContent(".ipage .ctabs button.on")) ?? "").includes("TW-S"));
+    const rows = async () => Object.fromEntries(await p.$$eval(".twres tr", trs => trs.map(t => [t.children[0]?.textContent, [...t.children].slice(1).map(c => c.textContent)])));
+    { const r = await rows();
+      check("TW-S: St from the Reynolds number, the welded mounting factor, f_n with it", r["Strouhal number"]?.[0] === "0.22" && /from the Reynolds/.test(r["Strouhal number"]?.[1] ?? "") && /H_c 0\.7746/.test(r["Natural frequency, beam model (with shear)"]?.[1] ?? "") && r["Natural frequency f_n"]?.[0] === "2121 Hz", JSON.stringify([r["Strouhal number"], r["Natural frequency, beam model (with shear)"], r["Natural frequency f_n"]]));
+      check("TW-S: the cyclic stress with K_t 2.2 against the fatigue limit E/E_ref S_f", /K_t 2\.2 at the root/.test(r["Cyclic stress K_t √(Sd² + Sl²)"]?.[1] ?? "") && /fatigue limit 19\.41 MPa/.test(r["Cyclic stress K_t √(Sd² + Sl²)"]?.[1] ?? ""), JSON.stringify(r["Cyclic stress K_t √(Sd² + Sl²)"]));
+      check("TW-S: the steady von Mises stress against 1.5 S, and the pressure ratings", /1\.5 S 204\.8 MPa/.test(r["Steady von Mises stress with the pressure"]?.[1] ?? "") && r["Pressure rating (shank · tip)"]?.[0] === "647.4 bar", JSON.stringify([r["Steady von Mises stress with the pressure"], r["Pressure rating (shank · tip)"]]));
+      check("TW-S: the in-line resonance velocity is shown", !!r["In-line resonance velocity (2 f_s = f_n)"]?.[0]?.includes("m/s")); }
+    check("the graph shows f_s over velocity against f_n and the limit", !!(await p.$("svg.twgraph path.fsline")) && ((await p.textContent("svg.twgraph")) ?? "").includes("0.4 f_n"));
+    await p.click('.ipage .ctabs button:has-text("TW-W")'); await p.waitForTimeout(250);
+    { const r = await rows();
+      check("TW-W: stepped and threaded: K_t 2.3 at the root and the step's own", /K_t 2\.3 at the root, 1\.23 at the step/.test(r["Cyclic stress K_t √(Sd² + Sl²)"]?.[1] ?? "") && /H_c 0\.8948/.test(r["Natural frequency, beam model (with shear)"]?.[1] ?? ""), JSON.stringify(r["Cyclic stress K_t √(Sd² + Sl²)"])); }
+    check("the inputs show the mounting, the fillet at the step and the tip's thickness", (await p.inputValue(".ipage select.twmount")) === "threaded" && !!(await p.$('.ipage .iprow:has(label:text-is("Fillet radius at the step"))')) && !!(await p.$('.ipage .iprow:has(label:text-is("Tip thickness (0 = not checked)"))')));
+    await p.selectOption(".ipage select.twmount", "welded"); await p.waitForTimeout(250);
+    check("a welded root asks for its fillet", (await lastOp())?.SetThermowells?.list?.[1]?.mount === "welded" && !!(await p.$('.ipage .iprow:has(label:text-is("Fillet radius at the root"))')));
+    await p.selectOption(".ipage select.twst", "fixed"); await p.waitForTimeout(250);
+    check("a fixed Strouhal number shows its field", (await lastOp())?.SetThermowells?.list?.[1]?.st_auto === false && !!(await p.$('.ipage .iprow:has(label:text-is("Strouhal number St"))')));
+    await p.selectOption(".ipage select.twrule", "limit"); await p.waitForTimeout(250);
+    check("your own frequency limit shows its field", (await lastOp())?.SetThermowells?.list?.[1]?.rule === "limit" && !!(await p.$('.ipage .iprow:has(label:text-is("Limit on f_s / f_n"))')));
+    await open("twworked"); await p.waitForTimeout(300);
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(400);
+    { const t = (await p.textContent(".preport")) ?? ""; check("the report has the full check: the limit, the von Mises stress, the fatigue limit, the pressure rating", t.includes("ASME PTC 19.3 TW") && t.includes("Steady VM") && t.includes("Fatigue limit") && t.includes("P rating") && (await p.$$(".preport .twrep tbody tr")).length === 2); }
+    await p.click('.side button[title="Help"]').catch(() => {}); await p.waitForTimeout(100);
+    check("Help › Verification has the worked thermowells", (fix.verification ?? []).filter(r => r.bench === 51).length >= 20 && (fix.verification ?? []).filter(r => r.bench === 51).every(r => r.pass));
+    await p.click('.side button[title="Route"]').catch(() => {}); await p.waitForTimeout(200); }
 
   // 0.7.16: hinged, gimbal and slip joints.
   { await open("hinged"); await p.waitForTimeout(400);

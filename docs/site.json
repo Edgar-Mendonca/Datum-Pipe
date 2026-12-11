@@ -515,7 +515,7 @@
       "when": "Done",
       "items": [
         "An Instruments workspace, each kind of instrument a module",
-        "Thermowells: wake frequency against a beam model's natural frequency; steady, cyclic and pressure stresses"
+        "Thermowells: wake frequency against a beam model's natural frequency; steady, cyclic and pressure stresses (0.7.17: the full check using the equations of ASME PTC 19.3 TW)"
       ]
     },
     {
@@ -578,6 +578,15 @@
     },
     {
       "v": "0.7.17",
+      "title": "The thermowell's full check",
+      "when": "Done",
+      "items": [
+        "Calculates using the equations of ASME PTC 19.3 TW: Strouhal from Reynolds, mounting factors, stress concentrations, the acceptance rules, pressure ratings",
+        "Shear in the natural frequency; a graph of frequency over velocity; two worked examples in Help › Verification"
+      ]
+    },
+    {
+      "v": "0.7.18",
       "title": "Report builder",
       "when": "Next",
       "items": [

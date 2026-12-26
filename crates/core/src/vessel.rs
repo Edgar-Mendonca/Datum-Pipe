@@ -656,6 +656,9 @@ pub struct VNozzle {
 /// shear stress, against 1.5 S.
 #[derive(Clone, Debug, Serialize)]
 pub struct LinkCheck {
+    /// The vessel's place in the model's list (0.7.22: results were matched by name, so two
+    /// vessels with one name mixed theirs).
+    pub index: usize,
     pub vessel: String,
     pub nozzle: String,
     pub case: String,
@@ -670,7 +673,7 @@ pub struct LinkCheck {
 pub fn link_checks(m: &crate::model::Model, cases: &[crate::solve::CaseResult]) -> Vec<LinkCheck> {
     let mut out = vec![];
     let pi = std::f64::consts::PI;
-    for v in &m.vessels {
+    for (index, v) in m.vessels.iter().enumerate() {
         for z in v.nozzles.iter().filter(|z| z.link != 0) {
             let tn = if z.pipe { z.t * 0.875 } else { z.t } - v.corrosion;
             let d_in = z.od - 2.0 * z.t + 2.0 * v.corrosion;
@@ -685,7 +688,7 @@ pub fn link_checks(m: &crate::model::Model, cases: &[crate::solve::CaseResult]) 
                 let stress = (sl * sl + 4.0 * st * st).sqrt();
                 let allow = 1.5 * v.s;
                 let ratio = stress / allow;
-                out.push(LinkCheck { vessel: v.name.clone(), nozzle: z.name.clone(), case: c.name.clone(), local: l, stress, allow, ratio, pass: ratio <= 1.0 + 1e-12 });
+                out.push(LinkCheck { index, vessel: v.name.clone(), nozzle: z.name.clone(), case: c.name.clone(), local: l, stress, allow, ratio, pass: ratio <= 1.0 + 1e-12 });
             }
         }
     }
@@ -966,6 +969,10 @@ impl Vessel {
         for (i, p) in self.parts.iter().enumerate() {
             if !(p.d > 0.0 && fin(p.d) && p.t > 0.0 && fin(p.t) && p.e > 0.0 && p.e <= 1.0 && p.len >= 0.0 && fin(p.len)) {
                 return Err(format!("The part {} of {}: its diameter and thickness must be above 0 and its joint efficiency between 0 and 1.", p.name, self.name));
+            }
+            // 0.7.22: a wall the corrosion and under-tolerance use up gave a negative MAWP.
+            if p.t <= self.corrosion + self.under {
+                return Err(format!("The part {} of {}: its thickness must be more than the corrosion allowance and under-tolerance together.", p.name, self.name));
             }
             let head = !matches!(p.kind, PartKind::Cylinder | PartKind::Cone { .. });
             if head && i != 0 && i != n - 1 {
@@ -1355,7 +1362,10 @@ pub fn check_in(v: &Vessel, site: &crate::model::Settings) -> Result<VesselResul
         }
     }
     let bottom = spans.iter().map(|s| s[0]).fold(f64::INFINITY, f64::min);
-    let head_at = |zlow: f64| if v.vertical { v.liquid * G * (v.level - zlow).max(0.0) } else { v.liquid * G * v.level };
+    // A horizontal vessel's liquid is at most its inside diameter deep (0.7.22: a level above the
+    // top added head that cannot be there).
+    let dmax = v.parts.iter().map(|p| p.d).fold(0.0, f64::max);
+    let head_at = |zlow: f64| if v.vertical { v.liquid * G * (v.level - zlow).max(0.0) } else { v.liquid * G * v.level.min(dmax) };
     // The hydrotest: full of water; the static head at the part's lowest point below the top.
     let top = spans.iter().map(|s| s[1]).fold(f64::NEG_INFINITY, f64::max);
     let height = if v.vertical { top - bottom } else { v.parts.iter().map(|p| p.d).fold(0.0, f64::max) };
@@ -1689,6 +1699,22 @@ mod tests {
         v.parts.truncate(1);
         let alone = check(&v).unwrap();
         assert!(close(alone.external[0].length, 4.0, 1e-9) && alone.external[0].elastic.is_finite(), "{}", alone.external[0].length);
+    }
+
+    #[test]
+    fn a_wall_used_up_by_corrosion_and_a_drum_filled_past_its_top() {
+        // 0.7.22: a wall no thicker than its corrosion and under-tolerance is refused (it gave a
+        // negative MAWP), and a horizontal drum's liquid head stops at its diameter.
+        let mut v = Vessel { corrosion: 0.003, under: 0.001, ..Default::default() };
+        v.parts[1].t = 0.004;
+        assert!(check(&v).unwrap_err().contains("more than the corrosion"));
+        let m = crate::examples::get("drum").unwrap();
+        let mut d = m.vessels[0].clone();
+        let dia = d.parts.iter().map(|p| p.d).fold(0.0, f64::max);
+        d.liquid = 1000.0;
+        d.level = 5.0 * dia;
+        let r = check(&d).unwrap();
+        assert!(r.parts.iter().all(|p| p.static_head <= 1000.0 * G * dia * (1.0 + 1e-12)), "{:?}", r.parts.iter().map(|p| p.static_head).collect::<Vec<_>>());
     }
 
     #[test]

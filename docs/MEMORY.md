@@ -98,6 +98,8 @@ Units: the engine and the file use SI base units (m, kg, N, Pa, K). The engine's
 
 | Version | Decision | Why |
 | --- | --- | --- |
+| 0.7.22 | Vessel part edits go through `setParts(parts, to)` in vessel.tsx, re-indexing `nozzle.part` (a removed part's nozzles are removed, with a toast); `LinkCheck.index` matches piping loads to vessels | Nozzles held list positions; results were matched by name |
+| 0.7.22 | Thermowell damping must be > 0 (repair sets 0.0005 with a note); a new unit-table quantity `inertia` (mm⁴ / in⁴) | Infinite results with no reason; ring I was shown in m⁴ in both unit systems |
 | 0.7.21 | PCF elbows: R = min(tangents) / tan(θ/2); sizes by `size_of` (nominal within 3 %, else an OD within 1 %, else nearest within 15 %, each guess warned); over 24" the OD is the size with a 3/8" wall; dangling ends within 6 mm joined with a warning | Files round tangents and bores; silent wrong sizes and unbuildable models were the audit's C5 and M7 |
 | 0.7.21 | The 3D view sets near/far from the camera distance on every draw; selection is an overlay (no rebuild); labels decluttered per settle (nearest first, not through pipe), no 400-node cut | Large models clipped when zoomed, rebuilt on every click (~1 s), and showed no labels |
 | 0.7.20 | Commands that read the model call `commit()` (blur the focused field, then wait for every edit in flight, `settled()`); inputs that may be focused during an update use `In`, which rewrites only a changed value | A field commits on blur, so Ctrl+S, F5 and row clicks came first; Solid rewrote inputs on every model update |
@@ -310,8 +312,8 @@ Each stage is reached through small 0.x.y steps; the next minor version (0.2.0, 
 | 0.7.19 | Trust the results: the first fixes from the audit (friction contacts, stale results, coincident nodes, combinations in local axes, symbol sizes, report pages, vessel external length, thermowell density, cold spring by a bend) | ✅ |
 | 0.7.20 | Edit without losing work (audit M4–M6, M8–M14, N7–N14) | ✅ |
 | 0.7.21 | Import and the 3D view (audit C5, M7, M15, M16, N1, N3–N6, N15) | ✅ |
-| 0.7.22 → | Modules and outputs (audit M17–M19, N16–N19) | ⬜ |
-| 0.7.23 | Report builder; then the 0.8.0 milestone | ⬜ |
+| 0.7.22 | Modules and outputs (audit M17–M19, N16–N19): every audit finding fixed | ✅ |
+| 0.7.23 → | Report builder; then the 0.8.0 milestone | ⬜ |
 | Later | STEP export through Datum Mesh's geometry engine (SolidCraft, MIT/Apache) | ⬜ |
 | 1.0 | Validation report, user guide, signed installer | ⬜ |
 
@@ -642,6 +644,8 @@ Order when it starts: 1, 2, 3, 7 first (useful with outside layout tools too); 4
 - **0.7.20 built (2026-12-26).** Audit fixes, engine side: `doc.rs` `remap_nodes` (nodes, supports, nozzles, loads, reliefs, thermowells, harmonic) used by Renumber (checked arithmetic) and table renames; `finish` unlinks wells and vessel links; Split keeps a rigid part rigid on both sides (mass by `at`) and refuses bellows and reducers; a nozzle added on a nozzle node keeps its id; Duplicate mirrors springs, rotational springs, hinge pins and copies loads (moments mirrored the other way); Doc state numbers. `model.rs`: BOM stripped, elements without from/to left out, supports mended (gap, μ, k, disp) and dropped alone when their kind is damaged. `main.rs`: `write_whole`, `leave()`, `mark_saved`/`mark_unsaved`. Window (helper worktree, cherry-picked): `commit()`/`settled()`/`In`, keyed Inspector panels, Manager forms per id, paste split per tab, `parseQ` feet-inches, refused values restored, cell blur before scroll, ft in the Inspector (US), conditions take units, `newFrom` reset, recovery through `loadOut`. Tests: `doc::keep` (7), `write_whole`, 30 window checks (22 fail on the old window).
 
 - **0.7.21 built (2026-12-26).** `import.rs`: `size_of`, `od_of`, `support_kind` (whole words; springs → `Hanger`), units in metres, elbow radius from the shorter tangent, cross `BRANCH2-POINT`, coincident parts merged (rigid, weights added), dangling ends joined within 6 mm, splits in place (file order), sizes to 48". `geom.rs`: a reducing tee run takes the larger pipe at the tee. `model.rs` `check`: one bend a node (`bends_at`). `solve.rs` `analyze`: `Geom::build` before hanger sizing. Window (helper worktree, cherry-picked; run.cjs merged by hand, the 3D block before the 0.7.20 block whose recovery check reloads): near/far per draw, selection overlay (`selTris`), tree rows made per model, picking by first hit with node tolerance, labels decluttered every 120 ms; test hooks `.v3d.__v3d` and dataset `near`, `sel`, `selTris`, `labels`, `builds`. Tests: 4 import, 1 geom, 1 worked (each fails on the old code); 3D checks; perf.cjs adds a table selection under 160 ms and a 3D click under 220 ms.
+
+- **0.7.22 built (2026-12-26).** The last audit fixes: `vessel.rs` (thickness > corrosion + under-tolerance in `check_data`, horizontal head capped at the largest diameter, `LinkCheck.index`), `thermowell.rs` (damping > 0, scope note when H_c ≤ 0), `model.rs` repair (damping 0 → 0.0005), `isocad.rs` and `iso.tsx` (`iso_len` rounds to ⅛" before splitting), `units.rs` `inertia`, `bench.rs` (every benchmark up to the last must exist), `vessel.tsx` (`setParts`, labels by rules, links by index, ring I in units), `output.tsx` (plain numbers in CSV), `report.tsx` (no piping code named without piping), Verification text. Tests: vessel, thermowell, iso_len; window checks for the European labels, a shell course added, CSV minus signs. All 47 audit findings are now fixed (0.7.19–0.7.22).
 
 ## 5. Known limits (0.2.0)
 

@@ -79,7 +79,7 @@ export interface SolveStats { equations: number; nonzeros: number; residual: num
 export interface DesignLoad { support: number; node: number; max: Six; max_case: Six; min: Six; min_case: Six; force: number; force_case: number; moment: number; moment_case: number }
 export interface Results { design?: DesignLoad[]; design_cases?: number[]; geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; mass?: V3 }
 export interface Mode { n: number; freq: number; period: number; shape: Six[]; participation: V3; mass_frac: V3 }
-export interface LinkCheck { vessel: string; nozzle: string; case: string; local: Six; stress: number; allow: number; ratio: number; pass: boolean }
+export interface LinkCheck { index: number; vessel: string; nozzle: string; case: string; local: Six; stress: number; allow: number; ratio: number; pass: boolean }
 export interface Check { bench: number; name: string; quantity: string; q: string; reference: number; result: number; error: number; tolerance: number; source: string; pass: boolean }
 export interface Example { id: string; name: string; what: string }
 export interface Size { nps: string; od: number; schedules: [string, number][] }

@@ -254,6 +254,10 @@ impl Thermowell {
         if !(self.length > 0.0 && self.root > 0.0 && self.tip > 0.0 && self.e > 0.0 && self.rho_m > 0.0 && self.st > 0.0 && self.limit > 0.0 && self.visc > 0.0 && self.fe > 0.0) {
             return Err(format!("The thermowell {} needs a length, its diameters, the material's modulus and density, a viscosity, a Strouhal number, a frequency limit and an environment factor above 0.", self.name));
         }
+        // 0.7.22: no damping gave infinite stresses at resonance, and an unexplained fail.
+        if self.damping <= 0.0 {
+            return Err(format!("The thermowell {} needs a damping ratio above 0 (0.0005 is typical).", self.name));
+        }
         if self.bore >= self.tip.min(self.root) {
             return Err(format!("The thermowell {}'s bore must be smaller than its outside diameters.", self.name));
         }
@@ -481,6 +485,11 @@ pub fn dyn_factor(r: f64, zeta: f64) -> f64 {
 fn scope(w: &Thermowell) -> Vec<String> {
     let mut s = vec![];
     let mm = |v: f64| format!("{:.1} mm", v * 1e3);
+    // 0.7.22: a threaded well shorter than 0.9 of its root diameter has no mounting factor (it is 0 or
+    // less), so its frequency cannot be worked out.
+    if w.hc() <= 0.0 {
+        s.push(format!("A threaded well this short ({} long, {} at the root) is outside the mounting factor's equation: its natural frequency cannot be worked out.", mm(w.length), mm(w.root)));
+    }
     let (a, b, d, l) = (w.root, w.tip, w.bore, w.length);
     if l < 0.0635 {
         s.push(format!("The length {} is below 63.5 mm.", mm(l)));
@@ -653,6 +662,21 @@ pub fn check_all(m: &crate::model::Model) -> Vec<ThermowellCheck> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_damping_is_refused_and_a_stub_threaded_well_is_explained() {
+        // 0.7.22: both gave an infinite ratio and a fail with no reason.
+        let w = Thermowell { damping: 0.0, ..Default::default() };
+        assert!(w.check_data().unwrap_err().contains("damping"));
+        let stub = Thermowell { mount: Mount::Threaded, length: 0.02, root: 0.025, tip: 0.02, bore: 0.0066, ..Default::default() };
+        assert!(stub.hc() <= 0.0);
+        assert!(check(&stub).scope.iter().any(|s| s.contains("mounting factor")), "{:?}", check(&stub).scope);
+        // A file without damping opens with the typical value.
+        let mut m = crate::examples::get("thermowells").unwrap();
+        m.thermowells[0].damping = 0.0;
+        let (m2, warn) = crate::model::from_json(&crate::model::to_json(&m)).unwrap();
+        assert!(m2.thermowells.len() == m.thermowells.len() && m2.thermowells[0].damping == 0.0005 && warn.iter().any(|w| w.contains("damping")));
+    }
 
     #[test]
     fn a_well_on_a_line_with_no_contents_density_keeps_its_own() {

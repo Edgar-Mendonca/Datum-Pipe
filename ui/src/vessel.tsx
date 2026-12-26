@@ -85,16 +85,16 @@ export const VesselDrawing = (p: { v: Vessel; r: VesselResult; w?: number; h?: n
 };
 
 /** The results tables of one vessel (also used in the report). */
-export const VesselTables = (p: { v: Vessel; r: VesselResult }) => (
+export const VesselTables = (p: { v: Vessel; r: VesselResult; k: number }) => (
   <>
     <div class="vsum">
       <div><small>MAWP at the top, hot and corroded</small><b>{v4("press", p.r.mawp)} {unit("press")}</b><small class="muted">{p.r.governs !== null ? `set by ${p.r.parts[p.r.governs].name}` : ""}</small></div>
       <div><small>MAP, new and cold</small><b>{v4("press", p.r.map)} {unit("press")}</b></div>
-      <div><small>Hydrotest pressure at the top</small><b>{v4("press", p.r.test)} {unit("press")}</b><small class="muted">1.3 × MAWP × S cold / S hot</small></div>
+      <div><small>Hydrotest pressure at the top</small><b>{v4("press", p.r.test)} {unit("press")}</b><small class="muted">{p.v.rules === "en13445" ? "the larger of 1.25 × MAWP × S cold / S hot and 1.43 × MAWP" : "1.3 × MAWP × S cold / S hot"}</small></div>
       <div><small>Volume</small><b>{v4("vol", p.r.volume)} {unit("vol")}</b></div>
       <div><small>Weight empty · operating · full of water</small><b>{v4("mass", p.r.empty)} · {v4("mass", p.r.operating)} · {v4("mass", p.r.test_weight)} {unit("mass")}</b></div>
     </div>
-    <table class="tbl rtable"><thead><tr><th>Part</th><th class="r">Design P {unit("press")}</th><th class="r">Static head</th><th class="r">t for pressure {unit("len")}</th><th class="r">t + corrosion</th><th class="r">Nominal</th><th class="r">MAWP</th><th class="r">MAWP at top</th><th class="r">MAP</th><th class="r">Test stress {unit("stress")}</th><th class="r">0.9 Sy</th><th>Result</th></tr></thead><tbody>
+    <table class="tbl rtable"><thead><tr><th>Part</th><th class="r">Design P {unit("press")}</th><th class="r">Static head</th><th class="r">t for pressure {unit("len")}</th><th class="r">t + corrosion</th><th class="r">Nominal</th><th class="r">MAWP</th><th class="r">MAWP at top</th><th class="r">MAP</th><th class="r">Test stress {unit("stress")}</th><th class="r">{p.v.rules === "en13445" ? "Sy / 1.05" : "0.9 Sy"}</th><th>Result</th></tr></thead><tbody>
       <For each={p.r.parts}>{x => <tr><td title={x.formula}>{x.name}</td><td class="r">{v4("press", x.p)}</td><td class="r">{v4("press", x.static_head)}</td><td class="r">{v4("len", x.t_req)}</td><td class="r">{v4("len", x.t_min)}</td><td class="r">{v4("len", x.t_nom)}</td><td class="r">{v4("press", x.mawp)}</td><td class="r">{v4("press", x.mawp_top)}</td><td class="r">{v4("press", x.map)}</td><td class="r">{v4("stress", x.test_stress)}</td><td class="r">{p.v.sy > 0 ? v4("stress", x.test_allow) : "—"}</td><td><Badge pass={x.pass} /></td></tr>}</For>
     </tbody></table>
     <Show when={(p.r.nozzles ?? []).length}>
@@ -108,7 +108,7 @@ export const VesselTables = (p: { v: Vessel; r: VesselResult }) => (
       <h4>External pressure ({v4("press", p.v.pe ?? 0)} {unit("press")})</h4>
       <table class="tbl rtable"><thead><tr><th>Part</th><th class="r">Design length / radius {unit("coord")}</th><th class="r">t {unit("len")}</th><th class="r">Elastic collapse {unit("press")}</th><th class="r">Yield limit</th><th class="r">Allowable</th><th class="r">Ratio</th><th>Result</th></tr></thead><tbody>
         <For each={p.r.external}>{x => <tr><td>{x.name}</td><td class="r">{v4("coord", x.length)}</td><td class="r">{v4("len", x.t)}</td><td class="r">{v4("press", x.elastic)}</td><td class="r">{v4("press", x.yield_p)}</td><td class="r">{v4("press", x.allow)}</td><td class="r">{num(x.ratio, 3)}</td><td><Badge pass={x.pass} /></td></tr>}</For>
-        <Show when={p.r.rings}>{_ => { const g = p.r.rings!; return <tr><td>Stiffening rings: moment of inertia needed / given (m⁴)</td><td colSpan={4} /><td class="r">{g.value.toExponential(3)} / {g.allow.toExponential(3)}</td><td class="r">{num(g.ratio, 3)}</td><td><Badge pass={g.pass} /></td></tr>; }}</Show>
+        <Show when={p.r.rings}>{_ => { const g = p.r.rings!; return <tr><td>Stiffening rings: moment of inertia needed / given ({unit("inertia")})</td><td colSpan={4} /><td class="r">{v4("inertia", g.value)} / {v4("inertia", g.allow)}</td><td class="r">{num(g.ratio, 3)}</td><td><Badge pass={g.pass} /></td></tr>; }}</Show>
       </tbody></table>
       <p class="muted small">Classical shell buckling: a cylinder between stiffeners collapses at 2.42 E (t/D)^2.5 / ((1 − ν²)^0.75 (L/D − 0.45 √(t/D))) (never below the long-tube 2E/(1 − ν²)(t/D)³), L the shell between the heads plus a third of each head's depth, or the ring spacing; heads as spheres of their crown radius (0.9 D for 2:1), 0.1875 E (t/R)² with a knockdown for imperfections; each capped by yield and divided by the design factor ({num(p.v.ext_fs ?? 3, 3)}). A ring needs I ≥ factor × pe R³ Ls / (3 E).</p>
     </Show>
@@ -119,10 +119,10 @@ export const VesselTables = (p: { v: Vessel; r: VesselResult }) => (
       </tbody></table>
       <p class="muted small">The bolted flange method: the gasket's effective width b and diameter G, the operating bolt load Wm1 = H + Hp (pressure end force and gasket compression m P) and the seating load Wm2 = π b G y; the bolts must give the larger area. A ring flange's tangential stress Y Mo / (t² B) from the moments of the end force, the face force and the gasket load about the bolt circle; a blind cover's thickness G √(0.3 P/S + 1.9 W hG/(S G³)). The gasket factors m and y and the allowables are your inputs.</p>
     </Show>
-    <Show when={(results()?.vessel_links ?? []).some(x => x.vessel === p.v.name)}>
+    <Show when={(results()?.vessel_links ?? []).some(x => x.index === p.k)}>
       <h4>Piping loads on the nozzles{stale() ? " (the model changed: analyze again)" : ""}</h4>
       <table class="tbl rtable"><thead><tr><th>Nozzle</th><th>Case</th><th class="r">Axial {unit("force")}</th><th class="r">Torsion {unit("moment")}</th><th class="r">Bending</th><th class="r">Neck stress {unit("stress")}</th><th class="r">1.5 S</th><th class="r">Ratio</th><th>Result</th></tr></thead><tbody>
-        <For each={(results()?.vessel_links ?? []).filter(x => x.vessel === p.v.name)}>{x => <tr><td>{x.nozzle}</td><td>{x.case}</td><td class="r">{v4("force", x.local[0])}</td><td class="r">{v4("moment", x.local[3])}</td><td class="r">{v4("moment", Math.hypot(x.local[4], x.local[5]))}</td><td class="r">{v4("stress", x.stress)}</td><td class="r">{v4("stress", x.allow)}</td><td class="r">{num(x.ratio, 3)}</td><td><Badge pass={x.pass} /></td></tr>}</For>
+        <For each={(results()?.vessel_links ?? []).filter(x => x.index === p.k)}>{x => <tr><td>{x.nozzle}</td><td>{x.case}</td><td class="r">{v4("force", x.local[0])}</td><td class="r">{v4("moment", x.local[3])}</td><td class="r">{v4("moment", Math.hypot(x.local[4], x.local[5]))}</td><td class="r">{v4("stress", x.stress)}</td><td class="r">{v4("stress", x.allow)}</td><td class="r">{num(x.ratio, 3)}</td><td><Badge pass={x.pass} /></td></tr>}</For>
       </tbody></table>
       <p class="muted small">From the piping analysis: the loads at the linked nozzle points, on the neck's corroded section (pressure P d/4t, axial force, bending and torsion by the maximum shear stress) against 1.5 S. The local stresses in the vessel wall are for the vessel engineer: the loads above in the nozzle's axes are what they need.</p>
     </Show>
@@ -159,7 +159,18 @@ export const VesselTables = (p: { v: Vessel; r: VesselResult }) => (
 
 const PartsTable = (p: { i: number; v: Vessel }) => {
   const put = (j: number, x: Partial<VPart>) => putV(p.i, { parts: p.v.parts.map((q, k) => k === j ? ({ ...q, ...x } as VPart) : q) });
-  const move = (j: number, d: number) => { const a = [...p.v.parts]; const k = j + d; if (k < 0 || k >= a.length) return; [a[j], a[k]] = [a[k], a[j]]; putV(p.i, { parts: a }); };
+  /** New parts, with each nozzle kept on its own part (0.7.22: nozzles hold their part's place in
+   *  the list, so adding, removing or moving a part moved them to another). `to[k]`: where old part
+   *  k went, or −1 when it was removed (its nozzles go with it, said in a note). */
+  const setParts = (parts: VPart[], to: number[]) => {
+    const zs = p.v.nozzles ?? [];
+    const gone = zs.filter(z => to[z.part] < 0);
+    const nozzles = zs.filter(z => to[z.part] >= 0).map(z => ({ ...z, part: to[z.part] }));
+    putV(p.i, { parts, nozzles });
+    if (gone.length) toast(`The nozzle${gone.length > 1 ? "s" : ""} ${gone.map(z => z.name).join(", ")} on that part ${gone.length > 1 ? "were" : "was"} removed with it.`);
+  };
+  const ids = () => p.v.parts.map((_, k) => k);
+  const move = (j: number, d: number) => { const a = [...p.v.parts]; const k = j + d; if (k < 0 || k >= a.length) return; [a[j], a[k]] = [a[k], a[j]]; const to = ids(); to[j] = k; to[k] = j; setParts(a, to); };
   // A new shell course or cone goes before the far head (or at the end), at the diameter it meets.
   const add = (kind: string) => {
     const parts = [...p.v.parts];
@@ -168,8 +179,9 @@ const PartsTable = (p: { i: number; v: Vessel }) => {
     const ref = lastHead ? parts[parts.length - 2] ?? parts[parts.length - 1] : parts[parts.length - 1];
     const d = ref ? (ref.kind === "cone" ? ref.d_end : ref.d) : 1.5;
     const np = kindOf({ name: kind === "cone" ? "Cone" : `Shell ${parts.filter(isShell).length + 1}`, d, len: 2, t: ref?.t ?? 0.012, e: 1, kind: "cylinder" }, kind);
-    parts.splice(lastHead ? parts.length - 1 : parts.length, 0, np);
-    putV(p.i, { parts });
+    const at = lastHead ? parts.length - 1 : parts.length;
+    parts.splice(at, 0, np);
+    setParts(parts, ids().map(k => k >= at ? k + 1 : k));
   };
   return (
     <>
@@ -182,7 +194,7 @@ const PartsTable = (p: { i: number; v: Vessel }) => {
           <td>{cell("len", q.t, t => t > 0 ? put(j(), { t }) : toast("The thickness must be above 0."), 60)}</td>
           <td><input class="mono" style={{ width: "46px" }} value={q.e} onChange={e => { const x = +e.currentTarget.value; if (x > 0 && x <= 1) put(j(), { e: x }); else { e.currentTarget.value = String(q.e); toast("The joint efficiency is between 0 and 1."); } }} /></td>
           <td class="small">{q.kind === "torispherical" ? <span class="inline">L/D <input class="mono" style={{ width: "42px" }} value={(q as any).crown} onChange={e => put(j(), { crown: +e.currentTarget.value } as any)} /> r/D <input class="mono" style={{ width: "42px" }} value={(q as any).knuckle} onChange={e => put(j(), { knuckle: +e.currentTarget.value } as any)} /></span> : q.kind === "cone" ? <span class="inline">end D {cell("len", (q as any).d_end, d_end => put(j(), { d_end } as any), 64)}</span> : ""}</td>
-          <td class="nowrap"><button class="x" title="Move down" onClick={() => move(j(), -1)}>↑</button><button class="x" title="Move up" onClick={() => move(j(), 1)}>↓</button><button class="x" title="Remove this part" onClick={() => putV(p.i, { parts: p.v.parts.filter((_, k) => k !== j()) })}>×</button></td>
+          <td class="nowrap"><button class="x" title="Move down" onClick={() => move(j(), -1)}>↑</button><button class="x" title="Move up" onClick={() => move(j(), 1)}>↓</button><button class="x" title="Remove this part" onClick={() => { const j0 = j(); setParts(p.v.parts.filter((_, k) => k !== j0), ids().map(k => k === j0 ? -1 : k > j0 ? k - 1 : k)); }}>×</button></td>
         </tr>}</For>
       </tbody></table>
       <p class="ibtns"><button class="btn sm" onClick={() => add("cylinder")}>Add a shell course</button><button class="btn sm" onClick={() => add("cone")}>Add a cone</button></p>
@@ -281,7 +293,7 @@ export const VesselPage = () => {
             <NozzlesTable i={i()} v={v()!} />
             <h4>External pressure</h4>
             <div class="two"><F l="External design pressure (0 = none)" q="press" v={v()!.pe ?? 0} set={pe => pe >= 0 && putV(i(), { pe })} /><div class="iprow"><label>Design factor on collapse</label><input class="mono" value={v()!.ext_fs ?? 3} onChange={e => { const x = +e.currentTarget.value; if (x >= 1) putV(i(), { ext_fs: x }); else toast("The factor is 1 or more."); }} /></div></div>
-            <div class="two"><F l="Stiffening ring spacing (0 = none)" q="coord" v={v()!.ring_spacing ?? 0} set={ring_spacing => ring_spacing >= 0 && putV(i(), { ring_spacing })} /><div class="iprow"><label>Ring moment of inertia (m⁴)</label><input class="mono" value={v()!.ring_i ?? 0} onChange={e => { const x = +e.currentTarget.value; if (x >= 0) putV(i(), { ring_i: x }); }} /></div></div>
+            <div class="two"><F l="Stiffening ring spacing (0 = none)" q="coord" v={v()!.ring_spacing ?? 0} set={ring_spacing => ring_spacing >= 0 && putV(i(), { ring_spacing })} /><F l="Ring moment of inertia" q="inertia" v={v()!.ring_i ?? 0} set={ring_i => ring_i >= 0 && putV(i(), { ring_i })} /></div>
             <p class="muted small">Full vacuum is 1.013 bar outside. The elastic modulus is under Wind, seismic and skirt (vertical vessels) and 195 GPa by default.</p>
             <h4>Bolted flanges and covers</h4>
             <FlangesTable i={i()} v={v()!} />
@@ -343,7 +355,7 @@ export const VesselPage = () => {
         <Show when={chk()?.result}>{_ => <div class="vres">
           <h4>Results</h4>
           <Show when={chk()!.result!.warnings.length}><p class="warnline">{chk()!.result!.warnings.join(" ")}</p></Show>
-          <div class="vtables"><VesselTables v={v()!} r={chk()!.result!} /></div>
+          <div class="vtables"><VesselTables v={v()!} r={chk()!.result!} k={i()} /></div>
         </div>}</Show>
       </Show>
     </div>
@@ -355,5 +367,5 @@ export const vesselReport = (): (() => JSX.Element)[] => (model()?.vessels ?? []
   const c = vchecks()[k];
   return <div><h3>Vessel {x.name}</h3>
     <p class="muted small">{x.vertical ? "Vertical" : "Horizontal"}{x.rules === "en13445" ? "; European rules (EN 13445-3) for shells, spheres and cones" : ""}; design {v4("press", x.p)} {unit("press")} at {v4("temp", x.temp)} {unit("temp")}; S hot {v4("stress", x.s)}, cold {v4("stress", x.s_cold)} {unit("stress")}; corrosion {v4("len", x.corrosion)} {unit("len")}; liquid {v4("density", x.liquid)} {unit("density")} to {v4("coord", x.level)} {unit("coord")}.</p>
-    <Show when={c?.result} fallback={<p class="warnline">{c?.error}</p>}><div class="vtop"><VesselDrawing v={x} r={c!.result!} w={220} h={300} /><div class="vtables"><VesselTables v={x} r={c!.result!} /></div></div></Show></div>;
+    <Show when={c?.result} fallback={<p class="warnline">{c?.error}</p>}><div class="vtop"><VesselDrawing v={x} r={c!.result!} w={220} h={300} /><div class="vtables"><VesselTables v={x} r={c!.result!} k={k} /></div></div></Show></div>;
 });

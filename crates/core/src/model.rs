@@ -1584,6 +1584,13 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
     // Three to nine operating cases shown (the window also shows every case that is used).
     m.settings.n_ope = m.settings.n_ope.clamp(3, N_OPE as u8);
     let nt = m.thermowells.len();
+    // A file from before 0.7.22 may have no damping: it gets the typical value, with a note.
+    for w in &mut m.thermowells {
+        if w.damping == 0.0 {
+            w.damping = 0.0005;
+            warn.push(format!("The thermowell {} had no damping ratio: 0.0005 is used.", w.name));
+        }
+    }
     m.thermowells.retain(|w| w.check_data().is_ok());
     if m.thermowells.len() < nt {
         warn.push("Thermowells with damaged values were left out.".into());

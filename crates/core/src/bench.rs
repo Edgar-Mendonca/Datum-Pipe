@@ -1545,7 +1545,10 @@ mod tests {
         let rows = super::run();
         let bad: Vec<String> = rows.iter().filter(|r| !r.pass).map(|r| format!("{} {} {}: {:e} vs {:e} ({:e})", r.bench, r.name, r.quantity, r.result, r.reference, r.error)).collect();
         assert!(bad.is_empty(), "{}", bad.join("\n"));
-        for b in 1..=40 {
+        // Every benchmark is there (0.7.22: only 1–40 were checked, so a later one could go missing).
+        let last = rows.iter().map(|r| r.bench).max().unwrap_or(0);
+        assert!(last >= 51, "the last benchmark is {last}");
+        for b in 1..=last {
             assert!(rows.iter().any(|r| r.bench == b), "benchmark {b} is missing");
         }
     }

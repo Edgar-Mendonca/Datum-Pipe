@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.22 — 2026-12-26
+
+Modules and outputs: the last release of fixes from the audit. All 47 of its findings are now fixed.
+
+**Vessel nozzles stay on their part.** A nozzle held its part's place in the list, so adding a shell course moved the gas outlet from the top head onto the new shell, and removing a part shifted or broke the rest. Adding, moving and removing parts now keep every nozzle on its own part; a part's nozzles go with it when it is removed, with a note.
+
+**Vessel checks.** A wall no thicker than its corrosion allowance and under-tolerance is refused (it gave a negative MAWP). A horizontal drum's liquid head stops at its diameter. With the European rules the tables give their own test basis (1.25 and 1.43 × MAWP, Sy / 1.05). Piping loads on vessel nozzles are matched to their vessel by its place, not its name, so two vessels with one name no longer mix their results. Ring moments of inertia are in mm⁴ or in⁴.
+
+**Spreadsheets.** The output file writes numbers with a plain minus sign and exponent, so a spreadsheet reads them as numbers (−12.5 opened as text).
+
+**Feet and inches on the isometric.** Lengths are rounded to ⅛" before they are split into feet and inches, so 4'-0" is no longer written 3'-12", on the sheet and in the DXF and DWG.
+
+**Thermowells.** A damping ratio of 0 is refused (it gave infinite stresses at resonance); a file without one opens with the typical 0.0005, with a note. A threaded well too short for the mounting factor's equation says so, where it failed with no reason.
+
+**Verification and the report.** Help › Verification checks that every benchmark is there, up to the last, and no longer says the dynamic benchmarks are coming in 0.4. A report of a model with no piping no longer opens by naming a piping code.
+
 ## 0.7.21 — 2026-12-26
 
 Import and the 3D view: the third release of fixes from the audit.

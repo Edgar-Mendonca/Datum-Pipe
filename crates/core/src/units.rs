@@ -307,6 +307,7 @@ pub const QUANTITIES: &[(&str, &str, &str, &str)] = &[
     ("freq", "frequencies", "Hz", "Hz"),
     ("vol", "volumes", "m^3", "ft^3"),
     ("uweight", "soil unit weights", "kN/m^3", "lbf/ft^3"),
+    ("inertia", "second moments of area", "mm^4", "in^4"),
 ];
 
 /// The display table for SI (`us` false) or US units, built from the unit table above.
@@ -353,5 +354,6 @@ mod tests {
         // 1 lb/h, 1 in², 1 ft/s.
         assert!((get("mflow").factor - 0.453_592_37 / 3600.0).abs() < 1e-12 && same(&get("mflow").dim, &MFLOW));
         assert!((get("area").factor - 0.0254 * 0.0254).abs() < 1e-15 && (get("speed").factor - 0.3048).abs() < 1e-12);
+        assert!((get("inertia").factor - 0.0254f64.powi(4)).abs() < 1e-20);
     }
 }

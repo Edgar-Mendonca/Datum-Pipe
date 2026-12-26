@@ -27,9 +27,9 @@ const [iso] = createResource(() => [out(), isoOpts().perSheet] as const, ([o, pe
 /** A length as the drawing writes it: mm in SI, feet and inches (to ⅛") in US. */
 export const isoLen = (m: number) => {
   if (model()?.units !== "US") return `${Math.round(m * 1000)}`;
-  const inch = m / 0.0254, ft = Math.floor(inch / 12 + 1e-9), rest = Math.round((inch - ft * 12) * 8) / 8;
-  const whole = Math.floor(rest), frac = rest - whole;
-  const f8 = Math.round(frac * 8), fr = f8 ? ` ${f8 % 2 ? `${f8}/8` : f8 % 4 ? `${f8 / 2}/4` : "1/2"}` : "";
+  // Rounded to ⅛" first, then split (0.7.22: 4'-0" was written 3'-12").
+  const t8 = Math.round(m / 0.0254 * 8), ft = Math.floor(t8 / 96), rest8 = t8 - ft * 96;
+  const whole = Math.floor(rest8 / 8), f8 = rest8 % 8, fr = f8 ? ` ${f8 % 2 ? `${f8}/8` : f8 % 4 ? `${f8 / 2}/4` : "1/2"}` : "";
   return `${ft}'-${whole}${fr}"`;
 };
 

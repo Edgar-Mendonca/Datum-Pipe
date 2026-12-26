@@ -84,11 +84,11 @@ pub fn iso_len(m: f64, us: bool) -> String {
     if !us {
         return format!("{}", (m * 1000.0).round());
     }
-    let inch = m / 0.0254;
-    let ft = (inch / 12.0 + 1e-9).floor();
-    let rest = ((inch - ft * 12.0) * 8.0).round() / 8.0;
-    let whole = rest.floor();
-    let f8 = ((rest - whole) * 8.0).round() as i64;
+    // Rounded to ⅛" first, then split into feet and inches (0.7.22: rounding the inches after the
+    // feet wrote 4'-0" as 3'-12").
+    let t8 = (m / 0.0254 * 8.0).round() as i64;
+    let (ft, rest8) = (t8.div_euclid(96), t8.rem_euclid(96));
+    let (whole, f8) = (rest8 / 8, rest8 % 8);
     let fr = match f8 {
         0 => String::new(),
         x if x % 2 == 1 => format!(" {x}/8"),
@@ -574,6 +574,9 @@ mod tests {
         assert_eq!(iso_len(0.0254 * 30.5, true), "2'-6 1/2\"");
         assert_eq!(iso_len(0.0254 * 12.125, true), "1'-0 1/8\"");
         assert_eq!(iso_len(0.0254 * 12.75, true), "1'-0 3/4\"");
+        // 0.7.22: never 12 inches (these were 3'-12" and 1'-12").
+        assert_eq!(iso_len(1.219, true), "4'-0\"");
+        assert_eq!(iso_len(0.6095, true), "2'-0\"");
         assert_eq!(num(0.29984, 2), "0.3");
         assert_eq!(num(1.234, 2), "1.2");
         assert_eq!(num(2121.388, 4), "2121");

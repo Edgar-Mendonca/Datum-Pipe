@@ -5,14 +5,15 @@ import { model, openDialog, call, toast, closeDialog } from "./store";
 import { results, stale } from "./rstate";
 import { Dialog } from "./ui";
 import { toU, unit } from "./units";
-import { num } from "./api";
 
 const REPORTS: [string, string][] = [["stress", "Code stresses"], ["disp", "Movements"], ["support", "Support loads"], ["design", "Design support loads (all load cases)"], ["nozzle", "Nozzle loads"]];
 
 /** One CSV cell: quoted when it needs to be, and never read as a formula (a leading = + - @ is
  *  kept as text, FAMILY's formula guard). */
 const cell = (v: string | number): string => {
-  let s = typeof v === "number" ? (Number.isFinite(v) ? num(v, 6) : "") : v;
+  // A number as a spreadsheet reads one: a plain minus sign and exponent (0.7.22: the typographic
+  // minus of the window, −12.5, opened as text).
+  let s = typeof v === "number" ? (Number.isFinite(v) ? String(+v.toPrecision(6)) : "") : v;
   if (typeof v === "string" && /^[=+\-@]/.test(s)) s = "'" + s;
   return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };

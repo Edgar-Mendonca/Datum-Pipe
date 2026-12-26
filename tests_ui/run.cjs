@@ -443,6 +443,19 @@ const shots = process.env.SHOTS;
   check("the vessel offers the European rules, default first", (await p.inputValue("#vrules")) === "default" && ((await p.textContent("#vrules")) ?? "").includes("EN 13445-3"));
   await p.selectOption("#vrules", "en13445"); await p.waitForTimeout(200);
   { const op = await lastOp(); check("choosing the European rules sends them", op?.SetVessels?.list?.[0]?.rules === "en13445", JSON.stringify(op?.SetVessels?.list?.[0]?.rules)); }
+  // 0.7.22: the tables name the European test basis; adding a shell course keeps every nozzle on
+  // its own part (they held the part's place in the list, so the gas outlet moved onto the new shell).
+  { const t = (await p.textContent(".vtables")) ?? "";
+    const heads = await p.$$eval(".vtables th", h => h.map(x => x.textContent));
+    check("with the European rules the tables give their test basis", heads.includes("Sy / 1.05") && !heads.includes("0.9 Sy") && t.includes("1.43 × MAWP"), JSON.stringify(heads.slice(0, 12)));
+    const v0 = fix.models.separator.m.vessels[0], partOf = (v, z) => v.parts[z.part]?.name;
+    await p.click('.vpage button:has-text("Add a shell course")'); await p.waitForTimeout(200);
+    const v1 = (await lastOp())?.SetVessels?.list?.[0];
+    check("adding a shell course keeps each nozzle on its own part", v1 && v1.parts.length === v0.parts.length + 1 && v0.nozzles.every((z, k) => partOf(v1, v1.nozzles[k]) === partOf(v0, z)), JSON.stringify(v1?.nozzles?.map(z => [z.name, partOf(v1, z)])));
+    // The rings' moment of inertia is typed in the unit table's unit (it was m⁴ in SI and US).
+    const ringRow = await p.$('.vpage .iprow:has(label:has-text("Ring moment of inertia"))');
+    check("the ring moment of inertia is in mm⁴", ringRow && ((await ringRow.textContent()) ?? "").includes("mm⁴") && !((await ringRow.textContent()) ?? "").includes("m⁴)"), ringRow ? await ringRow.textContent() : "no row");
+    await p.keyboard.press("Control+z"); await p.waitForTimeout(200); }
   check("every nozzle has a reinforcement row, all passing", (await p.$$(".vtables table:nth-of-type(2) tbody tr")).length === 4 && (await p.$$(".vtables table:nth-of-type(2) .fail")).length === 0);
   check("the nozzles are drawn", (await p.$$(".vdraw g path")).length >= 8);
   check("the nozzle editor lists them with their sizes", (await p.$$(".vleft table:nth-of-type(2) tbody tr")).length === 4);
@@ -660,7 +673,8 @@ const shots = process.env.SHOTS;
   await p.click('.dlg button:has-text("Save as a spreadsheet")'); await p.waitForTimeout(250);
   { const data = await p.evaluate(() => window.__calls.filter(c => c[0] === "save_file").map(c => c[1]).pop());
     const csv = data?.data ?? "";
-    check("the file has the chosen case's stresses and support loads, with units", (data?.name ?? "").endsWith(".csv") && csv.includes("Code stresses") && csv.includes("Stress (MPa)") && csv.includes("EXP1") && !csv.includes("SUS,") && csv.includes("Support loads") && csv.includes("LS-20"), csv.slice(0, 300)); }
+    check("the file has the chosen case's stresses and support loads, with units", (data?.name ?? "").endsWith(".csv") && csv.includes("Code stresses") && csv.includes("Stress (MPa)") && csv.includes("EXP1") && !csv.includes("SUS,") && csv.includes("Support loads") && csv.includes("LS-20"), csv.slice(0, 300));
+    check("… its numbers as a spreadsheet reads them (a plain minus sign)", !csv.includes("−") && /,-\d/.test(csv), (csv.match(/.{0,20}−.{0,10}/) ?? [""])[0]); }
   await p.keyboard.press("Escape"); await p.waitForTimeout(100);
 
   // Found in the real app (0.6.8): an empty model's 3D view was black.

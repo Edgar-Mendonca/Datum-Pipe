@@ -732,6 +732,19 @@ impl Default for Settings {
     }
 }
 
+/// The report builder's choices (0.7.23), kept with the model so its report prints the same next
+/// time: the sections in the order they print (the window's keys; an unknown key is skipped and a
+/// section not listed goes in its usual place), the ones left out, your notes, and the load cases
+/// whose full tables go in (empty: the usual ones).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReportSetup {
+    pub order: Vec<String>,
+    pub off: Vec<String>,
+    pub notes: String,
+    pub cases: Vec<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Model {
@@ -765,6 +778,8 @@ pub struct Model {
     pub jackets: Vec<Jacket>,
     pub loads: Vec<Load>,
     pub cases: Vec<LoadCase>,
+    /// The report builder's choices (0.7.23).
+    pub report: ReportSetup,
     /// The next id for any item.
     pub next: u32,
 }
@@ -794,6 +809,7 @@ impl Default for Model {
             jackets: vec![],
             loads: vec![],
             cases: vec![],
+            report: ReportSetup::default(),
             next: 4,
         }
     }

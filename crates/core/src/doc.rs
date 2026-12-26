@@ -60,6 +60,8 @@ pub enum Op {
     SetVessels { list: Vec<crate::vessel::Vessel> },
     /// Replace the thermowells (0.7.9).
     SetThermowells { list: Vec<crate::thermowell::Thermowell> },
+    /// The report builder's choices (0.7.23).
+    SetReport { report: crate::model::ReportSetup },
     /// Build the recommended load cases again (turns automatic cases on).
     RecommendCases,
     Batch(Vec<Op>),
@@ -191,6 +193,9 @@ fn finish(m: &mut Model) -> Result<(), String> {
     if m.settings.auto_cases {
         crate::cases::rebuild(m);
     }
+    // The report keeps only load cases that are still there.
+    let cs: HashSet<u32> = m.cases.iter().map(|c| c.id).collect();
+    m.report.cases.retain(|id| cs.contains(id));
     m.next = m.next.max(m.max_id() + 1);
     m.check()
 }
@@ -597,6 +602,9 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
         Op::SetVessels { list } => {
             m.vessels = list;
         }
+        Op::SetReport { report } => {
+            m.report = report;
+        }
         Op::SetThermowells { list } => {
             m.thermowells = list;
         }
@@ -901,5 +909,33 @@ mod keep {
         let (m3, warn) = crate::model::from_json(&v.to_string()).expect("opens");
         assert_eq!(m3.elements.len(), m.elements.len() - 1);
         assert!(warn.iter().any(|w| w.contains("no From or To node")));
+    }
+}
+
+/// 0.7.23: the report builder's choices are kept with the model.
+#[cfg(test)]
+mod report_setup {
+    use super::*;
+    use crate::model::ReportSetup;
+
+    #[test]
+    fn the_report_setup_is_saved_undone_and_follows_the_cases() {
+        let mut d = Doc::new(crate::examples::get("steam").unwrap());
+        let ope = d.m.cases.iter().find(|c| c.name == "OPE1").unwrap().id;
+        let r = ReportSetup { order: vec!["notes".into(), "input".into()], off: vec!["modes".into()], notes: "Checked for the 2027 turnaround.".into(), cases: vec![ope, 999_999] };
+        d.apply(Op::SetReport { report: r.clone() }).unwrap();
+        // A case that is not in the model is dropped; the rest is kept as given.
+        assert_eq!(d.m.report.cases, vec![ope]);
+        assert_eq!((d.m.report.order.clone(), d.m.report.off.clone(), d.m.report.notes.clone()), (r.order.clone(), r.off.clone(), r.notes.clone()));
+        let (back, warn) = crate::model::from_json(&crate::model::to_json(&d.m)).unwrap();
+        assert!(warn.is_empty(), "{warn:?}");
+        assert_eq!(back.report, d.m.report);
+        d.undo();
+        assert_eq!(d.m.report, ReportSetup::default());
+        // A file from before 0.7.23 has none, and opens with the usual report.
+        let mut v = serde_json::to_value(crate::examples::get("steam").unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("report");
+        let (old, warn) = crate::model::from_json(&v.to_string()).unwrap();
+        assert!(warn.is_empty() && old.report == ReportSetup::default());
     }
 }

@@ -615,7 +615,7 @@
     {
       "v": "0.7.21",
       "title": "Import and the 3D view",
-      "when": "Next",
+      "when": "Done",
       "items": [
         "Piping component files with rounded elbows and every pipe size; large models quicker to pick and zoom"
       ]

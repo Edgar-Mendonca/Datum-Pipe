@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.21 — 2026-12-26
+
+Import and the 3D view: the third release of fixes from the audit.
+
+**Imported elbows that build.** An elbow's radius was worked out from the mean of its two tangents, so when a file rounded them differently by a tenth of a millimetre, one leg was too short for the bend and the whole model would not build or analyse. It now comes from the shorter tangent. The same fault stopped a skewed bend exported by Datum Pipe from coming back in.
+
+**Every pipe size.** 22" and the sizes from 26" to 48" are read (a 30" header after a 2" branch came in as 2"). A bore written as the outside diameter, or matched to the nearest size, is named in the warnings, and so is one with no size; an inch file's bores are its nominal sizes (½" was missed).
+
+**Supports, parts and gaps.** Support names are read by whole words, so a "STANCHION" or a "BRANCH SHOE" is no longer an anchor; springs and hangers come back as hangers for the analysis to size. Two parts over the same length (a flange and an instrument) are one rigid element with both weights, where the import stopped. Ends up to 6 mm apart are joined, with a warning, where a 1.6 mm gap cut the line in two. Co-ordinates in metres are read as metres; a cross keeps its second branch; pieces split at supports keep the file's order in the table.
+
+**The 3D view on large models.** Zooming in close no longer cuts the pipe away. A click selects in about a third of the time: the selection no longer builds the scene and the model tree again. A click on a support's symbol selects the support (the node always won), and node numbers show on models of any size, the nearest first, without overlapping and not through pipe.
+
+**Clearer checks.** Two bends at one node are refused with a message saying so (the analysis failed with a misleading one). A tee on a reducing run takes its stress intensification from the larger run pipe, whichever comes first in the table. A geometry error is no longer reported as an error in sizing the spring hangers.
+
 ## 0.7.20 — 2026-12-26
 
 Edit without losing work: the second release of fixes from the audit.

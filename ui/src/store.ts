@@ -36,10 +36,26 @@ export type Sel = { kind: "element" | "node" | "support" | "nozzle" | "load"; id
 export const [sel, setSel] = createSignal<Sel | null>(null);
 
 // ---------- editing ----------
-export const act = async (op: object | string, quiet = false): Promise<Out | null> => {
-  try { const o = await invoke<Out>("apply", { op }); setOut(o); note(describeOp(op), "edit"); onEdit(); return o; }
-  catch (e) { if (!quiet) toast(String(e)); return null; }
+/** Edits on their way to the engine (0.7.20: a command that reads the model waits for them). */
+const inflight = new Set<Promise<Out | null>>();
+export const act = (op: object | string, quiet = false): Promise<Out | null> => {
+  const p = (async () => {
+    try { const o = await invoke<Out>("apply", { op }); setOut(o); note(describeOp(op), "edit"); onEdit(); return o; }
+    catch (e) { if (!quiet) toast(String(e)); return null; }
+  })();
+  inflight.add(p); p.finally(() => inflight.delete(p));
+  return p;
 };
+/** Every edit sent so far has been answered. */
+export const settled = async () => { while (inflight.size) await Promise.all([...inflight]); };
+/** 0.7.20: the value being typed is kept before a command reads the model or the selection moves
+ *  (a field sends its edit when it loses the focus: Ctrl+S, F5 or a click on another row came
+ *  first, and the value was lost or went to the next item). Then waits for the edits sent. */
+export const commitField = () => {
+  const a = document.activeElement;
+  if (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement || a instanceof HTMLSelectElement) a.blur();
+};
+export const commit = async () => { commitField(); await settled(); };
 /** What runs after every edit (results go out of date, vessels are checked again). Every hook runs:
  *  a single slot let the results module's second hook replace its first (found in 0.3.1). */
 const edited: (() => void)[] = [];

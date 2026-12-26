@@ -7,7 +7,7 @@ import { setCardOpen } from "./tree";
 import { results, stale, curCase } from "./rstate";
 import { C, SUPPORTS } from "./cmds";
 import { Help } from "./help";
-import { F, T, numIn, numInQ } from "./props";
+import { F, T, In, numIn, numInQ } from "./props";
 import * as P from "./props";
 import * as Tools from "./tools";
 import { toU, fromU, unit, fmt, Q } from "./units";
@@ -18,9 +18,9 @@ export const supName = (k: SupKind) => k.kind === "restraint" ? `Restraint ${dir
 export const dirName = (d: V3) => { const n = Math.hypot(...d); if (n === 0) return ""; const u = d.map(v => v / n); const ax = ["X", "Y", "Z"].findIndex((_, i) => Math.abs(Math.abs(u[i]) - 1) < 1e-9); return ax >= 0 ? `${u[ax] < 0 ? "−" : ""}${"XYZ"[ax]}` : `(${u.map(v => num(v, 3)).join(", ")})`; };
 
 const Sec = (p: { t: string; h?: string; children: JSX.Element }) => <><h4>{p.t}{p.h && <Help k={p.h} />}</h4>{p.children}</>;
-const V3In = (p: { l: string; q: "force" | "moment" | "disp" | "rot" | "ratio"; v: V3; set: (v: V3) => void }) => (
+const V3In = (p: { l: string; q: "force" | "moment" | "coord" | "disp" | "rot" | "ratio"; v: V3; set: (v: V3) => void }) => (
   <div class="iprow"><label>{p.l}<span class="unit">{p.q === "ratio" ? "" : unit(p.q)}</span></label>
-    <div class="v3"><For each={[0, 1, 2]}>{i => <input class="mono" title={"XYZ"[i]} value={num(p.q === "ratio" ? p.v[i] : toU(p.q, p.v[i]), 6).replace("−", "-")} onChange={(p.q === "ratio" ? numIn : (f: (v: number) => unknown, sh: () => string) => numInQ(p.q as Q, f, sh))(v => p.set(p.v.map((x, k) => k === i ? (p.q === "ratio" ? v : fromU(p.q, v)) : x) as V3), () => num(p.q === "ratio" ? p.v[i] : toU(p.q, p.v[i]), 6))} />}</For></div></div>
+    <div class="v3"><For each={[0, 1, 2]}>{i => <In class="mono" title={"XYZ"[i]} value={num(p.q === "ratio" ? p.v[i] : toU(p.q, p.v[i]), 6).replace("−", "-")} onChange={(p.q === "ratio" ? numIn : (f: (v: number) => unknown, sh: () => string) => numInQ(p.q as Q, f, sh))(v => p.set(p.v.map((x, k) => k === i ? (p.q === "ratio" ? v : fromU(p.q, v)) : x) as V3), () => num(p.q === "ratio" ? p.v[i] : toU(p.q, p.v[i]), 6))} />}</For></div></div>
 );
 
 const ElementPanel = (p: { e: Element }) => {
@@ -30,7 +30,7 @@ const ElementPanel = (p: { e: Element }) => {
   const pipe = () => m().pipes.find(x => x.id === e().pipe);
   return <>
     <p class="iwhat"><b>{e().from} → {e().to}</b> · {fmt("coord", Math.hypot(...e().d), 5)} · {compName(e().comp)}</p>
-    <Sec t="Length" h="table"><V3In l="DX, DY, DZ" q="disp" v={e().d} set={d => put({ d })} /></Sec>
+    <Sec t="Length" h="table"><V3In l="DX, DY, DZ" q="coord" v={e().d} set={d => put({ d })} /></Sec>
     <Sec t="Component" h="components">
       <div class="iprow"><select onChange={ev => put({ comp: compFrom(ev.currentTarget.value, e(), m()) })}><For each={COMPS}>{c => <option value={c[0]} selected={c[0] === compKey(e().comp)}>{c[1]}</option>}</For></select></div>
       <Show when={e().comp.kind === "bend" && (e().comp as any).bend === "custom"}><F l="Bend radius" q="radius" v={(e().comp as any).r} set={r => put({ comp: { ...(e().comp as any), r } })} /></Show>
@@ -92,7 +92,7 @@ const NodePanel = (p: { num: number }) => {
     <p class="iwhat"><b>Node {p.num}</b></p>
     <Sec t="Position" h="table">
       <table class="vmini"><tbody><For each={["X", "Y", "Z"]}>{(a, i) => <tr><td>{a}</td><td class="r">{fmt("coord", [nn().x, nn().y, nn().z][i()], 6)}</td></tr>}</For></tbody></table>
-      <Show when={root()}><V3In l="Start point (moves the whole run)" q="disp" v={[nn().x, nn().y, nn().z]} set={pp => act({ SetStart: { num: p.num, p: pp } })} /></Show>
+      <Show when={root()}><V3In l="Start point (moves the whole run)" q="coord" v={[nn().x, nn().y, nn().z]} set={pp => act({ SetStart: { num: p.num, p: pp } })} /></Show>
     </Sec>
     <Sec t="Supports" h="supports">
       <For each={on(m().supports)} fallback={<p class="muted small">None. Add one from the Supports tab.</p>}>{s => <button class="ti" onClick={() => setSel({ kind: "support", id: s.id })}><span>{supName(s.kind)}</span><small>{s.tag}</small></button>}</For>
@@ -309,11 +309,13 @@ export const Inspector = () => {
       <div class="ibody">
         <Show when={m()}>
           <Switch fallback={<ModelPanel />}>
-            <Match when={s()?.kind === "element" && m()!.elements.find(y => y.id === s()!.id)}>{e => <ElementPanel e={e()} />}</Match>
-            <Match when={s()?.kind === "node" && s()!.id}>{n => <NodePanel num={n()} />}</Match>
-            <Match when={s()?.kind === "support" && m()!.supports.find(y => y.id === s()!.id)}>{y => <SupportPanel s={y()} />}</Match>
-            <Match when={s()?.kind === "nozzle" && m()!.nozzles.find(y => y.id === s()!.id)}>{y => <NozzlePanel z={y()} />}</Match>
-            <Match when={s()?.kind === "load" && m()!.loads.find(y => y.id === s()!.id)}>{y => <LoadPanel l={y()} />}</Match>
+            {/* 0.7.20: each item's panel is its own (keyed by its id): one panel rebound to the next
+                item sent the value being typed, or an unchanged one, to that item. */}
+            <Match when={s()?.kind === "element" && m()!.elements.find(y => y.id === s()!.id)}>{e => <Show when={e().id} keyed>{_id => <ElementPanel e={e()} />}</Show>}</Match>
+            <Match when={s()?.kind === "node" && s()!.id}>{n => <Show when={n()} keyed>{k => <NodePanel num={k} />}</Show>}</Match>
+            <Match when={s()?.kind === "support" && m()!.supports.find(y => y.id === s()!.id)}>{y => <Show when={y().id} keyed>{_id => <SupportPanel s={y()} />}</Show>}</Match>
+            <Match when={s()?.kind === "nozzle" && m()!.nozzles.find(y => y.id === s()!.id)}>{y => <Show when={y().id} keyed>{_id => <NozzlePanel z={y()} />}</Show>}</Match>
+            <Match when={s()?.kind === "load" && m()!.loads.find(y => y.id === s()!.id)}>{y => <Show when={y().id} keyed>{_id => <LoadPanel l={y()} />}</Show>}</Match>
           </Switch>
         </Show>
       </div>

@@ -3,10 +3,11 @@
 // sends one edit to the engine. The selected row follows the 3D view and the other way round.
 import { For, Index, Show, createSignal, createMemo, createEffect, on } from "solid-js";
 import { Element, Comp, Model, JointKind, num, parseNum } from "./api";
-import { model, act, sel, setSel, toast, ptab } from "./store";
+import { model, act, sel, setSel, toast, ptab, commitField, onLoadHook } from "./store";
 import { PanelTabs, Messages, SolverLog, NodesTable, SupportsTable, LoadsTable, Graphs, pasteDialog } from "./console";
 import { toU, fromU, unit, parseQ } from "./units";
 import { Help } from "./help";
+import { In } from "./props";
 
 /** The component choices in the table, as "kind" or "kind:variant". */
 export const COMPS: [string, string][] = [
@@ -40,6 +41,11 @@ export const compFrom = (key: string, e: Element, m: Model): Comp => {
 };
 
 const put = (e: Element, x: Partial<Element>) => act({ Set: { item: { Element: { ...e, ...x } } } });
+/** A cell's edit; refused, the cell shows the model's value again (0.7.20: it kept the typed one). */
+const putC = (el: HTMLInputElement, e: Element, x: Partial<Element>, shown: () => string) => {
+  const typed = el.value;
+  put(e, x).then(o => { if (!o && el.value === typed) el.value = shown(); });
+};
 const len = (d: number[]) => Math.hypot(d[0], d[1], d[2]);
 const shownC = (v: number) => num(toU("coord", v), 6).replace("−", "-");
 
@@ -66,6 +72,11 @@ const newKeys = (e: KeyboardEvent) => {
 
 export const [tableH, setTableH] = createSignal(230);
 
+/** The node the new row starts from, when typed (0.7.20: it outlived undo and the next model
+ *  opened, and new elements went on from a node no longer there). */
+const [newFrom, setNewFrom] = createSignal<number | null>(null);
+onLoadHook(() => setNewFrom(null));
+
 /** Rows are 24 px with a 1 px line. Only the rows in view (and WINDOW_PAD more each side) are drawn,
  *  so a table of thousands of elements opens and redraws as fast as a short one. */
 const ROW_H = 25;
@@ -75,7 +86,6 @@ export const ElementTable = () => {
   const m = () => model()!;
   const step = () => m().settings.step || 10;
   const last = () => m().elements[m().elements.length - 1];
-  const [newFrom, setNewFrom] = createSignal<number | null>(null);
   const from = () => newFrom() ?? last()?.to ?? 10;
   const nextNum = (f: number) => { const used = new Set(m().nodes.map(n => n.num)); let n = Math.ceil((f + 1) / step()) * step(); while (used.has(n)) n += step(); return n; };
   const rowOn = (e: Element) => { const s = sel(); return !!s && ((s.kind === "element" && s.id === e.id) || (s.kind === "node" && (e.from === s.id || e.to === s.id))); };
@@ -87,10 +97,11 @@ export const ElementTable = () => {
     const o = await act({ Add: { item: { Element: el }, after: null } });
     if (o?.created.length) { setNewFrom(null); setSel({ kind: "element", id: o.created[0] }); }
   };
+  createEffect(on(model, mm => { const f = newFrom(); if (f !== null && mm && !mm.nodes.some(n => n.num === f)) setNewFrom(null); }, { defer: true }));
   const total = createMemo(() => m().elements.reduce((s, e) => s + len(e.d), 0));
   // The rows in view.
   const [top, setTop] = createSignal(0);
-  let scroller: HTMLDivElement | undefined;
+  let scroller: HTMLDivElement | undefined, typed: HTMLElement | null = null;
   const n = () => m().elements.length;
   const first = () => Math.max(0, Math.floor(top() / ROW_H) - WINDOW_PAD);
   const last_ = () => Math.min(n(), Math.ceil((top() + tableH()) / ROW_H) + WINDOW_PAD);
@@ -122,18 +133,21 @@ export const ElementTable = () => {
       <Show when={ptab() === "messages"}><Messages /></Show>
       <Show when={ptab() === "log"}><SolverLog /></Show>
       <Show when={ptab() === "elements"}>
-      <div class="escroll" ref={scroller} onScroll={e => setTop(e.currentTarget.scrollTop)}>
+      {/* 0.7.20: a cell typed in is sent before a scroll redraws its row for another element (the rows
+          in view are reused); the typed text was lost. */}
+      <div class="escroll" ref={scroller} onInput={e => { typed = e.target as HTMLElement; }} onFocusIn={e => { if (e.target !== typed) typed = null; }}
+        onScroll={e => { const a = document.activeElement; if (typed && a === typed && !a.closest(".newrow")) (a as HTMLInputElement).blur(); typed = null; setTop(e.currentTarget.scrollTop); }}>
         <table class="egrid">
           <thead><tr><th class="rn">#</th><th>From</th><th>To</th><th>DX</th><th>DY</th><th>DZ</th><th>Length</th><th>Pipe</th><th>Material</th><th>Conditions</th><th>Component</th></tr></thead>
           <tbody>
             <Show when={first() > 0}><tr class="spacer" style={{ height: `${first() * ROW_H}px` }}><td colSpan={11} /></tr></Show>
             <Index each={shown()}>{(e, i) => (
-              <tr classList={{ on: rowOn(e()) }} onPointerDown={() => drag || setSel({ kind: "element", id: e().id })}>
+              <tr classList={{ on: rowOn(e()) }} onPointerDown={ev => { if (drag) return; if (!ev.currentTarget.contains(document.activeElement)) commitField(); setSel({ kind: "element", id: e().id }); }}>
                 <td class="rn">{first() + i + 1}</td>
-                <td><input class="mono n" value={e().from} onKeyDown={keys} onChange={ev => { const v = parseNum(ev.currentTarget.value); if (v === null || v < 1 || v % 1) { ev.currentTarget.value = String(e().from); return toast("Node numbers are whole numbers from 1."); } put(e(), { from: v }); }} /></td>
-                <td><input class="mono n" value={e().to} onKeyDown={keys} onChange={ev => { const v = parseNum(ev.currentTarget.value); if (v === null || v < 1 || v % 1) { ev.currentTarget.value = String(e().to); return toast("Node numbers are whole numbers from 1."); } put(e(), { to: v }); }} /></td>
-                <For each={[0, 1, 2]}>{k => <td><input class="mono" value={e().d[k] ? shownC(e().d[k]) : ""} placeholder="0" onKeyDown={keys}
-                  onChange={ev => { const t = ev.currentTarget.value.trim(); const q = t === "" ? 0 : parseQ(t, "coord"); if (typeof q === "string") toast(q); const v = typeof q === "string" ? null : q; if (v === null) { ev.currentTarget.value = e().d[k] ? shownC(e().d[k]) : ""; return; } const d = [...e().d] as [number, number, number]; d[k] = fromU("coord", v); put(e(), { d }); }} /></td>}</For>
+                <td><In class="mono n" value={e().from} onKeyDown={keys} onChange={ev => { const v = parseNum(ev.currentTarget.value); if (v === null || v < 1 || v % 1) { ev.currentTarget.value = String(e().from); return toast("Node numbers are whole numbers from 1."); } putC(ev.currentTarget, e(), { from: v }, () => String(e().from)); }} /></td>
+                <td><In class="mono n" value={e().to} onKeyDown={keys} onChange={ev => { const v = parseNum(ev.currentTarget.value); if (v === null || v < 1 || v % 1) { ev.currentTarget.value = String(e().to); return toast("Node numbers are whole numbers from 1."); } putC(ev.currentTarget, e(), { to: v }, () => String(e().to)); }} /></td>
+                <For each={[0, 1, 2]}>{k => <td><In class="mono" value={e().d[k] ? shownC(e().d[k]) : ""} placeholder="0" onKeyDown={keys}
+                  onChange={ev => { const t = ev.currentTarget.value.trim(); const q = t === "" ? 0 : parseQ(t, "coord"); if (typeof q === "string") toast(q); const v = typeof q === "string" ? null : q; if (v === null) { ev.currentTarget.value = e().d[k] ? shownC(e().d[k]) : ""; return; } const d = [...e().d] as [number, number, number]; d[k] = fromU("coord", v); putC(ev.currentTarget, e(), { d }, () => e().d[k] ? shownC(e().d[k]) : ""); }} /></td>}</For>
                 <td class="r mono muted">{num(toU("coord", len(e().d)), 5)}</td>
                 <td><select onKeyDown={keys} onChange={ev => put(e(), { pipe: +ev.currentTarget.value })}><For each={m().pipes}>{p => <option value={p.id} selected={p.id === e().pipe}>{p.name}</option>}</For></select></td>
                 <td><select onKeyDown={keys} onChange={ev => put(e(), { material: +ev.currentTarget.value })}><For each={m().materials}>{p => <option value={p.id} selected={p.id === e().material}>{p.name}</option>}</For></select></td>

@@ -35,7 +35,10 @@ const shots = process.env.SHOTS;
           if (c === "state") return window.__cur;
           if (c === "new_model") { window.__cur = f.models[a.example] ?? f.models.blank; return window.__cur; }
           // Every edit gives back a new copy of the model, as the shell does.
+          // 0.7.20: an edit can be refused (`__reject(op)`) or answered later (`__applyDelay` ms).
           if (c === "apply") {
+            if (window.__reject && window.__reject(a.op)) throw "Refused by the engine.";
+            if (window.__applyDelay) await new Promise(ok => setTimeout(ok, window.__applyDelay));
             const nx = { ...JSON.parse(JSON.stringify(window.__cur)), dirty: true, undo: true, created: [999] };
             if (a.op.SetSettings) { nx.m.units = a.op.SetSettings.units; nx.m.settings = a.op.SetSettings.s; }
             if (a.op.Add?.item?.Support) nx.m.supports.push({ ...a.op.Add.item.Support, id: 999 });
@@ -48,6 +51,9 @@ const shots = process.env.SHOTS;
             window.__cur = nx; return nx;
           }
           if (c === "history") return window.__cur;
+          // Recovery after a crash, asked for by the test (kept over a reload).
+          if (c === "recovery") return sessionStorage.getItem("__rec") ? { name: "L-bend", saved: "10:00" } : null;
+          if (c === "recover") { sessionStorage.removeItem("__rec"); if (!a.keep) return null; window.__cur = { ...f.models.lbend, dirty: true }; return window.__cur; }
           const curKey = () => Object.keys(f.models).find(k => f.models[k].m.name === window.__cur.m.name) ?? "";
           // 0.7.19: the engine's answer can be made to come later (`__analyzeDelay` ms), for the model
           // as it was when the solve was asked for, as over the real bridge.
@@ -1095,6 +1101,137 @@ const shots = process.env.SHOTS;
     check(`the printed report's ${pr.n} pages: nothing runs off a page`, pr.over.length === 0, JSON.stringify(pr.over.slice(0, 10)));
     check("… every element is printed, the table continued over pages under its heading", pr.rows === fix.models.big.m.elements.length && pr.cont > 3, `${pr.rows} of ${fix.models.big.m.elements.length}, ${pr.cont} continued`);
     await p.keyboard.press("Escape"); await p.waitForTimeout(300); }
+
+
+  // 0.7.20: edit without losing work.
+  const rowsE = () => p.$$(".egrid tbody tr:not(.spacer):not(.newrow)");
+  const since = async n => (await ops()).slice(n);
+  const elOps = o => o.filter(x => x.Set?.item?.Element).map(x => x.Set.item.Element);
+  // M10: a value typed in the Inspector goes to its element when another row is clicked, and an
+  // unchanged value is not sent to the next element.
+  { await open("lbend");
+    await (await rowsE())[0].click({ position: { x: 10, y: 10 } }); await p.waitForTimeout(200);
+    let n = (await ops()).length;
+    await (await p.$$(".insp .v3 input"))[2].fill("777");
+    await (await rowsE())[1].click({ position: { x: 10, y: 10 } }); await p.waitForTimeout(300);
+    let o = elOps(await since(n));
+    check("a value typed in the Inspector is kept when another row is clicked", o.length === 1 && o[0].id === 7 && Math.abs(o[0].d[2] - 0.777) < 1e-12, JSON.stringify(o));
+    n = (await ops()).length;
+    const ins = await p.$$(".insp .v3 input");
+    check("… and the Inspector then shows the row clicked", (await ins[2].inputValue()) === "-4000", await ins[2].inputValue());
+    await ins[1].click(); await (await rowsE())[0].click({ position: { x: 10, y: 10 } }); await p.waitForTimeout(300);
+    check("… an unchanged field sends nothing to the next element", (await since(n)).length === 0, JSON.stringify(await since(n)));
+    await ins[0].fill("1234").catch(() => {}); await p.waitForTimeout(100);
+    // The panel is drawn again for each item: the old inputs are gone.
+    check("… each element has its own panel (no input rebound to another element)", !(await ins[0].evaluate(e => e.isConnected)));
+  }
+  // M11: Ctrl+S and F5 keep the value being typed.
+  { await open("lbend");
+    const c = (await (await rowsE())[0].$$("td input"))[2];
+    await c.fill("7000"); await p.keyboard.press("Control+s"); await p.waitForTimeout(300);
+    let calls = await p.evaluate(() => window.__calls.filter(x => ["save", "apply", "analyze"].includes(x[0])).map(x => [x[0], x[1]?.op?.Set?.item?.Element?.d?.[0]]));
+    let i = calls.map(x => x[0]).lastIndexOf("save");
+    check("Ctrl+S saves the value being typed (sent before the save)", i > 0 && calls[i - 1][0] === "apply" && calls[i - 1][1] === 7, JSON.stringify(calls.slice(-3)));
+    await c.fill("7500"); await p.keyboard.press("F5"); await p.waitForTimeout(400);
+    calls = await p.evaluate(() => window.__calls.filter(x => ["save", "apply", "analyze"].includes(x[0])).map(x => [x[0], x[1]?.op?.Set?.item?.Element?.d?.[0]]));
+    i = calls.map(x => x[0]).lastIndexOf("analyze");
+    check("F5 analyses the value being typed (sent before the solve)", i > 0 && calls.slice(0, i).some(x => x[0] === "apply" && x[1] === 7.5) && calls.map(x => x[0]).lastIndexOf("apply") < i, JSON.stringify(calls.slice(-3)));
+  }
+  // M12: Paste from Excel keeps empty cells and numbers with commas.
+  { await open("lbend");
+    await p.click('.etable header button:has-text("Paste from Excel")'); await p.waitForTimeout(200);
+    await p.fill(".dlg textarea.paste", "From\tTo\tDX\tDY\tDZ\n30\t40\t\t3000\t\n\t4000\t\n6,000\t0\t0\n1,5\t0\t2\n"); await p.waitForTimeout(100);
+    check("pasted rows: empty cells are kept and commas read as in the number", ((await p.textContent(".dlg")) ?? "").includes("4 elements to add, 1 row left out"), (await p.textContent(".dlg .bd")) ?? "");
+    await p.click('.dlg button:has-text("Add the elements")'); await p.waitForTimeout(250);
+    const d = ((await lastOp())?.Batch ?? []).map(x => x.Add.item.Element);
+    const near = (a, b) => a.every((x, k) => Math.abs(x - b[k]) < 1e-12);
+    check("… From 30 To 40 with DY 3000, then DY 4000, DX 6000 and DX 1.5 mm", d.length === 4 && d[0].from === 30 && d[0].to === 40 && near(d[0].d, [0, 3, 0]) && near(d[1].d, [0, 4, 0]) && near(d[2].d, [6, 0, 0]) && near(d[3].d, [0.0015, 0, 0.002]), JSON.stringify(d.map(x => [x.from, x.to, x.d])));
+  }
+  // M13: the Pipes, Line conditions and Load cases dialogs keep the focus across edits.
+  { await open("lbend");
+    await p.evaluate(() => { window.__applyDelay = 60; });
+    await p.click('.tabs > button:text-is("Properties")');
+    await p.click('.ribbon button[title="Pipes"]'); await p.waitForTimeout(300);
+    let n = (await ops()).length;
+    await p.click('.dlg .iprow:has(label:has-text("Outside diameter")) input'); await p.fill('.dlg .iprow:has(label:has-text("Outside diameter")) input', "200"); await p.keyboard.press("Tab");
+    await p.keyboard.type("9.53", { delay: 40 }); await p.waitForTimeout(200); await p.keyboard.press("Tab"); await p.waitForTimeout(300);
+    let o = (await since(n)).map(x => x.Set?.item?.Pipe).filter(Boolean);
+    check("Pipes: typing on into the next field while an edit is answered keeps every digit", o.length === 2 && o[1].wall === 0.00953 && o[1].od === 0.2, JSON.stringify(o.map(x => [x.od, x.wall])));
+    check("… and the focus stays in the dialog", await p.evaluate(() => !!document.activeElement?.closest(".dlg")));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    await p.click('.ribbon button[title="Line Conditions"]'); await p.waitForTimeout(300);
+    n = (await ops()).length;
+    const t1 = '.dlg table.conds tbody tr:first-child td:nth-child(2) input';
+    await p.click(t1); await p.fill(t1, "300"); await p.keyboard.press("Tab");
+    await p.keyboard.type("12", { delay: 40 }); await p.waitForTimeout(200); await p.keyboard.press("Tab"); await p.waitForTimeout(300);
+    o = (await since(n)).map(x => x.Set?.item?.Cond).filter(Boolean);
+    check("Line conditions: a temperature then a pressure typed on are both sent", o.length === 2 && Math.abs(o[0].t[0] - 573.15) < 1e-9 && Math.abs(o[1].p[0] - 1.2e6) < 1e-6, JSON.stringify(o.map(x => [x.t[0], x.p[0]])));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    await p.evaluate(() => { window.__applyDelay = 0; });
+    await p.click('.tabs > button:text-is("Analyze")'); await p.click('.ribbon button[title="Load Cases"]'); await p.waitForTimeout(300);
+    await p.fill(".dlg table.cases tbody tr:first-child td:first-child input", "OPE-A"); await p.keyboard.press("Tab"); await p.waitForTimeout(300);
+    check("Load cases: after a case is renamed the focus moves on in its row", (await lastOp())?.SetCases?.cases?.[0]?.name === "OPE-A" && await p.evaluate(() => document.activeElement?.tagName === "SELECT" && !!document.activeElement.closest(".dlg table.cases tbody tr:first-child")));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+  }
+  // M14: feet and inches as people write them.
+  { await open("blank");
+    const typeDX = async v => { const c = await p.$('.newrow input[placeholder="DX"]'); await c.fill(v); await c.press("Tab"); await p.waitForTimeout(150); return (await lastOp())?.Add?.item?.Element?.d?.[0]; };
+    const want = [["3'-6\"", 1.0668], ["3' 6", 1.0668], ["-3'-6\"", -1.0668], ["3ft-6in", 1.0668], [".5 in", 0.0127], ["1e+3 mm", 1]];
+    for (const [t, v] of want) { const got = await typeDX(t); check(`“${t}” is read as ${v} m`, Math.abs(got - v) < 1e-12, String(got)); }
+  }
+  // N11: a refused edit shows the model's value again.
+  { await open("lbend");
+    await p.evaluate(() => { window.__reject = op => !!op.Set?.item?.Element; });
+    const c = (await (await rowsE())[0].$$("td input"))[2];
+    await c.fill("9999"); await c.press("Tab"); await p.waitForTimeout(300);
+    check("a refused table edit shows the model's value again", (await c.inputValue()) === "6000", await c.inputValue());
+    await (await rowsE())[0].click({ position: { x: 10, y: 10 } }); await p.waitForTimeout(200);
+    const f = '.insp .iprow:has(label:has-text("Extra uniform load")) input';
+    await p.fill(f, "250"); await p.press(f, "Enter"); await p.waitForTimeout(300);
+    check("… and so does a refused Inspector edit", (await p.inputValue(f)) === "0", await p.inputValue(f));
+    await p.evaluate(() => { window.__reject = null; }); }
+  // N13: US units: the Inspector's lengths in feet as the table; conditions take typed units.
+  { await open("lbend");
+    await p.click('.tabs > button:text-is("Route")'); await p.click('.ribbon button[title="US: ft, in, lbf, psi"]'); await p.waitForTimeout(200);
+    await (await rowsE())[0].click({ position: { x: 10, y: 10 } }); await p.waitForTimeout(200);
+    check("US units: the Inspector's element length is in feet, as the table", (await (await p.$$(".insp .v3 input"))[0].inputValue()) === "19.685" && (await p.textContent('.insp .iprow:has(label:has-text("DX, DY, DZ")) .unit')) === "ft");
+    await p.click('.insp .ibtns button:has-text("Node 10")'); await p.waitForTimeout(200);
+    check("… and the start point too", (await p.textContent('.insp .iprow:has(label:has-text("Start point")) .unit').catch(() => "")) === "ft");
+    await p.click('.tabs > button:text-is("Properties")'); await p.click('.ribbon button[title="Line Conditions"]'); await p.waitForTimeout(300);
+    const t1 = '.dlg table.conds tbody tr:first-child td:nth-child(2) input';
+    await p.fill(t1, "300 °F"); await p.press(t1, "Tab"); await p.waitForTimeout(200);
+    check("Line conditions take a temperature with its unit (300 °F)", Math.abs(((await lastOp())?.Set?.item?.Cond?.t?.[0] ?? 0) - 422.0388888888889) < 1e-6, JSON.stringify(await lastOp()));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    await p.click('.tabs > button:text-is("Route")'); await p.click('.ribbon button[title="SI: mm, N, MPa, bar"]'); await p.waitForTimeout(200); }
+  // N14: the new row's start node does not outlive its node or the model.
+  { await open("lbend");
+    const fromIn = '.newrow td:nth-child(2) input';
+    await p.fill(fromIn, "20"); await p.press(fromIn, "Tab"); await p.waitForTimeout(100);
+    check("the new row starts from the node typed", (await p.inputValue(fromIn)) === "20");
+    await open("pump");
+    check("… and from the new model's last node once another is opened", (await p.inputValue(fromIn)) === "120", await p.inputValue(fromIn));
+    await p.fill(fromIn, "110"); await p.press(fromIn, "Tab"); await p.waitForTimeout(100);
+    await p.evaluate(() => { const m = JSON.parse(JSON.stringify(window.__cur)); m.m.elements = m.m.elements.slice(0, 5); m.m.nodes = m.m.nodes.filter(n => n.num <= 60); m.undo = true; window.__cur = m; document.activeElement?.blur(); });
+    await p.keyboard.press("Control+z"); await p.waitForTimeout(200);
+    check("… and from the last node when its node is undone away", (await p.inputValue(fromIn)) === "60", await p.inputValue(fromIn)); }
+  // N12: text typed in a table cell is sent before a scroll draws its row for another element.
+  { await p.evaluate(() => { window.__openNext = "big"; }); await p.keyboard.press("Control+o"); await p.waitForTimeout(400);
+    if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(300); }
+    await p.evaluate(() => { window.__openNext = null; });
+    await p.waitForFunction(n => (document.querySelector(".etable header")?.textContent ?? "").includes(`${n} elements`), fix.models.big.m.elements.length, { timeout: 30000 }); await p.waitForTimeout(800);
+    const n = (await ops()).length;
+    const cell = (await (await rowsE())[2].$$("td input"))[2];
+    await cell.fill("4321"); await p.mouse.move(400, 760); await p.mouse.wheel(0, 2000); await p.waitForTimeout(400);
+    const o = elOps(await since(n));
+    check("a cell typed in is sent to its element when the table scrolls", o.length === 1 && o[0].id === fix.models.big.m.elements[2].id && Math.abs(o[0].d[0] - 4.321) < 1e-12, JSON.stringify(o.map(x => [x.id, x.d])));
+    check("… and the row now drawn in its place shows its own value", (await cell.inputValue()) !== "4321", await cell.inputValue()); }
+  // N14: work recovered after a crash opens as a model does (selection, results and solve).
+  { await p.evaluate(() => sessionStorage.setItem("__rec", "1"));
+    await p.reload(); await p.waitForTimeout(900);
+    check("the recovery dialog is offered", !!(await p.$('.dlg header:has-text("Recover unsaved work?")')));
+    await p.click('.dlg button:has-text("Recover")'); await p.waitForTimeout(1200);
+    const calls = await p.evaluate(() => window.__calls.map(c => c[0]));
+    check("recovered work is solved and shown as a model opened is", calls.lastIndexOf("analyze") > calls.lastIndexOf("recover") && !!(await p.$(".legend3d")), calls.slice(-5).join(" ")); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

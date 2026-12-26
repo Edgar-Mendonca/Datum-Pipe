@@ -27,25 +27,34 @@ export const fmt = (q: Q, v: number, sig = 4) => `${num(toU(q, v), sig)}${unit(q
 export const fmtD = (q: Q, v: number, sig = 4) => `${num(v / row(q).factor, sig)}${unit(q) ? " " + unit(q) : ""}`;
 
 /** A value as a person types it, in the display unit of `q`: a plain number ("20"), or numbers with
- *  units, added up ("20 ft", "6 in", "3' 6\"", "1 ft 6 in", "150 mm", "3.5 bar", "300 °F"). The
- *  units and their factors come from the engine's unit table. Gives the value in display units, or
- *  a reason it cannot be read. */
+ *  units, added up ("20 ft", "6 in", "3' 6\"", "3'-6\"", "1 ft 6 in", "150 mm", "3.5 bar", "300 °F").
+ *  0.7.20: a dash between feet and inches is a separator and a bare number after feet is inches
+ *  ("3'-6\"" and "3' 6" are 3.5 ft); a sign in front is the whole value's ("-3'-6\"" is −3.5 ft);
+ *  ".5 in" and "1e+3 mm" are read. The units and their factors come from the engine's unit table.
+ *  Gives the value in display units, or a reason it cannot be read. */
 export const parseQ = (s: string, q: Q): number | string => {
   const plain = parseNum(s);
   if (plain !== null) return plain;
-  const t = s.trim().replace(/[′’']/g, " ft ").replace(/[″”"]/g, " in ").replace(/[−–]/g, "-");
-  const parts = [...t.matchAll(/(-?\d[\d.,]*(?:[eE]-?\d+)?)\s*([^\d\s-][^\d\s]*)?/g)];
+  let t = s.trim().replace(/[′’']/g, " ft ").replace(/[″”"]/g, " in ").replace(/[−–]/g, "-").trim();
+  const neg = /^-/.test(t); if (neg || t.startsWith("+")) t = t.slice(1).trim();
+  t = t.replace(/(?<![a-z])(ft|feet|foot)\s*-\s*(?=[\d.])/gi, "$1 ");
+  const parts = [...t.matchAll(/((?:\d[\d.,]*|\.\d+)(?:[eE][+-]?\d+)?)\s*([^\d\s.+-][^\d\s]*)?/g)];
   if (!parts.length || parts.map(p => p[0]).join("").replace(/\s/g, "") !== t.replace(/\s/g, "")) return `“${s}” is not a number.`;
   const r = row(q);
-  let si = 0;
-  for (const [, n, sym] of parts) {
+  const find = (sym: string) => typedUnits.find(x => x.sym === sym) ?? typedUnits.find(x => x.sym.toLowerCase() === sym.toLowerCase());
+  let si = 0, prev = "";
+  for (const [, n, sym0] of parts) {
     const v = parseNum(n);
     if (v === null) return `“${s}” is not a number.`;
-    if (!sym) { si += fromU(q, v); continue; }
-    const u = typedUnits.find(x => x.sym === sym) ?? typedUnits.find(x => x.sym.toLowerCase() === sym.toLowerCase());
+    // A bare number after feet is inches.
+    const sym = sym0 ?? (/^(ft|feet|foot)$/i.test(prev) ? "in" : undefined);
+    prev = sym ?? "";
+    const sv = neg ? -v : v;
+    if (!sym) { si += fromU(q, sv); continue; }
+    const u = find(sym);
     if (!u) return `“${sym}” is not a unit Datum Pipe knows.`;
     if (r.dim && u.dim.some((d, i) => d !== r.dim![i])) return `“${sym}” is not a unit of ${QNAME[q] ?? "this value"}.`;
-    si += v * u.factor + (parts.length === 1 ? u.offset : 0);
+    si += sv * u.factor + (parts.length === 1 ? u.offset : 0);
   }
   return toU(q, si);
 };

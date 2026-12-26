@@ -1,12 +1,13 @@
 // Dialogs: saving changes, closing, recovery, and the help pages (shortcuts, getting started,
 // glossary). The property managers (pipes, materials, line conditions, load cases) are in props.tsx.
 import { For, createSignal } from "solid-js";
-import { Out } from "./api";
-import { openDialog, closeDialog, call, out, setOut } from "./store";
+import { openDialog, closeDialog, call, out, loadOut, commit } from "./store";
 import { C } from "./cmds";
 import { Dialog } from "./ui";
 
-export const keepChanges = (then: () => unknown) => {
+export const keepChanges = async (then: () => unknown) => {
+  // 0.7.20: the value being typed counts as a change.
+  await commit();
   if (!out()?.dirty) { then(); return; }
   openDialog(() => (
     <Dialog title="Save changes?" okText="Save" cancel="Cancel" ok={async () => { await C.save(); if (out()?.dirty) return false; setTimeout(then); }}
@@ -97,7 +98,7 @@ export const glossary = () => openDialog(() => {
 
 /** Recover unsaved work after a crash. */
 export const recoverDialog = (name: string, saved: string, done: () => void) => openDialog(() => (
-  <Dialog title="Recover unsaved work?" okText="Recover" cancel="Not now" ok={async () => { const r = await call<Out>("recover", { keep: true }); if (r) { setOut(r); done(); } }}
+  <Dialog title="Recover unsaved work?" okText="Recover" cancel="Not now" ok={async () => { const r = await loadOut("recover", { keep: true }); if (r) done(); }}
     extra={<button class="btn" onClick={() => { call("recover", { keep: false }); closeDialog(); }}>Discard</button>}>
     <p>Datum Pipe closed before “{name}” was saved. A copy from {saved} was kept.</p>
   </Dialog>

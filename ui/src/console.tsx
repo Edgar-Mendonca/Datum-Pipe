@@ -103,14 +103,26 @@ export const LoadsTable = () => {
 export const parseRows = (text: string): { rows: { from?: number; to?: number; d: [number, number, number] }[]; skipped: number } => {
   const rows: { from?: number; to?: number; d: [number, number, number] }[] = [];
   let skipped = 0;
+  // 0.7.20: rows copied from a spreadsheet are split on each tab only, an empty cell kept as 0 (the
+  // cells after it moved left, so "From⇥To⇥⇥DY" gave DX), and a comma in a number ("6,000",
+  // "1,5") is the number's. A line without tabs is split on semicolons, else spaces, else commas.
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
-    const cells = line.trim().split(/[\t;,]+|\s{1,}/).filter(Boolean).map(c => parseNum(c));
-    if (cells.some(c => c === null) || (cells.length !== 3 && cells.length !== 5)) { skipped++; continue; }
+    let raw = line.includes("\t") ? line.split("\t") : line.includes(";") ? line.split(";") : /\s/.test(line.trim()) ? line.trim().split(/\s+/).map(c => c.replace(/,$/, "")) : line.split(",");
+    raw = raw.map(c => c.trim());
+    // Empty cells at the ends of a row (a copied range wider than its numbers) are not columns.
+    while (raw.length > 3 && raw.length !== 5 && raw[raw.length - 1] === "") raw.pop();
+    while (raw.length > 5 && raw[raw.length - 1] === "") raw.pop();
+    if (raw.length !== 3 && raw.length !== 5) { skipped++; continue; }
+    const cells = raw.map(c => c === "" ? 0 : parseNum(c));
+    if (cells.some(c => c === null)) { skipped++; continue; }
     const v = cells as number[];
     const d = (v.length === 3 ? v : v.slice(2)).map(x => fromU("coord", x)) as [number, number, number];
     if (d.every(x => x === 0)) { skipped++; continue; }
-    rows.push(v.length === 5 ? { from: v[0], to: v[1], d } : { d });
+    // An empty From or To is numbered on, as in a row of three.
+    const node = (c: string, x: number) => c === "" ? undefined : x;
+    if (v.length === 5 && ((raw[0] !== "" && (v[0] < 1 || v[0] % 1)) || (raw[1] !== "" && (v[1] < 1 || v[1] % 1)))) { skipped++; continue; }
+    rows.push(v.length === 5 ? { from: node(raw[0], v[0]), to: node(raw[1], v[1]), d } : { d });
   }
   return { rows, skipped };
 };

@@ -1,6 +1,6 @@
 // Commands: what the ribbon, menus, keys and Tell Me run.
 import { Out, Element, SupKind, Model } from "./api";
-import { setOut, act, call, sel, setSel, setBackstage, loadOut, toast, setView, model, onEdit } from "./store";
+import { setOut, act, call, sel, setSel, setBackstage, loadOut, toast, setView, model, onEdit, commit } from "./store";
 import * as D from "./dialogs";
 
 /** The node a support or load goes on: the selected node, or the To node of the selected element. */
@@ -31,10 +31,12 @@ export const setStdView = (f: (v: string) => void) => { viewHook = f; };
 
 export const C = {
   // ---------- file ----------
-  save: async (asNew = false) => { const o = await call<Out | null>("save", { asNew }); if (o) { setOut(o); toast("Saved.", true); } },
+  // 0.7.20: each command that reads the model first keeps the value being typed (commit).
+  save: async (asNew = false) => { await commit(); const o = await call<Out | null>("save", { asNew }); if (o) { setOut(o); toast("Saved.", true); } },
   // Each of these replaces the open model, so unsaved changes are offered for saving first.
   open: () => D.keepChanges(() => loadOut("open", { path: null }).then(o => { if (o) setTimeout(fitHook, 60); })),
   exportPcf: async () => {
+    await commit();
     const text = await call<string>("export_pcf").catch(e => { toast(String(e)); return null; });
     if (text === null || text === undefined) return;
     const path = await call<string | null>("save_file", { name: `${model()?.name || "piping"}.pcf`, data: text });
@@ -43,9 +45,9 @@ export const C = {
   importPcf: () => D.keepChanges(() => loadOut("import_pcf", { path: null }).then(o => { if (o) setTimeout(fitHook, 60); })),
   openPath: (path: string) => D.keepChanges(() => loadOut("open", { path }).then(o => { if (o) setTimeout(fitHook, 60); })),
   newModel: (example: string | null, after?: () => void) => D.keepChanges(() => loadOut("new_model", { example }).then(o => { if (o) { setTimeout(fitHook, 60); after?.(); } })),
-  print: () => setBackstage("print"),
-  undo: async () => { const o = await call<Out>("history", { redo: false }); if (o) { setOut(o); onEdit(); } },
-  redo: async () => { const o = await call<Out>("history", { redo: true }); if (o) { setOut(o); onEdit(); } },
+  print: () => commit().then(() => setBackstage("print")),
+  undo: async () => { await commit(); const o = await call<Out>("history", { redo: false }); if (o) { setOut(o); onEdit(); } },
+  redo: async () => { await commit(); const o = await call<Out>("history", { redo: true }); if (o) { setOut(o); onEdit(); } },
 
   // ---------- elements ----------
   del: () => {
@@ -55,6 +57,7 @@ export const C = {
   },
   /** A new element after the selected one, continuing from its To node in the same direction. */
   addAfter: async () => {
+    await commit();
     const m = model(); if (!m) return;
     const e = selElement(m) ?? m.elements[m.elements.length - 1];
     if (!e) return toast("Type the first element in the table: its length in DX, DY or DZ.");
@@ -92,7 +95,7 @@ export const C = {
   recommendCases: () => act("RecommendCases").then(o => o && toast("Load cases built from the model.", true)),
 
   // ---------- analysis and views ----------
-  analyze: () => solveHook(),
+  analyze: () => commit().then(() => solveHook()),
   view: (v: "model" | "results" | "iso" | "report") => setView(v),
   fit: () => fitHook(),
   std: (v: string) => viewHook(v),

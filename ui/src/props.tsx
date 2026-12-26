@@ -1,9 +1,9 @@
 // The property managers: pipes (sizes, allowances, insulation, contents), materials (tables
 // against temperature and allowables, with sources), line conditions (T1–T3, P1–P3, hydrotest)
 // and the load cases. Each edit goes to the engine as one operation.
-import { For, Show, createSignal, createResource, JSX } from "solid-js";
+import { For, Index, Show, createSignal, createResource, createMemo, createRenderEffect, untrack, JSX } from "solid-js";
 import { Pipe, Material, Cond, LoadCase, Library, Recipe, ComboRule, N_OPE, HYDRO_P, opeCases, Check, SpringSize, Equipment, EquipKind, FlangeSpec, Relief, Soil, Jacket, SAND, V3, num, parseNum } from "./api";
-import { openDialog, act, call, model, toast } from "./store";
+import { openDialog, act, call, model, toast, settled } from "./store";
 import { C } from "./cmds";
 import { Dialog, Icon } from "./ui";
 import { Q, toU, fromU, unit, parseQ } from "./units";
@@ -11,37 +11,66 @@ import { Q, toU, fromU, unit, parseQ } from "./units";
 let lib: Promise<Library | undefined> | null = null;
 export const library = () => (lib ??= call<Library>("library"));
 
+/** 0.7.20: once the edit is answered the field shows the model's value again, so an edit the
+ *  engine (or a check here) refused no longer stays typed in. Text typed since is left alone. */
+export const reshow = (el: HTMLInputElement | HTMLTextAreaElement, r: unknown, shown: () => string | number) => {
+  const typed = el.value;
+  const put = () => { if (el.value !== typed) return; try { el.value = String(shown()); } catch { /* the item is gone */ } };
+  if (r === false) return put();
+  Promise.resolve(r).then(settled).then(put);
+};
 export const numIn = (f: (v: number) => unknown, shown: () => string | number) => (e: Event & { currentTarget: HTMLInputElement }) => {
-  const v = parseNum(e.currentTarget.value);
-  if (v === null || f(v) === false) e.currentTarget.value = String(shown());
+  const el = e.currentTarget, v = parseNum(el.value);
+  if (v === null) { el.value = String(shown()); return; }
+  reshow(el, f(v), shown);
 };
 /** A field in display units that also takes a value with its unit ("20 ft", "150 mm"). */
 export const numInQ = (q: Q, f: (v: number) => unknown, shown: () => string | number) => (e: Event & { currentTarget: HTMLInputElement }) => {
-  const v = parseQ(e.currentTarget.value, q);
-  if (typeof v === "string") { toast(v); e.currentTarget.value = String(shown()); return; }
-  if (f(v) === false) e.currentTarget.value = String(shown());
+  const el = e.currentTarget, v = parseQ(el.value, q);
+  if (typeof v === "string") { toast(v); el.value = String(shown()); return; }
+  reshow(el, f(v), shown);
 };
+/** An object that always reads the current item (0.7.20): a form drawn once for an item follows
+ *  the model's new copies of it, so its inputs (and the focus) are kept across edits. */
+export const live = <X extends object>(get: () => X | undefined): X => new Proxy({} as X, {
+  get: (_, k) => (get() as any)?.[k],
+  has: (_, k) => k in (get() ?? {}),
+  ownKeys: () => Reflect.ownKeys(get() ?? {}),
+  getOwnPropertyDescriptor: (_, k) => { const d = Reflect.getOwnPropertyDescriptor(get() ?? {}, k); return d && { ...d, configurable: true }; },
+});
 const show = (q: Q, v: number) => num(toU(q, v), 6).replace("−", "-");
 
+/** An input that shows `value`. 0.7.20: the field being typed in is written only when its value
+ *  changes (written on every edit of the model, it lost its text when the edit before it was
+ *  answered); any other field always shows the value. */
+export const In = (p: { value: string | number; onChange: (e: Event & { currentTarget: HTMLInputElement }) => void; class?: string; title?: string; id?: string; style?: JSX.CSSProperties; placeholder?: string; onKeyDown?: (e: KeyboardEvent) => void }) => {
+  let last: string | undefined;
+  const el = <input class={p.class} id={p.id} title={p.title} style={p.style} placeholder={p.placeholder} onChange={e => p.onChange(e)} onKeyDown={e => p.onKeyDown?.(e)} /> as HTMLInputElement;
+  createRenderEffect(() => { const v = String(p.value); if (v !== last || (document.activeElement !== el && el.value !== v)) el.value = v; last = v; });
+  return el;
+};
 /** A number field shown in display units and stored in SI. */
 export const F = (p: { l: string; q: Q; v: number; set: (v: number) => unknown; hint?: string }) => (
   <div class="iprow"><label>{p.l}<span class="unit">{unit(p.q)}</span></label>
-    <input class="mono" value={show(p.q, p.v)} onChange={numInQ(p.q, v => p.set(fromU(p.q, v)), () => show(p.q, p.v))} />
+    <In class="mono" value={show(p.q, p.v)} onChange={numInQ(p.q, v => p.set(fromU(p.q, v)), () => show(p.q, p.v))} />
     {p.hint && <span class="hint">{p.hint}</span>}</div>
 );
 export const T = (p: { l: string; v: string; set: (v: string) => unknown }) => (
-  <div class="iprow"><label>{p.l}</label><input value={p.v} onChange={e => p.set(e.currentTarget.value)} /></div>
+  <div class="iprow"><label>{p.l}</label><In value={p.v} onChange={e => reshow(e.currentTarget, p.set(e.currentTarget.value), () => p.v)} /></div>
 );
 
 /** A list on the left and a form on the right, with add and delete. */
-const Manager = <X extends { id: number; name: string }>(p: { list: () => X[]; cur: () => number; setCur: (id: number) => void; add: () => void; del: () => void; extra?: JSX.Element; children: (x: X) => JSX.Element; used: (id: number) => number }) => (
-  <div class="mgr">
+const Manager = <X extends { id: number; name: string }>(p: { list: () => X[]; cur: () => number; setCur: (id: number) => void; add: () => void; del: () => void; extra?: JSX.Element; children: (x: X) => JSX.Element; used: (id: number) => number }) => {
+  const shownId = createMemo(() => p.list().some(x => x.id === p.cur()) ? p.cur() : undefined);
+  return <div class="mgr">
     <div class="mlist"><For each={p.list()}>{x => <button classList={{ on: x.id === p.cur() }} onClick={() => p.setCur(x.id)}>{x.name}<small class="muted"> · {p.used(x.id)}</small></button>}</For>
       <p class="ibtns"><button class="btn sm" onClick={p.add}>Add a copy</button><button class="btn sm" onClick={p.del} disabled={p.list().length < 2 || p.used(p.cur()) > 0} title="Only what no element uses can be deleted">Delete</button></p>
       {p.extra}</div>
-    <Show when={p.list().find(x => x.id === p.cur())}>{x => <div class="form">{p.children(x())}</div>}</Show>
-  </div>
-);
+    {/* 0.7.20: drawn once for each item (keyed by its id), reading the item's current values: drawn
+        again on every edit, it lost the focus after each one ("9.53" saved 9). */}
+    <Show when={shownId()} keyed>{id => <div class="form">{untrack(() => p.children(live(() => p.list().find(x => x.id === id))))}</div>}</Show>
+  </div>;
+};
 
 const usedBy = (k: "pipe" | "material" | "cond") => (id: number) => (model()?.elements ?? []).filter(e => e[k] === id).length;
 
@@ -49,7 +78,7 @@ export const pipes = (focus?: number) => openDialog(() => {
   const list = () => model()?.pipes ?? [];
   const [cur, setCur] = createSignal(focus ?? list()[0]?.id ?? 0);
   const [L] = createResource(library);
-  const put = (x: Partial<Pipe>) => { const p = list().find(y => y.id === cur()); if (p) act({ Set: { item: { Pipe: { ...p, ...x } } } }); };
+  const put = (x: Partial<Pipe>) => { const p = list().find(y => y.id === cur()); return p ? act({ Set: { item: { Pipe: { ...p, ...x } } } }) : false; };
   const add = async () => { const p = list().find(y => y.id === cur()) ?? list()[0]; const o = await act({ Add: { item: { Pipe: { ...p, id: 0, name: `${p.name} (copy)` } }, after: null } }); if (o?.created.length) setCur(o.created[0]); };
   // A metric size (0.7.12) is "DN100": its own outside diameter, its inch size's schedules, or your
   // own wall ("DN 100 × 6.3"); an inch size as before.
@@ -77,7 +106,7 @@ export const pipes = (focus?: number) => openDialog(() => {
           <select class="psched" disabled={!p.nps} onChange={e => pick(p.nps, e.currentTarget.value)}><Show when={dnOf(p.nps)}><option value="" selected={!p.sched}>Own wall</option></Show><For each={schedulesOf(p.nps)}>{s => <option value={s[0]} selected={s[0] === p.sched}>Sch {s[0]} · {num(toU("len", s[1]), 4)} {unit("len")}</option>}</For></select></span></div>
         <div class="two"><F l="Outside diameter" q="len" v={p.od} set={od => put({ od, nps: "", sched: "" })} /><F l="Nominal wall" q="len" v={p.wall} set={wall => { const d = dnOf(p.nps); return d ? put({ wall, sched: "", name: dnName(d.dn, "", wall) }) : put({ wall, nps: "", sched: "" }); }} /></div>
         <div class="two"><F l="Corrosion allowance" q="len" v={p.corrosion} set={corrosion => put({ corrosion })} />
-          <div class="iprow"><label>Mill tolerance<span class="unit">%</span></label><input class="mono" value={num(p.mill * 100, 4)} onChange={numIn(v => put({ mill: v / 100 }), () => num(p.mill * 100, 4))} /></div></div>
+          <div class="iprow"><label>Mill tolerance<span class="unit">%</span></label><In class="mono" value={num(p.mill * 100, 4)} onChange={numIn(v => put({ mill: v / 100 }), () => num(p.mill * 100, 4))} /></div></div>
         <div class="two"><F l="Insulation thickness" q="len" v={p.ins_t} set={ins_t => put({ ins_t })} /><F l="Insulation density" q="density" v={p.ins_rho} set={ins_rho => put({ ins_rho })} /></div>
         <div class="two"><F l="Cladding thickness" q="len" v={p.clad_t} set={clad_t => put({ clad_t })} /><F l="Cladding density" q="density" v={p.clad_rho} set={clad_rho => put({ clad_rho })} /></div>
         <F l="Contents density" q="density" v={p.fluid_rho} set={fluid_rho => put({ fluid_rho })} hint="0 for gas or an empty line; water is 1000 kg/m³ (62.4 lb/ft³). The hydrotest fills the line with water." />
@@ -92,10 +121,11 @@ const TTable = (p: { l: string; q: Q; rows: [number, number][]; set: (r: [number
   const s = p.scale ?? 1;
   return <div class="ttab"><h4>{p.l}</h4>
     <table class="ptbl"><thead><tr><th>{unit("temp")}</th><th>{p.q === "expansion" ? unit("expansion") : unit(p.q)}</th><th /></tr></thead><tbody>
-      <For each={p.rows}>{(r, i) => <tr>
-        <td><input class="mono" value={num(toU("temp", r[0]), 5)} onChange={numIn(v => p.set(p.rows.map((x, k) => k === i() ? [fromU("temp", v), x[1]] : x) as [number, number][]), () => num(toU("temp", r[0]), 5))} /></td>
-        <td><input class="mono" value={num(toU(p.q, r[1]) * s, 5)} onChange={numIn(v => p.set(p.rows.map((x, k) => k === i() ? [x[0], fromU(p.q, v / s)] : x) as [number, number][]), () => num(toU(p.q, r[1]) * s, 5))} /></td>
-        <td><button class="x" title="Remove this row" disabled={p.rows.length < 2} onClick={() => p.set(p.rows.filter((_, k) => k !== i()))}>×</button></td></tr>}</For></tbody></table>
+      {/* By row (0.7.20): the rows are new arrays after each edit, and drawn again they lost the focus. */}
+      <Index each={p.rows}>{(r, i) => <tr>
+        <td><In class="mono" value={num(toU("temp", r()[0]), 5)} onChange={numInQ("temp", v => p.set(p.rows.map((x, k) => k === i ? [fromU("temp", v), x[1]] : x) as [number, number][]), () => num(toU("temp", r()[0]), 5))} /></td>
+        <td><In class="mono" value={num(toU(p.q, r()[1]) * s, 5)} onChange={numIn(v => p.set(p.rows.map((x, k) => k === i ? [x[0], fromU(p.q, v / s)] : x) as [number, number][]), () => num(toU(p.q, r()[1]) * s, 5))} /></td>
+        <td><button class="x" title="Remove this row" disabled={p.rows.length < 2} onClick={() => p.set(p.rows.filter((_, k) => k !== i))}>×</button></td></tr>}</Index></tbody></table>
     <button class="btn sm" onClick={() => { const l = p.rows[p.rows.length - 1]; p.set([...p.rows, [l[0] + 50, l[1]]]); }}>Add a row</button></div>;
 };
 
@@ -118,7 +148,7 @@ export const materials = (focus?: number) => openDialog(() => {
   const list = () => model()?.materials ?? [];
   const [cur, setCur] = createSignal(focus ?? list()[0]?.id ?? 0);
   const [L] = createResource(library);
-  const put = (x: Partial<Material>) => { const p = list().find(y => y.id === cur()); if (p) act({ Set: { item: { Material: { ...p, ...x } } } }); };
+  const put = (x: Partial<Material>) => { const p = list().find(y => y.id === cur()); return p ? act({ Set: { item: { Material: { ...p, ...x } } } }) : false; };
   const add = async () => { const p = list().find(y => y.id === cur()) ?? list()[0]; const o = await act({ Add: { item: { Material: { ...p, id: 0, name: `${p.name} (copy)`, source: "Your own values" } }, after: null } }); if (o?.created.length) setCur(o.created[0]); };
   const fromLib = async (id: string) => { const x = L()?.materials.find(y => y.id === id); if (!x) return; const o = await act({ Add: { item: { Material: { id: 0, name: x.name, rho: x.rho, nu: x.nu, e: x.e, alpha: x.alpha, allow: x.allow, quality: 1, weld: 1, y: 0.4, source: x.source } }, after: null } }); if (o?.created.length) setCur(o.created[0]); };
   return (
@@ -126,13 +156,13 @@ export const materials = (focus?: number) => openDialog(() => {
       <Manager list={list} cur={cur} setCur={setCur} add={add} del={() => act({ Delete: { ids: [cur()] } }).then(o => o && setCur(list()[0]?.id ?? 0))} used={usedBy("material")}
         extra={<div class="iprow"><label>Add from the library</label><select onChange={e => { fromLib(e.currentTarget.value); e.currentTarget.value = ""; }}><option value="">Choose…</option><For each={L()?.materials ?? []}>{x => <option value={x.id}>{x.name}</option>}</For></select></div>}>{x => <>
         <T l="Name" v={x.name} set={name => put({ name })} />
-        <div class="two"><F l="Density" q="density" v={x.rho} set={rho => put({ rho })} /><div class="iprow"><label>Poisson's ratio</label><input class="mono" value={x.nu} onChange={numIn(v => put({ nu: v }), () => x.nu)} /></div></div>
+        <div class="two"><F l="Density" q="density" v={x.rho} set={rho => put({ rho })} /><div class="iprow"><label>Poisson's ratio</label><In class="mono" value={x.nu} onChange={numIn(v => put({ nu: v }), () => x.nu)} /></div></div>
         <div class="three"><TTable l="Modulus E" q="modulus" rows={x.e} set={e => put({ e })} /><TTable l="Mean expansion from 21 °C" q="expansion" rows={x.alpha} set={alpha => put({ alpha })} /><TTable l="Allowable stress S" q="stress" rows={x.allow} set={allow => put({ allow })} /></div>
         <div class="three mcurves"><Curve l="E" q="modulus" rows={x.e} /><Curve l="α" q="expansion" rows={x.alpha} /><Curve l="S" q="stress" rows={x.allow} /></div>
         <p class="warnline"><Icon n="info" /> Allowable stresses are your inputs. The values filled in are typical (the lower of a third of the tensile strength and two thirds of the yield at temperature): check them against your code edition.</p>
-        <div class="three"><div class="iprow"><label>Quality factor E</label><input class="mono" value={x.quality} onChange={numIn(v => put({ quality: v }), () => x.quality)} /></div>
-          <div class="iprow"><label>Weld strength factor W</label><input class="mono" value={x.weld} onChange={numIn(v => put({ weld: v }), () => x.weld)} /></div>
-          <div class="iprow"><label>Coefficient Y</label><input class="mono" value={x.y} onChange={numIn(v => put({ y: v }), () => x.y)} /></div></div>
+        <div class="three"><div class="iprow"><label>Quality factor E</label><In class="mono" value={x.quality} onChange={numIn(v => put({ quality: v }), () => x.quality)} /></div>
+          <div class="iprow"><label>Weld strength factor W</label><In class="mono" value={x.weld} onChange={numIn(v => put({ weld: v }), () => x.weld)} /></div>
+          <div class="iprow"><label>Coefficient Y</label><In class="mono" value={x.y} onChange={numIn(v => put({ y: v }), () => x.y)} /></div></div>
         <div class="iprow"><label>Source</label><textarea rows="3" value={x.source} onChange={e => put({ source: e.currentTarget.value })} /></div>
       </>}</Manager>
     </Dialog>
@@ -142,7 +172,7 @@ export const materials = (focus?: number) => openDialog(() => {
 export const conds = (focus?: number) => openDialog(() => {
   const list = () => model()?.conds ?? [];
   const [cur, setCur] = createSignal(focus ?? list()[0]?.id ?? 0);
-  const put = (x: Partial<Cond>) => { const p = list().find(y => y.id === cur()); if (p) act({ Set: { item: { Cond: { ...p, ...x } } } }); };
+  const put = (x: Partial<Cond>) => { const p = list().find(y => y.id === cur()); return p ? act({ Set: { item: { Cond: { ...p, ...x } } } }) : false; };
   const add = async () => { const p = list().find(y => y.id === cur()) ?? list()[0]; const o = await act({ Add: { item: { Cond: { ...p, id: 0, name: `${p.name} (copy)` } }, after: null } }); if (o?.created.length) setCur(o.created[0]); };
   return (
     <Dialog title="Line conditions" wide help="conds">
@@ -151,9 +181,9 @@ export const conds = (focus?: number) => openDialog(() => {
         <T l="Name" v={c.name} set={name => put({ name })} />
         <table class="ptbl conds"><thead><tr><th /><th>Temperature ({unit("temp")})</th><th>Pressure ({unit("press")})</th></tr></thead><tbody>
           <For each={opeCases(model())}>{i => <tr><td>Case {i + 1}</td>
-            <td><input class="mono" value={num(toU("temp", c.t[i]), 5)} onChange={numIn(v => put({ t: c.t.map((x, k) => k === i ? fromU("temp", v) : x) as any }), () => num(toU("temp", c.t[i]), 5))} /></td>
-            <td><input class="mono" value={num(toU("press", c.p[i]), 5)} onChange={numIn(v => put({ p: c.p.map((x, k) => k === i ? fromU("press", v) : x) as any }), () => num(toU("press", c.p[i]), 5))} /></td></tr>}</For>
-          <tr><td>Hydrotest</td><td class="muted">ambient</td><td><input class="mono" value={num(toU("press", c.hydro), 5)} onChange={numIn(v => put({ hydro: fromU("press", v) }), () => num(toU("press", c.hydro), 5))} /></td></tr></tbody></table>
+            <td><In class="mono" value={num(toU("temp", c.t[i]), 5)} onChange={numInQ("temp", v => put({ t: c.t.map((x, k) => k === i ? fromU("temp", v) : x) as any }), () => num(toU("temp", c.t[i]), 5))} /></td>
+            <td><In class="mono" value={num(toU("press", c.p[i]), 5)} onChange={numInQ("press", v => put({ p: c.p.map((x, k) => k === i ? fromU("press", v) : x) as any }), () => num(toU("press", c.p[i]), 5))} /></td></tr>}</For>
+          <tr><td>Hydrotest</td><td class="muted">ambient</td><td><In class="mono" value={num(toU("press", c.hydro), 5)} onChange={numInQ("press", v => put({ hydro: fromU("press", v) }), () => num(toU("press", c.hydro), 5))} /></td></tr></tbody></table>
         <p class="ibtns"><Show when={opeCases(model()).length < N_OPE}><button class="btn sm addope" title="Another operating condition (start-up, upset, steam-out…): up to nine" onClick={() => C.settings({ n_ope: opeCases(model()).length + 1 })}>Add an operating case</button></Show></p>
         <p class="muted small">Pressures are gauge. A case whose temperature is the installed temperature and whose pressure is 0 is not used by these elements. Up to nine operating cases: each one used gets its OPE and EXP case; with four or more, the range between the hottest and the coldest is checked too.</p>
       </>}</Manager>
@@ -191,7 +221,7 @@ const ComboEdit = (p: { c: LoadCase; before: LoadCase[]; put: (r: Recipe) => voi
   return (
     <td colSpan={7} class="comboedit">
       <span class="inline"><select class="rule" title={RULES.find(x => x[0] === r().rule)?.[2]} onChange={e => p.put({ ...r(), rule: e.currentTarget.value as ComboRule })}><For each={RULES}>{x => <option value={x[0]} selected={x[0] === r().rule} title={x[2]}>{x[1]}</option>}</For></select>
-        <For each={r().parts}>{(q, k) => <span class="part"><input class="mono fac" value={num(q.factor, 6)} title="Factor" onChange={numIn(v => parts(r().parts.map((x, j) => j === k() ? { ...x, factor: v } : x)), () => num(q.factor, 6))} />×<select onChange={e => parts(r().parts.map((x, j) => j === k() ? { ...x, case: +e.currentTarget.value } : x))}><For each={p.before}>{o => <option value={o.id} selected={o.id === q.case}>{o.name}</option>}</For></select><Show when={r().parts.length > 1}><button class="x" title="Take this case out" onClick={() => parts(r().parts.filter((_, j) => j !== k()))}>×</button></Show></span>}</For>
+        <For each={r().parts}>{(q, k) => <span class="part"><In class="mono fac" value={num(q.factor, 6)} title="Factor" onChange={numIn(v => parts(r().parts.map((x, j) => j === k() ? { ...x, factor: v } : x)), () => num(q.factor, 6))} />×<select onChange={e => parts(r().parts.map((x, j) => j === k() ? { ...x, case: +e.currentTarget.value } : x))}><For each={p.before}>{o => <option value={o.id} selected={o.id === q.case}>{o.name}</option>}</For></select><Show when={r().parts.length > 1}><button class="x" title="Take this case out" onClick={() => parts(r().parts.filter((_, j) => j !== k()))}>×</button></Show></span>}</For>
         <button class="btn sm" title="Add a case to the combination" onClick={() => { const o = p.before.find(x => !r().parts.some(q => q.case === x.id)) ?? p.before[0]; if (o) parts([...r().parts, { case: o.id, factor: 1 }]); }}>+ case</button></span>
     </td>
   );
@@ -208,17 +238,19 @@ export const cases = () => openDialog(() => {
     <Dialog title="Load cases" wide help="cases">
       <p class="muted">{model()?.settings.auto_cases ? "Built from the model, and kept up to date as you edit. Changing a case here turns that off; adding or changing a combination does not." : "Your own load cases. Recommend builds them from the model again."}</p>
       <div class="tscroll"><table class="tbl cases"><thead><tr><th>Name</th><th>Kind</th><th>Weight</th><th>Temperature</th><th>Displacements</th><th>Pressure</th><th>Occasional</th><th title="The cold spring pulled in">Cold spring</th><th title="A range's two cases; for a sum, whose one-way and gapped supports it is solved with">Range · supports</th><th>Made of</th><th /></tr></thead><tbody>
-        <For each={list()}>{(c, i) => <tr classList={{ combo: c.recipe.kind === "combo" }}>
-          <td><input value={c.name} onChange={e => put(c.id, { name: e.currentTarget.value })} /></td>
+        {/* By row, reading the case's current values (0.7.20): the cases are new objects after each
+            edit, and drawn again the row lost the focus. */}
+        <Index each={list()}>{(cc, n) => { const c = live(cc), i = () => n; return <tr classList={{ combo: c.recipe.kind === "combo" }}>
+          <td><In value={c.name} onChange={e => reshow(e.currentTarget, put(c.id, { name: e.currentTarget.value }), () => c.name)} /></td>
           <td><select onChange={e => put(c.id, { kind: e.currentTarget.value as any })}><For each={KINDS}>{k => <option value={k[0]} selected={k[0] === c.kind}>{k[1]}</option>}</For></select></td>
           <Show when={c.recipe.kind !== "combo"} fallback={<ComboEdit c={c} before={list().slice(0, i())} put={r => put(c.id, { recipe: r })} />}>
-          <Show when={c.recipe.kind === "sum"} fallback={<><td colSpan={6} class="muted">The range between two cases</td><td>{c.recipe.kind === "range" && <span class="inline">{sel(c.recipe.a, a => putR(c, { a } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))} − {sel(c.recipe.b, b => putR(c, { b } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))}</span>}</td></>}>{_ => { const r = c.recipe as Extract<Recipe, { kind: "sum" }>; return <>
+          <Show when={c.recipe.kind === "sum"} fallback={<><td colSpan={6} class="muted">The range between two cases</td><td>{c.recipe.kind === "range" && <span class="inline">{sel(c.recipe.a, a => putR(c, { a } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))} − {sel(c.recipe.b, b => putR(c, { b } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))}</span>}</td></>}>{_ => { const r = live(() => c.recipe as Extract<Recipe, { kind: "sum" }>); return <>
             <td><select onChange={e => putR(c, { w: e.currentTarget.value !== "0", water: e.currentTarget.value === "2" } as any)}><option value="0" selected={!r.w}>—</option><option value="1" selected={r.w && !r.water}>W</option><option value="2" selected={r.w && r.water}>W full of water</option></select></td>
             <td>{sel(r.t, t => putR(c, { t } as any), n03())}</td><td>{sel(r.d, d => putR(c, { d } as any), n03())}</td><td>{sel(r.p, p => putR(c, { p } as any), [...n03(), [HYDRO_P, "Hydrotest"]])}</td>
             <td>{sel((r.wind ? 1 : 0) + (r.seis ? 2 : 0) + (r.relief ? 4 : 0) + (r.neg ? 8 : 0), o => putR(c, { wind: !!(o & 1), seis: !!(o & 2), relief: !!(o & 4), neg: !!(o & 8) } as any), [[0, "—"], [1, "Wind"], [2, "Seismic"], [3, "Wind and seismic"], [9, "Wind, reversed"], [10, "Seismic, reversed"], [11, "Both, reversed"], [4, "Relief thrust"]])}</td><td><input type="checkbox" class="cs" checked={!!r.cs} onChange={e => putR(c, { cs: e.currentTarget.checked } as any)} /></td>
             <td><select class="states" title="Solve it with the one-way and gapped supports as this case left them (a rest lifted off stays off, a closed gap holds the pipe; no friction)" onChange={e => put(c.id, { states: +e.currentTarget.value })}><option value="0" selected={!c.states}>Own supports</option><For each={list().slice(0, i()).filter(x => x.recipe.kind === "sum")}>{o => <option value={o.id} selected={o.id === c.states}>As {o.name}</option>}</For></select></td></>; }}</Show></Show>
           <td class="muted">{recipeText(c, list())}</td>
-          <td><button class="x" title="Remove this case" onClick={() => set(list().filter(x => x.id !== c.id))}>×</button></td></tr>}</For></tbody></table></div>
+          <td><button class="x" title="Remove this case" onClick={() => set(list().filter(x => x.id !== c.id))}>×</button></td></tr>; }}</Index></tbody></table></div>
       <p class="ibtns"><button class="btn sm" onClick={() => set([...list(), { id: 0, name: `L${list().length + 1}`, kind: "ope", recipe: { kind: "sum", w: true, water: false, t: 1, d: 1, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false } }])}>Add a case</button>
         <button class="btn sm" onClick={() => { const a = list()[0], b = list()[1]; if (!a || !b) return toast("A range needs two cases."); set([...list(), { id: 0, name: `EXP${list().length + 1}`, kind: "exp", recipe: { kind: "range", a: a.id, b: b.id } }]); }}>Add a range</button>
         <button class="btn sm" title="The results of other cases, each times its factor, put together by a rule" onClick={() => {

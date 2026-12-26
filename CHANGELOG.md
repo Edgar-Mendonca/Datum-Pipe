@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.20 — 2026-12-26
+
+Edit without losing work: the second release of fixes from the audit.
+
+**What you type is kept.** A value being typed was only sent when its field lost the focus, so Ctrl+S saved and F5 analysed the model without it, and a click on another row of the table lost it or wrote it to the other element. Every command that reads the model (save, analyse, undo, redo, print, export, open) now sends the field first and waits for it. The Inspector draws a fresh panel for each item, and the Pipes, Materials, Line conditions and Load cases dialogs keep their fields and the focus while you type: "9.53" no longer saved 9 mm. A value the model refuses goes back to the model's value, and a cell you typed in is sent before the table scrolls.
+
+**Paste from a spreadsheet.** Rows are split on each tab, so an empty cell stays a column (From, To, blank, DY gave DX); "6,000" and "1,5" are read as numbers.
+
+**Feet and inches.** 3'-6" and 3' 6 are 3.5 ft (they were 2.5 ft and 9 ft), −3'-6" is −3.5 ft, and .5 in and 1e+3 mm are read. In US units the Inspector shows lengths in feet, as the table does, and line conditions take typed units ("300 °F").
+
+**Node edits keep what sits on the nodes.** Renumbering or renaming a node keeps relief valves, thermowells and the harmonic load (they were dropped), and a thermowell no longer blocks deleting or renaming its node: it stays, on its own. A node inserted in a valve keeps both parts a valve, its weight shared; an expansion joint or a reducer says to put the node next to it. A new nozzle on a node that has one keeps its links to the equipment and vessels. A mirrored copy mirrors springs and hinge pins and copies the loads.
+
+**Saving and opening.** Saves are written whole (to a temporary file, then put in place), so a crash or a full disk can no longer leave a cut-off model. A damaged file loses only the damaged part: one support with a bad gap used to clear every support, nozzle, load and case. A file with a byte-order mark opens; an element without its From or To node is left out instead of joining node 10. Undoing back to the saved state no longer shows unsaved changes, and recovered work opens like any model.
+
 ## 0.7.19 — 2026-12-26
 
 Trust the results: the first release of fixes from a full audit of the app.

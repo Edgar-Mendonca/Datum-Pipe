@@ -606,7 +606,7 @@
     {
       "v": "0.7.20",
       "title": "Edit without losing work",
-      "when": "Next",
+      "when": "Done",
       "items": [
         "Values being typed kept through clicks, Save and Analyze; paste from a spreadsheet with blank cells; feet and inches",
         "Node edits that keep thermowells and relief valves; safe saving; kinder repair of damaged files"

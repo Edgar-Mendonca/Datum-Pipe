@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.19 — 2026-12-26
+
+Trust the results: the first release of fixes from a full audit of the app.
+
+**Guided rests with friction settle.** A rest and a guide at the same node, both with friction, never settled: each in turn took the direction along the pipe, and every case ended "did not settle after 200 solves: its results are not reliable". The supports with friction at one point now act as one contact, with their limits added. Sliding forces that swing back and forth are damped, the settling test is relative to the loads, and supports that keep changing state change one at a time. Over 1,240 random test models, the cases that did not settle went from 180 to 4, and the models that could not be analysed from 48 to 13.
+
+**Results that are not the model's are never shown as current.** An edit made while a solve was running was marked up to date by that solve's answer, and a model opened during a solve showed the previous model's results. Every answer is now matched to the model it was asked for, and a solve asked for meanwhile runs straight after.
+
+**Two nodes at one place stay apart.** A second line typed from the origin, or routed through another line's node, was joined to it with no warning and no tee. They are now analysed apart, with a warning to use one node number where the lines should meet.
+
+**Combinations that drop signs, in the pipe's own axes.** SRSS, Scalar and Largest-in-size combinations put the forces together in global axes, so the torsion and bending, and the code stress, depended on which way the pipe ran (by up to 16 % at bends, either way). They now combine in each point's own axes; a combination of one case alone gives that case's stresses exactly (Help › Verification, benchmark 41).
+
+**Node balls and symbols sized from the pipe.** On a large model the node balls, supports and load arrows were sized from the whole model, and hid small pipe completely. Each is now sized from the pipe at its own node.
+
+**The printed report keeps every row.** A table longer than a page was cut off after the first page. Long tables now continue over as many pages as they need, with their headings repeated.
+
+**Two checks that came out on the unsafe side.** A vessel whose shell does not end in a head took the wrong design length for external pressure (its allowable came out about four times too high), and the same length dropped its extra weight from the wind and seismic loads. A thermowell linked to a line with no contents density was checked at no load and passed. Both are fixed.
+
+**A cold spring next to a bend** now pulls in all of its length (it was short by the part the bend takes).
+
 ## 0.7.18 — 2026-12-11
 
 The isometric as DXF and DWG.

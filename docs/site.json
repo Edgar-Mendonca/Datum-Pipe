@@ -596,6 +596,40 @@
     },
     {
       "v": "0.7.19",
+      "title": "Trust the results",
+      "when": "Done",
+      "items": [
+        "Guided rests with friction settle; results are never shown for the wrong model or as current after an edit",
+        "Combinations in the pipe's own axes; nodes at one place kept apart; symbols sized from the pipe; every report row printed"
+      ]
+    },
+    {
+      "v": "0.7.20",
+      "title": "Edit without losing work",
+      "when": "Next",
+      "items": [
+        "Values being typed kept through clicks, Save and Analyze; paste from a spreadsheet with blank cells; feet and inches",
+        "Node edits that keep thermowells and relief valves; safe saving; kinder repair of damaged files"
+      ]
+    },
+    {
+      "v": "0.7.21",
+      "title": "Import and the 3D view",
+      "when": "Next",
+      "items": [
+        "Piping component files with rounded elbows and every pipe size; large models quicker to pick and zoom"
+      ]
+    },
+    {
+      "v": "0.7.22",
+      "title": "Modules and outputs",
+      "when": "Next",
+      "items": [
+        "Vessel nozzles that follow their parts, numbers in spreadsheets, feet and inches on the isometric"
+      ]
+    },
+    {
+      "v": "0.7.23",
       "title": "Report builder",
       "when": "Next",
       "items": [

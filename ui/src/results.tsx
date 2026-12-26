@@ -340,7 +340,10 @@ setResultBlocks(m => {
   if (fl.length) ran.push(`Flange leakage by the equivalent pressure method at ${new Set(fl.map(f => f.element)).size} ${new Set(fl.map(f => f.element)).size === 1 ? "joint" : "joints"}.`);
   const vl = r.vessel_links ?? [];
   if (vl.length) ran.push(`Vessel nozzle necks under the piping loads against 1.5 S: ${vl.length} ${vl.length === 1 ? "check" : "checks"}, ${vl.filter(x => !x.pass).length} over.`);
-  if (r.hangers?.length) ran.push(`Spring hangers sized from the spring table: ${r.hangers.length}, with the load variation within the limit set.`);
+  if (r.hangers?.length) {
+    const sized = r.hangers.filter(h => h.size !== "constant").length, cons = r.hangers.length - sized;
+    ran.push(`Spring hangers sized from the spring table: ${sized} with their load variation within the limit set${cons ? `; ${cons} with no spring that fits, made constant-force supports` : ""}.`);
+  }
   if (r.cases.some(c => (c.joints ?? []).length)) not.push("Expansion joint movements are listed, not checked: compare them with the maker's limits.");
   if ((m.soils ?? []).length) not.push("Buried pipe: the codes' own rules for restrained buried pipe are not applied.");
   if ((m.jackets ?? []).length) not.push("Jacketed pipe: the core's collapse under the jacket's pressure is not checked.");

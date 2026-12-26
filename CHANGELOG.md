@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.23 — 2026-12-26
+
+The report builder.
+
+**Your report, your way.** The stress report is made of named sections (the input, load cases, stress summary, highest stresses, support loads, design support loads, hangers, equipment, flanges, relief valves, soil, expansion joints, modes, nozzle loads, minimum wall, equilibrium, vessels, instruments and more). Results › Report Builder, the Print page and the Report page list them: tick each in or out and move it up or down. Sections number themselves in the order you choose.
+
+**Full tables for the load cases you pick.** Tick load cases to add their movements at every point, their support loads and their code stresses at every point, over as many pages as they need.
+
+**Contents, your notes, and what was checked.** A contents list (off unless you want it); your own notes as their own section; and "What was checked, and what was not": only the checks that actually ran on this model, with their counts and results (equilibrium, code stresses, minimum wall, nozzle loads with allowables, equipment, flanges, vessel nozzles, hangers, vessels, thermowells), and plainly what the report does not verify.
+
+**Saved with the model.** The choices are kept in the model file, so the report prints the same next time; they undo like any edit, and they never put the results out of date.
+
 ## 0.7.22 — 2026-12-26
 
 Modules and outputs: the last release of fixes from the audit. All 47 of its findings are now fixed.

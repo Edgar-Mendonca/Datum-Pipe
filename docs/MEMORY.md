@@ -98,6 +98,10 @@ Units: the engine and the file use SI base units (m, kg, N, Pa, K). The engine's
 
 | Version | Decision | Why |
 | --- | --- | --- |
+| 0.7.23 | The report builder copies Datum Mesh's (0.10.21: sections ticked in or out, moved up or down, notes, on the Print page and from Results › Report Builder), and keeps its choices in the model (`ReportSetup {order, off, notes, cases}`, `Op::SetReport`), which Mesh does not | A report should print the same next time; the engine owns all saved state |
+| 0.7.23 | Section keys: cover (always first), contents (off by default), input, cases, summary, stresses, supports, design, hangers, equipment, flanges, reliefs, soil, joints, modes, nozzles, walls, equilibrium, tables, vessels, instruments, checked, notes; unknown keys skipped, unlisted ones after the one they usually follow | Stable keys survive new sections in later versions |
+| 0.7.23 | "What was checked, and what was not" lists only checks that ran (from the results), and what is not verified | CLAUDE.md quality bar: report only checks that actually ran |
+| 0.7.23 | A SetReport (and an undo that changes only the report) does not run the after-edit hooks | Report choices change no result, so results stay up to date |
 | 0.7.22 | Vessel part edits go through `setParts(parts, to)` in vessel.tsx, re-indexing `nozzle.part` (a removed part's nozzles are removed, with a toast); `LinkCheck.index` matches piping loads to vessels | Nozzles held list positions; results were matched by name |
 | 0.7.22 | Thermowell damping must be > 0 (repair sets 0.0005 with a note); a new unit-table quantity `inertia` (mm⁴ / in⁴) | Infinite results with no reason; ring I was shown in m⁴ in both unit systems |
 | 0.7.21 | PCF elbows: R = min(tangents) / tan(θ/2); sizes by `size_of` (nominal within 3 %, else an OD within 1 %, else nearest within 15 %, each guess warned); over 24" the OD is the size with a 3/8" wall; dangling ends within 6 mm joined with a warning | Files round tangents and bores; silent wrong sizes and unbuildable models were the audit's C5 and M7 |
@@ -313,7 +317,8 @@ Each stage is reached through small 0.x.y steps; the next minor version (0.2.0, 
 | 0.7.20 | Edit without losing work (audit M4–M6, M8–M14, N7–N14) | ✅ |
 | 0.7.21 | Import and the 3D view (audit C5, M7, M15, M16, N1, N3–N6, N15) | ✅ |
 | 0.7.22 | Modules and outputs (audit M17–M19, N16–N19): every audit finding fixed | ✅ |
-| 0.7.23 → | Report builder; then the 0.8.0 milestone | ⬜ |
+| 0.7.23 | Report builder | ✅ |
+| 0.8.0 → | The 0.8.0 milestone ("More options"), broken into small steps before it starts | ⬜ |
 | Later | STEP export through Datum Mesh's geometry engine (SolidCraft, MIT/Apache) | ⬜ |
 | 1.0 | Validation report, user guide, signed installer | ⬜ |
 
@@ -646,6 +651,8 @@ Order when it starts: 1, 2, 3, 7 first (useful with outside layout tools too); 4
 - **0.7.21 built (2026-12-26).** `import.rs`: `size_of`, `od_of`, `support_kind` (whole words; springs → `Hanger`), units in metres, elbow radius from the shorter tangent, cross `BRANCH2-POINT`, coincident parts merged (rigid, weights added), dangling ends joined within 6 mm, splits in place (file order), sizes to 48". `geom.rs`: a reducing tee run takes the larger pipe at the tee. `model.rs` `check`: one bend a node (`bends_at`). `solve.rs` `analyze`: `Geom::build` before hanger sizing. Window (helper worktree, cherry-picked; run.cjs merged by hand, the 3D block before the 0.7.20 block whose recovery check reloads): near/far per draw, selection overlay (`selTris`), tree rows made per model, picking by first hit with node tolerance, labels decluttered every 120 ms; test hooks `.v3d.__v3d` and dataset `near`, `sel`, `selTris`, `labels`, `builds`. Tests: 4 import, 1 geom, 1 worked (each fails on the old code); 3D checks; perf.cjs adds a table selection under 160 ms and a 3D click under 220 ms.
 
 - **0.7.22 built (2026-12-26).** The last audit fixes: `vessel.rs` (thickness > corrosion + under-tolerance in `check_data`, horizontal head capped at the largest diameter, `LinkCheck.index`), `thermowell.rs` (damping > 0, scope note when H_c ≤ 0), `model.rs` repair (damping 0 → 0.0005), `isocad.rs` and `iso.tsx` (`iso_len` rounds to ⅛" before splitting), `units.rs` `inertia`, `bench.rs` (every benchmark up to the last must exist), `vessel.tsx` (`setParts`, labels by rules, links by index, ring I in units), `output.tsx` (plain numbers in CSV), `report.tsx` (no piping code named without piping), Verification text. Tests: vessel, thermowell, iso_len; window checks for the European labels, a shell course added, CSV minus signs. All 47 audit findings are now fixed (0.7.19–0.7.22).
+
+- **0.7.23 built (2026-12-26).** The report builder. Engine: `model.rs` `ReportSetup` in `Model.report` (serde default), `doc.rs` `Op::SetReport`, `finish` drops case ids no longer in the model; test `doc::report_setup`. Window (helper worktree, cherry-picked): `report.tsx` named sections with computed numbering and the `Builder` (tick, ↑/↓, a tick per load case, notes), `results.tsx` supplies results sections and the checked/not-checked lines (`Disp`, `Supports`, `Stresses` exported; `print` prop), vessels and thermowells via `addCheckedHook`, the Print page and Report page show the builder, a Report Builder button (Results, and Report groups on Vessels and Instruments) and Tell Me; `store.ts` `onlyReport`; help. Hangers line split into sized and made-constant (review). 393+ window checks including 20 for the builder.
 
 ## 5. Known limits (0.2.0)
 

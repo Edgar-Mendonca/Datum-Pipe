@@ -631,9 +631,10 @@
     {
       "v": "0.7.23",
       "title": "Report builder",
-      "when": "Next",
+      "when": "Done",
       "items": [
-        "Then the 0.8.0 milestone"
+        "Choose the report's sections and their order; full tables for the load cases you pick; your notes; saved with the model",
+        "A section that says what was checked, and what was not"
       ]
     },
     {

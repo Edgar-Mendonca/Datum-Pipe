@@ -1219,6 +1219,8 @@ pub fn jacket_fits(m: &Model, e: &Element, j: &Jacket) -> Result<(), String> {
 /// items are left out, settings of the wrong type fall back to the defaults, and the model is
 /// repaired until it passes `check`. Returns the warnings that say what was lost.
 pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
+    // A byte-order mark, as some editors save, is not part of the file (0.7.20).
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let v: Value = serde_json::from_str(text).map_err(|e| format!("This is not a Datum Pipe model: {e}"))?;
     if !v.is_object() {
         return Err("This is not a Datum Pipe model.".into());
@@ -1268,7 +1270,16 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
     for (k, a) in keep {
         match k.as_str() {
             "nodes" => m.nodes = read(a, "nodes", &mut warn),
-            "elements" => m.elements = read(a, "elements", &mut warn),
+            "elements" => {
+                // An element without its From or To node would take the default node 10 and join
+                // the wrong place (0.7.20): it is left out instead.
+                let n = a.len();
+                let a: Vec<Value> = a.into_iter().filter(|x| x.get("from").is_some_and(|v| v.is_u64()) && x.get("to").is_some_and(|v| v.is_u64())).collect();
+                if a.len() < n {
+                    warn.push(format!("{} elements had no From or To node and were left out.", n - a.len()));
+                }
+                m.elements = read(a, "elements", &mut warn)
+            }
             "pipes" => m.pipes = read(a, "pipes", &mut warn),
             "materials" => m.materials = read(a, "materials", &mut warn),
             "conds" => m.conds = read(a, "line conditions", &mut warn),
@@ -1501,7 +1512,36 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
     }
     let nodes: HashSet<u32> = m.nodes.iter().map(|n| n.num).collect();
     let (a, b, c) = (m.supports.len(), m.nozzles.len(), m.loads.len());
-    m.supports.retain(|s| nodes.contains(&s.node));
+    // A support's damaged gap, friction or stiffness is mended; one whose kind is damaged is left
+    // out alone (0.7.20: one bad support failed the last check, and the fallback dropped every
+    // support, nozzle, load and case).
+    for sp in &mut m.supports {
+        if !(sp.gap >= 0.0 && fin(sp.gap)) {
+            sp.gap = 0.0;
+            warn.push(format!("The support at node {}: its gap was damaged and is 0.", sp.node));
+        }
+        if !(sp.mu >= 0.0 && sp.mu <= 2.0) {
+            sp.mu = if sp.mu > 2.0 { 2.0 } else { 0.0 };
+            warn.push(format!("The support at node {}: its friction coefficient was damaged and is {}.", sp.node, sp.mu));
+        }
+        if !(sp.k >= 0.0 && fin(sp.k)) {
+            sp.k = 0.0;
+        }
+        for d in sp.disp.iter_mut().flatten() {
+            if !fin(*d) {
+                *d = 0.0;
+            }
+        }
+    }
+    let dir_ok = |d: &[f64; 3]| d.iter().all(|v| fin(*v)) && d.iter().map(|v| v * v).sum::<f64>() > 1e-12;
+    let kind_ok = |k: &SupKind| match k {
+        SupKind::Restraint { dir } => dir_ok(dir),
+        SupKind::Spring { dir, k } | SupKind::Rotspring { dir, k } => dir_ok(dir) && *k > 0.0 && fin(*k),
+        SupKind::Constant { load } => fin(*load) && *load >= 0.0,
+        SupKind::Hanger { k, cold } => fin(*k) && *k >= 0.0 && fin(*cold) && *cold >= 0.0,
+        _ => true,
+    };
+    m.supports.retain(|s| nodes.contains(&s.node) && kind_ok(&s.kind));
     m.nozzles.retain(|z| nodes.contains(&z.node) && z.axis.iter().chain(z.allow.iter()).chain(z.stiff.iter()).chain(z.vessel.iter()).all(|v| fin(*v)) && z.allow.iter().chain(z.stiff.iter()).all(|v| *v >= 0.0));
     let els: HashSet<u32> = m.elements.iter().map(|e| e.id).collect();
     let nf = m.flanges.len();

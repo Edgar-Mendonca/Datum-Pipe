@@ -130,8 +130,9 @@ fn examples_list() -> Vec<examples::Example> {
 
 /// A new model: a worked example by id, or a blank one.
 #[tauri::command]
-fn new_model(st: State<St>, example: Option<String>) -> R<Out> {
+fn new_model(app: AppHandle, st: State<St>, example: Option<String>) -> R<Out> {
     let mut a = st.lock();
+    leave(&app, &a);
     let m = match example.as_deref() {
         Some(id) => examples::get(id).ok_or("That example does not exist.")?,
         None => Model::new(),
@@ -196,6 +197,7 @@ async fn open(app: AppHandle, st: State<'_, St>, path: Option<String>) -> R<Opti
     let (m, warnings) = model::from_json(&text)?;
     remember(&app, &path);
     let mut a = st.lock();
+    leave(&app, &a);
     a.doc = Doc::new(m);
     a.doc.path = Some(path.display().to_string());
     let mut o = out(&a);
@@ -211,8 +213,9 @@ async fn import_pcf(app: AppHandle, st: State<'_, St>, path: Option<String>) -> 
     let text = String::from_utf8_lossy(&bytes);
     let r = datum_core::import::pcf(&text)?;
     let mut a = st.lock();
+    leave(&app, &a);
     a.doc = Doc::new(r.model);
-    a.doc.dirty = true;
+    a.doc.mark_unsaved();
     let mut o = out(&a);
     o.warnings = std::iter::once(format!("Imported {} components from {}: check the schedules (Std wall), the material, the line conditions and the supports.", r.components, path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default())).chain(r.warnings).collect();
     Ok(Some(o))
@@ -250,9 +253,9 @@ async fn save(app: AppHandle, st: State<'_, St>, as_new: bool) -> R<Option<Out>>
         },
     };
     let mut a = st.lock();
-    std::fs::write(&path, model::to_json(&a.doc.m)).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    write_whole(&path, model::to_json(&a.doc.m)).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
     a.doc.path = Some(path.display().to_string());
-    a.doc.dirty = false;
+    a.doc.mark_saved();
     remember(&app, &path);
     clear_recovery(&app);
     Ok(Some(out(&a)))
@@ -268,7 +271,7 @@ async fn export_iso(app: AppHandle, st: State<'_, St>, kind: String, opts: datum
     let name = m.name;
     let ext = if kind == "dwg" { "dwg" } else { "dxf" };
     let Some(path) = app.dialog().file().add_filter(ext.to_uppercase(), &[ext]).set_file_name(format!("{name} isometric.{ext}")).blocking_save_file().and_then(|f| f.into_path().ok()) else { return Ok(None) };
-    std::fs::write(&path, bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    write_whole(&path, bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
     Ok(Some(path.display().to_string()))
 }
 
@@ -281,8 +284,21 @@ async fn save_file(app: AppHandle, name: String, data: String) -> R<Option<Strin
         Some((_, b64)) => base64_decode(b64)?,
         None => data.into_bytes(),
     };
-    std::fs::write(&path, bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    write_whole(&path, bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
     Ok(Some(path.display().to_string()))
+}
+
+/// Writes a file whole or not at all (0.7.20): into a temporary file beside it, then renamed over it,
+/// so a crash, a power cut or a full disk while saving never leaves a cut-off model.
+fn write_whole(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".saving");
+    let tmp = PathBuf::from(tmp);
+    let r = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, path));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
 }
 
 fn base64_decode(s: &str) -> R<Vec<u8>> {
@@ -321,7 +337,7 @@ fn options(st: State<St>) -> Options {
 #[tauri::command]
 fn set_options(app: AppHandle, st: State<St>, opts: Options) -> Out {
     if let Some(f) = options_file(&app) {
-        let _ = std::fs::write(f, serde_json::to_string(&opts).unwrap_or_default());
+        let _ = write_whole(&f, serde_json::to_string(&opts).unwrap_or_default());
     }
     let mut a = st.lock();
     a.opts = opts;
@@ -339,6 +355,15 @@ fn recovery_files(app: &AppHandle) -> Option<(PathBuf, PathBuf)> {
     dir(app, true).map(|d| (d.join("recovery.dpipe"), d.join("recovery.json")))
 }
 
+/// Leaving a model with changes the user chose not to save (they were asked first): its recovered
+/// copy goes too, or a later start would offer it back (0.7.20). A model with nothing unsaved
+/// leaves the recovery file alone (at start, the last file opens before a crash's copy is offered).
+fn leave(app: &AppHandle, a: &App) {
+    if a.doc.dirty {
+        clear_recovery(app);
+    }
+}
+
 fn clear_recovery(app: &AppHandle) {
     if let Some((a, b)) = recovery_files(app) {
         let _ = std::fs::remove_file(a);
@@ -351,8 +376,8 @@ fn autosave(app: AppHandle, st: State<St>) {
     let a = st.lock();
     if let (true, Some((file, meta))) = (a.doc.dirty, recovery_files(&app)) {
         let info = Recovery { name: a.doc.m.name.clone(), path: a.doc.path.clone(), saved: chrono::Local::now().format("%d-%b-%y %H:%M").to_string() };
-        let _ = std::fs::write(file, model::to_json(&a.doc.m));
-        let _ = std::fs::write(meta, serde_json::to_string(&info).unwrap_or_default());
+        let _ = write_whole(&file, model::to_json(&a.doc.m));
+        let _ = write_whole(&meta, serde_json::to_string(&info).unwrap_or_default());
     }
 }
 
@@ -376,7 +401,7 @@ fn recover(app: AppHandle, st: State<St>, keep: bool) -> R<Option<Out>> {
     let mut a = st.lock();
     a.doc = Doc::new(m);
     a.doc.path = info.and_then(|i| i.path);
-    a.doc.dirty = true;
+    a.doc.mark_unsaved();
     let mut o = out(&a);
     o.warnings = warnings;
     Ok(Some(o))
@@ -484,4 +509,22 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Datum Pipe failed to start");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_save_replaces_the_file_whole_and_leaves_nothing_beside_it() {
+        let dir = std::env::temp_dir().join(format!("dpipe-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("model.dpipe");
+        super::write_whole(&f, "first").unwrap();
+        super::write_whole(&f, "second, longer").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "second, longer");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        // A save that cannot be written leaves the file as it was.
+        assert!(super::write_whole(&dir.join("missing").join("x.dpipe"), "x").is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "second, longer");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

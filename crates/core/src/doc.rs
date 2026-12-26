@@ -72,13 +72,30 @@ pub struct Doc {
     pub dirty: bool,
     undo: Vec<Model>,
     redo: Vec<Model>,
+    /// Each state's number, the states' on the undo and redo lists, and the one last saved or
+    /// opened (0.7.20: undoing back to the saved state still showed unsaved changes).
+    state: u64,
+    states: u64,
+    undo_n: Vec<u64>,
+    redo_n: Vec<u64>,
+    saved: Option<u64>,
 }
 
 const UNDO_LIMIT: usize = 200;
 
 impl Doc {
     pub fn new(m: Model) -> Doc {
-        Doc { m, ..Default::default() }
+        Doc { m, saved: Some(0), ..Default::default() }
+    }
+    /// The model as it is now is the file's.
+    pub fn mark_saved(&mut self) {
+        self.saved = Some(self.state);
+        self.dirty = false;
+    }
+    /// The model as it is now is in no file (an import, a recovered model).
+    pub fn mark_unsaved(&mut self) {
+        self.saved = None;
+        self.dirty = true;
     }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -98,10 +115,15 @@ impl Doc {
         }
         let old = std::mem::replace(&mut self.m, m);
         self.undo.push(old);
+        self.undo_n.push(self.state);
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
+            self.undo_n.remove(0);
         }
         self.redo.clear();
+        self.redo_n.clear();
+        self.states += 1;
+        self.state = self.states;
         self.dirty = true;
         Ok(created)
     }
@@ -110,7 +132,9 @@ impl Doc {
         match self.undo.pop() {
             Some(m) => {
                 self.redo.push(std::mem::replace(&mut self.m, m));
-                self.dirty = true;
+                self.redo_n.push(self.state);
+                self.state = self.undo_n.pop().unwrap_or(0);
+                self.dirty = self.saved != Some(self.state);
                 true
             }
             None => false,
@@ -121,7 +145,9 @@ impl Doc {
         match self.redo.pop() {
             Some(m) => {
                 self.undo.push(std::mem::replace(&mut self.m, m));
-                self.dirty = true;
+                self.undo_n.push(self.state);
+                self.state = self.redo_n.pop().unwrap_or(0);
+                self.dirty = self.saved != Some(self.state);
                 true
             }
             None => false,
@@ -141,10 +167,23 @@ fn finish(m: &mut Model) -> Result<(), String> {
     if m.settings.harmonic.as_ref().is_some_and(|h| !nodes.contains(&h.node)) {
         m.settings.harmonic = None;
     }
-    // Equipment keeps only nozzles that are still there.
+    // A thermowell whose node went stays, on its own (0.7.20: it blocked the edit).
+    for w in &mut m.thermowells {
+        if w.node != 0 && !nodes.contains(&w.node) {
+            w.node = 0;
+        }
+    }
+    // Equipment, and vessel nozzles linked to the piping, keep only nozzles that are still there.
     let zs: HashSet<u32> = m.nozzles.iter().map(|z| z.id).collect();
     for e in &mut m.equipment {
         e.nozzles.retain(|id| zs.contains(id));
+    }
+    for v in &mut m.vessels {
+        for z in &mut v.nozzles {
+            if z.link != 0 && !zs.contains(&z.link) {
+                z.link = 0;
+            }
+        }
     }
     // Flange checks keep only elements that are still there.
     let els: HashSet<u32> = m.elements.iter().map(|e| e.id).collect();
@@ -154,6 +193,38 @@ fn finish(m: &mut Model) -> Result<(), String> {
     }
     m.next = m.next.max(m.max_id() + 1);
     m.check()
+}
+
+/// Renames nodes everywhere something sits on one (0.7.20: Renumber and a rename in the table moved
+/// supports, nozzles and loads only, so relief valves and the harmonic load were dropped and a
+/// thermowell blocked the edit).
+fn remap_nodes(m: &mut Model, map: &HashMap<u32, u32>) {
+    let to = |n: &mut u32| {
+        if let Some(&x) = map.get(n) {
+            *n = x;
+        }
+    };
+    for n in &mut m.nodes {
+        to(&mut n.num);
+    }
+    for s in &mut m.supports {
+        to(&mut s.node);
+    }
+    for s in &mut m.nozzles {
+        to(&mut s.node);
+    }
+    for s in &mut m.loads {
+        to(&mut s.node);
+    }
+    for r in &mut m.reliefs {
+        to(&mut r.node);
+    }
+    for w in &mut m.thermowells {
+        to(&mut w.node);
+    }
+    if let Some(h) = &mut m.settings.harmonic {
+        to(&mut h.node);
+    }
 }
 
 fn fresh(m: &mut Model) -> u32 {
@@ -204,10 +275,20 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                     m.supports.push(x);
                 }
                 Item::Nozzle(mut x) => {
-                    x.id = id;
-                    // One nozzle per node.
-                    m.nozzles.retain(|z| z.node != x.node);
-                    m.nozzles.push(x);
+                    // One nozzle per node: a new one on a node that has one takes its place and its
+                    // number, so equipment and vessel links to it hold (0.7.20: they were lost).
+                    match m.nozzles.iter().position(|z| z.node == x.node) {
+                        Some(k) => {
+                            x.id = m.nozzles[k].id;
+                            created.pop();
+                            created.push(x.id);
+                            m.nozzles[k] = x;
+                        }
+                        None => {
+                            x.id = id;
+                            m.nozzles.push(x);
+                        }
+                    }
                 }
                 Item::Load(mut x) => {
                     x.id = id;
@@ -241,24 +322,7 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                     if let Some((of, ot)) = old {
                         for (o, n) in [(of, nf), (ot, nt)] {
                             if o != n && !m.elements.iter().any(|e| e.from == o || e.to == o) {
-                                for s in &mut m.supports {
-                                    if s.node == o {
-                                        s.node = n;
-                                    }
-                                }
-                                for s in &mut m.nozzles {
-                                    if s.node == o {
-                                        s.node = n;
-                                    }
-                                }
-                                for s in &mut m.loads {
-                                    if s.node == o {
-                                        s.node = n;
-                                    }
-                                }
-                                if let Some(nd) = m.nodes.iter_mut().find(|q| q.num == o) {
-                                    nd.num = n;
-                                }
+                                remap_nodes(m, &HashMap::from([(o, n)]));
                             }
                         }
                     }
@@ -342,12 +406,21 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
             }
             let i = m.elements.iter().position(|e| e.id == id).ok_or("That element is no longer in the model.")?;
             let e = m.elements[i].clone();
+            // 0.7.20: a valve or other rigid part stays rigid on both sides, its weight shared; a
+            // joint or a reducer cannot be cut (the first part became plain pipe).
+            use crate::model::Comp;
+            let (ca, cb) = match &e.comp {
+                Comp::Rigid { rigid, mass } => (Comp::Rigid { rigid: *rigid, mass: mass * at }, Comp::Rigid { rigid: *rigid, mass: mass * (1.0 - at) }),
+                Comp::Bellows(_) => return Err("An expansion joint cannot take a node inside it: put the node on the pipe next to it.".into()),
+                Comp::Reducer { .. } => return Err("A reducer cannot take a node inside it: put the node on the pipe next to it.".into()),
+                // A bend or tee is at the To node: it stays with the second part.
+                c => (Comp::Pipe, c.clone()),
+            };
             let num = free_num(m, (e.from + (e.to.max(e.from) - e.to.min(e.from)) / 2).max(e.from.min(e.to) + 1));
             // A cold spring is shared in proportion, so the cut stays the same in total (found by the
             // 0.6.0 review: both parts kept all of it).
-            let a = Element { d: e.d.map(|v| v * at), to: num, comp: crate::model::Comp::Pipe, cold: e.cold * at, ..e.clone() };
-            // The component at the To end stays with the second part.
-            let b = Element { id: fresh(m), from: num, d: e.d.map(|v| v * (1.0 - at)), cold: e.cold * (1.0 - at), ..e };
+            let a = Element { d: e.d.map(|v| v * at), to: num, comp: ca, cold: e.cold * at, ..e.clone() };
+            let b = Element { id: fresh(m), from: num, d: e.d.map(|v| v * (1.0 - at)), cold: e.cold * (1.0 - at), comp: cb, ..e };
             created.push(b.id);
             m.elements[i] = a;
             m.elements.insert(i + 1, b);
@@ -357,23 +430,13 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                 return Err("Node numbers start at 1 and step by at least 1.".into());
             }
             let order = m.node_order();
-            let map: HashMap<u32, u32> = order.iter().enumerate().map(|(i, n)| (*n, start + step * i as u32)).collect();
+            let too_big = || "Those numbers would go past the largest node number: start lower or use a smaller step.".to_string();
+            let map: HashMap<u32, u32> = order.iter().enumerate().map(|(i, n)| Ok((*n, step.checked_mul(i as u32).and_then(|x| x.checked_add(start)).ok_or_else(too_big)?))).collect::<Result<_, String>>()?;
             for e in &mut m.elements {
                 e.from = map[&e.from];
                 e.to = map[&e.to];
             }
-            for n in &mut m.nodes {
-                n.num = map.get(&n.num).copied().unwrap_or(n.num);
-            }
-            for s in &mut m.supports {
-                s.node = map.get(&s.node).copied().unwrap_or(s.node);
-            }
-            for s in &mut m.nozzles {
-                s.node = map.get(&s.node).copied().unwrap_or(s.node);
-            }
-            for s in &mut m.loads {
-                s.node = map.get(&s.node).copied().unwrap_or(s.node);
-            }
+            remap_nodes(m, &map);
             m.settings.step = step;
         }
         Op::Loop { id, width, height, up } => {
@@ -451,20 +514,44 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                 if let Some(ax) = mirror {
                     d[ax as usize] = -d[ax as usize];
                 }
+                // A hinged joint's pin is a direction too.
+                let mut comp = e.comp.clone();
+                if let (Some(ax), crate::model::Comp::Bellows(b)) = (mirror, &mut comp) {
+                    b.pin[ax as usize] = -b.pin[ax as usize];
+                }
                 let id = fresh(m);
                 created.push(id);
-                out.push(Element { id, from: map[&e.from], to: map[&e.to], d, ..e.clone() });
+                out.push(Element { id, from: map[&e.from], to: map[&e.to], d, comp, ..e.clone() });
             }
             m.elements.extend(out);
             let sups: Vec<Support> = m.supports.iter().filter(|s| s.node != first && map.contains_key(&s.node)).cloned().collect();
             for mut s in sups {
                 s.id = fresh(m);
                 s.node = map[&s.node];
-                if let (Some(ax), crate::model::SupKind::Restraint { dir }) = (mirror, &mut s.kind) {
+                // 0.7.20: every direction is mirrored (springs and rotational springs too, not only
+                // restraints), and so are the loads.
+                if let (Some(ax), crate::model::SupKind::Restraint { dir } | crate::model::SupKind::Spring { dir, .. } | crate::model::SupKind::Rotspring { dir, .. }) = (mirror, &mut s.kind) {
                     dir[ax as usize] = -dir[ax as usize];
                 }
                 created.push(s.id);
                 m.supports.push(s);
+            }
+            let loads: Vec<crate::model::Load> = m.loads.iter().filter(|l| l.node != first && map.contains_key(&l.node)).cloned().collect();
+            for mut l in loads {
+                l.id = fresh(m);
+                l.node = map[&l.node];
+                if let Some(ax) = mirror {
+                    // A force is mirrored; a moment is a turning, mirrored the other way.
+                    let a = ax as usize;
+                    l.f[a] = -l.f[a];
+                    for k in 0..3 {
+                        if k != a {
+                            l.m[k] = -l.m[k];
+                        }
+                    }
+                }
+                created.push(l.id);
+                m.loads.push(l);
             }
         }
         Op::SetSettings { s, units } => {
@@ -680,5 +767,139 @@ mod tests {
         assert!(d.m.supports.is_empty() && d.m.node(40).is_none());
         // A pipe in use cannot be deleted.
         assert!(d.apply(Op::Delete { ids: vec![1] }).is_err());
+    }
+}
+
+/// 0.7.20: edits keep what sits on the nodes, components and links (the audit's M4–M6, N7–N10).
+#[cfg(test)]
+mod keep {
+    use super::*;
+    use crate::examples::get;
+    use crate::model::{Comp, Element};
+
+    fn doc(id: &str) -> Doc {
+        Doc::new(get(id).expect("example"))
+    }
+
+    #[test]
+    fn renumber_keeps_thermowells_reliefs_and_the_harmonic_load() {
+        let mut d = doc("steam");
+        let (w, h) = (d.m.thermowells[0].node, d.m.settings.harmonic.as_ref().unwrap().node);
+        let order = d.m.node_order();
+        d.apply(Op::Renumber { start: 100, step: 5 }).expect("renumber");
+        let at = |n: u32| 100 + 5 * order.iter().position(|x| *x == n).unwrap() as u32;
+        assert_eq!(d.m.thermowells[0].node, at(w));
+        assert_eq!(d.m.settings.harmonic.as_ref().map(|x| x.node), Some(at(h)));
+        let mut r = doc("relief");
+        let (n, node) = (r.m.reliefs.len(), r.m.reliefs[0].node);
+        let order = r.m.node_order();
+        r.apply(Op::Renumber { start: 1, step: 1 }).expect("renumber");
+        assert_eq!(r.m.reliefs.len(), n);
+        assert_eq!(r.m.reliefs[0].node, 1 + order.iter().position(|x| *x == node).unwrap() as u32);
+        // Numbers past the largest are refused, not wrapped (or a panic).
+        assert!(r.apply(Op::Renumber { start: 1, step: u32::MAX / 2 }).is_err());
+    }
+
+    #[test]
+    fn a_thermowell_does_not_block_editing_its_node() {
+        let mut d = doc("steam");
+        let w = d.m.thermowells[0].node;
+        // Renaming the node in the table moves the well with it.
+        let e = d.m.elements.iter().find(|e| e.to == w).unwrap().clone();
+        let next = d.m.elements.iter().find(|x| x.from == w).cloned();
+        let free = 9990;
+        if next.is_none() {
+            d.apply(Op::Set { item: Item::Element(Element { to: free, ..e.clone() }) }).expect("rename");
+            assert_eq!(d.m.thermowells[0].node, free);
+        }
+        // Deleting every element at the node leaves the well on its own.
+        let mut d = doc("steam");
+        let ids: Vec<u32> = d.m.elements.iter().filter(|e| e.from == w || e.to == w).map(|e| e.id).collect();
+        d.apply(Op::Delete { ids }).expect("delete");
+        assert_eq!(d.m.thermowells[0].node, 0);
+    }
+
+    #[test]
+    fn a_node_inside_a_valve_keeps_it_a_valve() {
+        let mut d = doc("relief");
+        let v = d.m.elements.iter().find(|e| matches!(e.comp, Comp::Rigid { .. })).unwrap().clone();
+        let Comp::Rigid { mass, .. } = v.comp else { unreachable!() };
+        d.apply(Op::Split { id: v.id, at: 0.25 }).expect("split");
+        let parts: Vec<f64> = d.m.elements.iter().filter_map(|e| if let Comp::Rigid { mass, .. } = e.comp { Some(mass) } else { None }).collect();
+        assert_eq!(parts.len(), 2);
+        assert!((parts[0] - 0.25 * mass).abs() < 1e-9 && (parts[0] + parts[1] - mass).abs() < 1e-9, "{parts:?}");
+        // A joint or a reducer is refused.
+        let mut b = doc("bellows");
+        let j = b.m.elements.iter().find(|e| matches!(e.comp, Comp::Bellows(_))).unwrap().id;
+        assert!(b.apply(Op::Split { id: j, at: 0.5 }).is_err());
+        let mut h = doc("header");
+        let r = h.m.elements.iter().find(|e| matches!(e.comp, Comp::Reducer { .. })).unwrap().id;
+        assert!(h.apply(Op::Split { id: r, at: 0.5 }).is_err());
+    }
+
+    #[test]
+    fn a_new_nozzle_on_a_nozzle_node_keeps_its_links() {
+        let mut d = doc("compressor");
+        let z = d.m.nozzles[0].clone();
+        assert!(d.m.equipment[0].nozzles.contains(&z.id));
+        let made = d.apply(Op::Add { item: Item::Nozzle(crate::model::Nozzle { name: "new".into(), ..z.clone() }), after: None }).expect("nozzle");
+        assert_eq!(made, vec![z.id]);
+        assert!(d.m.nozzles.iter().any(|x| x.id == z.id && x.name == "new"));
+        assert!(d.m.equipment[0].nozzles.contains(&z.id));
+    }
+
+    #[test]
+    fn a_mirrored_copy_mirrors_springs_and_copies_loads() {
+        let mut d = crate::examples::table("m", &[(10, 20, 3.0, 0.0, 0.0), (20, 30, 0.0, 0.0, 2.0)]);
+        d.apply(Op::Add { item: Item::Support(Support { node: 30, kind: crate::model::SupKind::Spring { dir: [0.0, 0.0, 1.0], k: 1e5 }, ..Default::default() }), after: None }).unwrap();
+        d.apply(Op::Add { item: Item::Load(crate::model::Load { node: 30, f: [0.0, 0.0, 500.0], m: [10.0, 0.0, 0.0], ..Default::default() }), after: None }).unwrap();
+        let ids: Vec<u32> = d.m.elements.iter().map(|e| e.id).collect();
+        d.apply(Op::Duplicate { ids, at: 30, mirror: Some(2) }).expect("copy");
+        let springs: Vec<[f64; 3]> = d.m.supports.iter().filter_map(|s| if let crate::model::SupKind::Spring { dir, .. } = s.kind { Some(dir) } else { None }).collect();
+        assert!(springs.contains(&[0.0, 0.0, 1.0]) && springs.contains(&[0.0, 0.0, -1.0]), "{springs:?}");
+        assert_eq!(d.m.loads.len(), 2);
+        let copy = d.m.loads.iter().find(|l| l.node != 30).unwrap();
+        assert_eq!(copy.f, [0.0, 0.0, -500.0]);
+        assert_eq!(copy.m, [-10.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn undo_back_to_the_saved_state_is_not_unsaved() {
+        let mut d = doc("lbend");
+        assert!(!d.dirty);
+        let e = d.m.elements[0].clone();
+        d.apply(Op::Set { item: Item::Element(Element { extra: 100.0, ..e.clone() }) }).unwrap();
+        assert!(d.dirty);
+        d.undo();
+        assert!(!d.dirty);
+        d.redo();
+        assert!(d.dirty);
+        d.mark_saved();
+        d.undo();
+        assert!(d.dirty);
+        d.redo();
+        assert!(!d.dirty);
+        d.mark_unsaved();
+        assert!(d.dirty);
+    }
+
+    #[test]
+    fn damaged_files_lose_only_what_is_damaged() {
+        let m = get("pump").unwrap();
+        let (ns, nz) = (m.supports.len(), m.nozzles.len());
+        let mut v = serde_json::to_value(&m).unwrap();
+        v["supports"][0]["gap"] = serde_json::json!(-0.001);
+        v["supports"][1]["mu"] = serde_json::json!(5.0);
+        let (m2, warn) = crate::model::from_json(&format!("\u{feff}{v}")).expect("opens");
+        assert_eq!((m2.supports.len(), m2.nozzles.len()), (ns, nz), "{warn:?}");
+        assert!(m2.supports[0].gap == 0.0 && m2.supports[1].mu == 2.0);
+        assert!(warn.iter().any(|w| w.contains("gap was damaged")));
+        assert!(!warn.iter().any(|w| w.contains("load cases were damaged")), "{warn:?}");
+        // An element without its From node is left out, not joined at node 10.
+        let mut v = serde_json::to_value(&m).unwrap();
+        v["elements"][2].as_object_mut().unwrap().remove("from");
+        let (m3, warn) = crate::model::from_json(&v.to_string()).expect("opens");
+        assert_eq!(m3.elements.len(), m.elements.len() - 1);
+        assert!(warn.iter().any(|w| w.contains("no From or To node")));
     }
 }

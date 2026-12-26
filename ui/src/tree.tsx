@@ -1,7 +1,7 @@
 // The model tree (0.6.2, after Datum Mesh): everything in the model in one list with counts, a
 // filter, and Model and Results tabs. A click selects an item (its card opens over the view) or
 // opens the dialog that edits that kind of item.
-import { For, Show, createSignal, JSX } from "solid-js";
+import { For, Show, createSignal, createMemo, JSX } from "solid-js";
 import { model, sel, setSel, setView, setTab } from "./store";
 import { results, stale, setCaseId } from "./rstate";
 import { Icon } from "./ui";
@@ -17,7 +17,11 @@ export const openCard = () => setCardOpen(true);
 const [filter, setFilter] = createSignal("");
 const [open, setOpen] = createSignal<Record<string, boolean>>({ elements: false, supports: true });
 
-type Row = { label: string; on?: boolean; go: () => void };
+/** A row: the item's kind and id (it is marked while that item is selected). The rows are made
+ *  again only when the model changes, not on each selection (0.7.21: every click made all the rows,
+ *  1600 supports on a large model, again). */
+type Row = { label: string; kind: "element" | "support" | "nozzle" | "load"; id: number; go: () => void };
+const isSel = (r: Row) => { const s = sel(); return !!s && s.kind === r.kind && s.id === r.id; };
 /** A group: its icon, name and count; rows under it when it is open (or when the filter matches). */
 const Group = (p: { k: string; i: string; l: string; n: number | string; rows?: Row[]; go?: () => void }) => {
   const f = () => filter().trim().toLowerCase();
@@ -29,7 +33,7 @@ const Group = (p: { k: string; i: string; l: string; n: number | string; rows?: 
       <button class="ti" onClick={() => { if (p.rows) setOpen(o => ({ ...o, [p.k]: !o[p.k] })); else p.go?.(); }} title={p.rows ? `Show or hide the ${p.l.toLowerCase()}` : `Open ${p.l}`}>
         <span class="tw">{p.rows ? (shown() ? "▾" : "▸") : ""}</span><Icon n={p.i} /><b>{p.l}</b><em>{p.n}</em>
       </button>
-      <Show when={shown()}><For each={rows()}>{r => <button class="ti k" classList={{ sel: !!r.on }} onClick={r.go}><b>{r.label}</b></button>}</For></Show>
+      <Show when={shown()}><For each={rows()}>{r => <button class="ti k" classList={{ sel: isSel(r) }} onClick={r.go}><b>{r.label}</b></button>}</For></Show>
     </Show>
   );
 };
@@ -40,12 +44,16 @@ const pick = (kind: "element" | "support" | "nozzle" | "load", id: number) => { 
 
 const ModelTree = () => {
   const m = () => model()!;
-  const s = () => sel();
+  // Rows from the model alone, so a selection does not make them again.
+  const elRows = createMemo(() => m().elements.map(e => ({ label: `${e.from} → ${e.to} · ${e.comp.kind}${e.soil ? " · buried" : ""}`, kind: "element" as const, id: e.id, go: () => pick("element", e.id) })));
+  const supRows = createMemo(() => m().supports.map(x => ({ label: `${x.tag || supName(x.kind.kind)} · ${supName(x.kind.kind).toLowerCase()} · node ${x.node}`, kind: "support" as const, id: x.id, go: () => pick("support", x.id) })));
+  const nozRows = createMemo(() => m().nozzles.map(z => ({ label: `${z.name} · node ${z.node}`, kind: "nozzle" as const, id: z.id, go: () => pick("nozzle", z.id) })));
+  const loadRows = createMemo(() => m().loads.map(l => ({ label: `Node ${l.node}`, kind: "load" as const, id: l.id, go: () => pick("load", l.id) })));
   return (
     <div class="tlist">
       <button class="troot" onClick={() => { setSel(null); setView("model"); openCard(); }} title="The model's settings: code, units, analysis, occasional loads, dynamics"><Icon n="pipe" /><b>{m().name || "Untitled"}</b></button>
       <Head>Route</Head>
-      <Group k="elements" i="addel" l="Elements" n={m().elements.length} rows={m().elements.map(e => ({ label: `${e.from} → ${e.to} · ${e.comp.kind}${e.soil ? " · buried" : ""}`, on: s()?.kind === "element" && s()!.id === e.id, go: () => pick("element", e.id) }))} />
+      <Group k="elements" i="addel" l="Elements" n={m().elements.length} rows={elRows()} />
       <Group k="nodes" i="dist" l="Nodes" n={m().nodes.length} go={() => { setTab("home"); setView("model"); }} />
       <Head>Properties</Head>
       <Group k="pipes" i="pipe" l="Pipes" n={m().pipes.length} go={() => P.pipes()} />
@@ -53,10 +61,10 @@ const ModelTree = () => {
       <Group k="conds" i="temp" l="Line conditions" n={m().conds.length} go={() => P.conds()} />
       <Group k="jackets" i="jacket" l="Jackets" n={(m().jackets ?? []).length} go={() => P.jacketDialog()} />
       <Head>Supports and loads</Head>
-      <Group k="supports" i="anchor" l="Supports" n={m().supports.length} rows={m().supports.map(x => ({ label: `${x.tag || supName(x.kind.kind)} · ${supName(x.kind.kind).toLowerCase()} · node ${x.node}`, on: s()?.kind === "support" && s()!.id === x.id, go: () => pick("support", x.id) }))} />
-      <Group k="nozzles" i="nozzle" l="Nozzles" n={m().nozzles.length} rows={m().nozzles.map(z => ({ label: `${z.name} · node ${z.node}`, on: s()?.kind === "nozzle" && s()!.id === z.id, go: () => pick("nozzle", z.id) }))} />
+      <Group k="supports" i="anchor" l="Supports" n={m().supports.length} rows={supRows()} />
+      <Group k="nozzles" i="nozzle" l="Nozzles" n={m().nozzles.length} rows={nozRows()} />
       <Group k="equipment" i="opts" l="Equipment" n={(m().equipment ?? []).length} go={() => P.equipmentDialog()} />
-      <Group k="loads" i="force" l="Point loads" n={m().loads.length} rows={m().loads.map(l => ({ label: `Node ${l.node}`, on: s()?.kind === "load" && s()!.id === l.id, go: () => pick("load", l.id) }))} />
+      <Group k="loads" i="force" l="Point loads" n={m().loads.length} rows={loadRows()} />
       <Group k="occ" i="wind" l="Wind and seismic" n={[m().settings.wind_q > 0 || (m().settings.wind_profile ?? []).length ? "wind" : "", m().settings.seis.some(v => v !== 0) ? "seismic" : ""].filter(Boolean).join(", ") || "none"} go={() => { setSel(null); openCard(); }} />
       <Group k="relief" i="relief" l="Relief valves" n={(m().reliefs ?? []).length} go={() => P.reliefDialog()} />
       <Group k="soils" i="soil" l="Soils" n={(m().soils ?? []).length} go={() => P.soilDialog()} />

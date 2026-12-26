@@ -95,12 +95,26 @@ const shots = process.env.SHOTS;
     console.log("EDIT\n" + [...self].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, t]) => `${(t / 1000).toFixed(0)} ms  ${k}`).join("\n"));
   }
   await p.waitForTimeout(1500);
+  // 0.7.21: a selection (a row of the table, then a click on the 3D view) is drawn without building
+  // the scene or the tree again (each took about a second on this model).
+  const frames = () => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  // Timed in the page, from the row's press to the second frame drawn after it.
+  const pickRow = k => p.evaluate(k => new Promise(r => { const t0 = performance.now(); document.querySelector(`.egrid tbody tr:not(.spacer):nth-child(${k}) td.rn`).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); requestAnimationFrame(() => requestAnimationFrame(() => r(Math.round(performance.now() - t0)))); }), k);
+  await pickRow(8); await p.waitForTimeout(400);
+  const selRow = Math.min(await pickRow(9), await pickRow(10));
+  console.log(`select a row: ${selRow} ms`);
+  const cv = await (await p.$(".v3d canvas")).boundingBox();
+  const t3 = Date.now(); await p.mouse.click(cv.x + cv.width * 0.5, cv.y + cv.height * 0.5); await frames(); const sel3d = Date.now() - t3;
+  console.log(`a click in the 3D view: ${sel3d} ms`);
+  await p.waitForTimeout(500);
   // The results: code stresses of the expansion case.
   await p.click('.side button[title="Results"]');
   const res = await ms("results tables", async () => { await p.click('.rtabs button:text-is("Code stresses")'); }, () => document.querySelectorAll(".rtable tbody tr").length > 100);
   check(`opening ${n} elements takes under 3.5 s (${open} ms)`, open < 3500);
   check(`an edit is drawn again in under 1.2 s (${edit} ms)`, edit < 1200);
   check(`the code stresses table appears in under 1.5 s (${res} ms)`, res < 1500);
+  check(`a selection from the table is drawn in under 160 ms (${selRow} ms)`, selRow < 160);
+  check(`a click in the 3D view selects in under 220 ms (${sel3d} ms)`, sel3d < 220);
   if (process.env.SHOT_COMPRESSOR) {
     await p.click('.side button[title="Model"]');
     await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(200);

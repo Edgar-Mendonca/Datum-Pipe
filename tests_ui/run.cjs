@@ -1102,6 +1102,49 @@ const shots = process.env.SHOTS;
     check("… every element is printed, the table continued over pages under its heading", pr.rows === fix.models.big.m.elements.length && pr.cont > 3, `${pr.rows} of ${fix.models.big.m.elements.length}, ${pr.cont} continued`);
     await p.keyboard.press("Escape"); await p.waitForTimeout(300); }
 
+  // 0.7.21: the 3D view. A click on a support's symbol picks the support (a node within 14 px won,
+  // even behind pipe, so a support on its node could never be picked); the node ball still picks the
+  // node. On a large model: zooming in does not cut the pipe away (the near plane was set by Fit
+  // alone), a selection builds neither the scene nor the tree again, and the node numbers show
+  // without overlapping (none showed above 400 nodes).
+  { const v3 = (f, a) => p.$eval(".v3d", (e, [f, a]) => e.__v3d ? new Function("v", "a", f)(e.__v3d, a) : null, [f.toString().replace(/^[^{]*{|}$/g, ""), a]);
+    await open("steam"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Model"]').catch(() => {}); await p.waitForTimeout(150);
+    // A rest on a pipe that runs east-west, seen from the front, close up.
+    const tgt = await p.evaluate(() => { const { m, geom: g } = window.__cur; for (const sp of m.supports) { if (sp.kind.kind !== "rest" || m.supports.filter(x => x.node === sp.node).length > 1) continue; const pi = g.node_point[String(sp.node)]; const sg = g.segs.find(s => (s.a === pi || s.b === pi) && s.shape.kind === "straight"); if (!sg) continue; const a = g.points[sg.a].p, b = g.points[sg.b].p; if (Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) > 1e-6) continue; const od = m.pipes.find(q => q.id === sg.pipe).od; return { id: sp.id, node: sp.node, p: g.points[pi].p, od }; } return null; });
+    await v3(`const [q, od] = a; v.controls.target.set(q[0], q[1], q[2]); v.camera.up.set(0, 1, 0); v.camera.position.set(q[0], q[1] + od * 8, q[2] + od * 60); v.controls.update();`, [tgt.p, tgt.od]); await p.waitForTimeout(300);
+    const below = await v3(`return v.toPage(a[0][0], a[0][1] - a[1] * 1.1, a[0][2])`, [tgt.p, tgt.od]);
+    if (below) await p.mouse.click(below[0], below[1]); await p.waitForTimeout(250);
+    check("a click on a support's symbol selects the support", (await p.$eval(".v3d", e => e.dataset.sel)) === `support:${tgt.id}`, `${await p.$eval(".v3d", e => e.dataset.sel)} (support ${tgt.id} at node ${tgt.node})`);
+    check("… the tree marks its row", ((await p.textContent(".tree .ti.k.sel").catch(() => "")) ?? "").includes(`node ${tgt.node}`));
+    const at = await v3(`return v.toPage(a[0], a[1], a[2])`, tgt.p);
+    if (at) await p.mouse.click(at[0], at[1]); await p.waitForTimeout(250);
+    check("… and a click on its node's ball selects the node", (await p.$eval(".v3d", e => e.dataset.sel)) === `node:${tgt.node}`, await p.$eval(".v3d", e => e.dataset.sel));
+    check("… drawn in the selection's colour", +(await p.$eval(".v3d", e => e.dataset.selTris)) > 0);
+    // The large model.
+    await p.evaluate(() => { window.__openNext = "big"; }); await p.keyboard.press("Control+o"); await p.waitForTimeout(400);
+    if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(300); }
+    await p.evaluate(() => { window.__openNext = null; });
+    await p.waitForFunction(n => (document.querySelector(".etable header")?.textContent ?? "").includes(`${n} elements`), fix.models.big.m.elements.length, { timeout: 30000 }); await p.waitForTimeout(1500);
+    // The numbers seen whole: some show, none overlaps another.
+    const lab = async () => p.$$eval(".v3d .nlabel", els => { const r = els.filter(e => e.style.display !== "none").map(e => e.getBoundingClientRect()); let over = 0; for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) if (r[i].left < r[j].right && r[j].left < r[i].right && r[i].top < r[j].bottom && r[j].top < r[i].bottom) over++; return { n: r.length, over }; });
+    const l0 = await lab();
+    check(`a model with ${fix.models.big.m.nodes.length} nodes shows node numbers (${l0.n}), none overlapping another`, l0.n >= 10 && l0.over === 0, JSON.stringify(l0));
+    // A selection: no build of the scene, the tree's rows kept (only the marked one changes).
+    const b0 = await p.$eval(".v3d", e => +e.dataset.builds);
+    await p.evaluate(() => { document.querySelectorAll(".tree .ti.k").forEach(e => { e.__kept = 1; }); });
+    await p.click(".egrid tbody tr:not(.spacer):nth-child(5) td.rn"); await p.waitForTimeout(300);
+    await p.click(".tree .ti.k >> nth=3"); await p.waitForTimeout(300);
+    const cv = await (await p.$(".v3d canvas")).boundingBox(); await p.mouse.click(cv.x + cv.width / 2, cv.y + cv.height / 2); await p.waitForTimeout(300);
+    const kept = await p.evaluate(() => { const r = [...document.querySelectorAll(".tree .ti.k")]; return { n: r.length, kept: r.filter(e => e.__kept).length }; });
+    check("a selection on the large model builds the 3D scene no more", (await p.$eval(".v3d", e => +e.dataset.builds)) === b0, `${b0} → ${await p.$eval(".v3d", e => e.dataset.builds)}`);
+    check("… nor the tree's rows", kept.n > 100 && kept.kept === kept.n, JSON.stringify(kept));
+    // Close to a pipe (2 m away on a model 6 km across): the near plane is well inside that.
+    const mid = await p.evaluate(() => { const g = window.__cur.geom, sg = g.segs[Math.floor(g.segs.length / 2)], a = g.points[sg.a].p, b = g.points[sg.b].p; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]; });
+    await v3(`v.controls.target.set(a[0], a[1], a[2]); v.camera.position.set(a[0] + 1.2, a[1] + 1.0, a[2] + 1.2); v.controls.update();`, mid); await p.waitForTimeout(300);
+    const near = +(await p.$eval(".v3d", e => e.dataset.near ?? "1e9"));
+    check(`zoomed in to 2 m from a pipe, the near plane is well inside (${near.toPrecision(3)} m)`, near < 0.05, String(near));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100); }
 
   // 0.7.20: edit without losing work.
   const rowsE = () => p.$$(".egrid tbody tr:not(.spacer):not(.newrow)");

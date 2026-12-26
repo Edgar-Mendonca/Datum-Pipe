@@ -206,19 +206,107 @@ const View3DInner = () => {
       const f = modeShown ? Math.sin(animT * 1.6) : 0.5 - 0.5 * Math.cos(animT);
       for (const [attr, base, dv] of deform) { const a = attr.array as Float32Array; for (let i = 0; i < a.length; i++) a[i] = base[i] + f * ampl * dv[i]; attr.needsUpdate = true; }
     }
-    camera.updateMatrixWorld(); turnCube(); adaptFloor();
+    clip(); camera.updateMatrixWorld(); turnCube(); adaptFloor();
     renderer.render(scene, camera);
     placeLabels();
   };
+  /** The camera's near and far planes follow its distance (0.7.21): set once by Fit, zooming in on a
+   *  large model cut the pipe away (near was a thousandth of the whole model's distance). */
+  let modelC = new THREE.Vector3(), modelR = 1;
+  const clip = () => {
+    const t = controls?.target ?? new THREE.Vector3(), dist = Math.max(camera.position.distanceTo(t), 1e-4);
+    const far = Math.max(dist * 6, camera.position.distanceTo(modelC) + modelR * 2, 1);
+    const near = Math.max(dist / 1000, far / 1e6, 1e-4);
+    if (Math.abs(camera.near - near) > near * 1e-3 || Math.abs(camera.far - far) > far * 1e-3) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
+    host.dataset.near = String(camera.near); host.dataset.camDist = String(dist);
+  };
+  // ---------- node numbers (0.7.21): every node's label, decluttered on screen ----------
+  /** Each label: its node, place and width on screen, and its element once it has been shown (made
+   *  then, so a large model does not carry thousands of them). */
+  type Lbl = { el: HTMLElement | null; n: number; p: THREE.Vector3; w: number; on: boolean };
+  let lbls: Lbl[] = [], lblH = 15, lblKey = "", lblT = 0, lblLast = 0, selNodeN = -1;
+  const lblEl = (L: Lbl) => {
+    if (!L.el) { const el = document.createElement("div"); el.className = "nlabel" + (L.n === selNodeN ? " on" : ""); el.textContent = String(L.n); el.dataset.n = String(L.n); labels.append(el); L.el = el; }
+    return L.el;
+  };
+  /** Labels always shown: the selected item's nodes. */
+  let lblAlways = new Set<number>();
+  const pv = new THREE.Vector3();
+  const toScreen = (p: THREE.Vector3, w: number, h: number): [number, number, number] | null => {
+    pv.copy(p).project(camera);
+    if (pv.z >= 1 || pv.z <= -1 || pv.x < -1.05 || pv.x > 1.05 || pv.y < -1.05 || pv.y > 1.05) return null;
+    return [(pv.x + 1) / 2 * w, (1 - pv.y) / 2 * h, pv.z];
+  };
+  /** Each frame: the labels shown follow the view; which are shown is decided as the view settles. */
   const placeLabels = () => {
     const w = renderer?.domElement.clientWidth || host.clientWidth, h = host.clientHeight;
-    for (const el of [...labels.children] as HTMLElement[]) {
-      const p = new THREE.Vector3(+el.dataset.x!, +el.dataset.y!, +el.dataset.z!).project(camera);
-      const vis = p.z < 1 && p.z > -1;
-      el.style.display = vis ? "" : "none";
-      el.style.transform = `translate(${(p.x + 1) / 2 * w + 6}px, ${(1 - p.y) / 2 * h - 16}px)`;
+    for (const L of lbls) {
+      if (!L.on || !L.el) continue;
+      const s = toScreen(L.p, w, h);
+      if (!s) { L.el.style.display = "none"; continue; }
+      L.el.style.display = "";
+      L.el.style.transform = `translate(${s[0] + 6}px, ${s[1] - 16}px)`;
     }
+    declutterSoon();
   };
+  /** At most one pass every 120 ms, and one after the last change. */
+  const declutterSoon = (now = false) => {
+    if (now) { clearTimeout(lblT); lblT = 0; lblKey = ""; declutter(); return; }
+    if (lblT) return;
+    lblT = window.setTimeout(() => { lblT = 0; lblLast = performance.now(); declutter(); }, Math.max(0, 120 - (performance.now() - lblLast)));
+  };
+  /** The pipe as chords for the labels' line of sight: [ax, ay, az, bx, by, bz, radius] each. */
+  let chords = new Float32Array(0);
+  /** Whether pipe nearer the camera than `p` (by more than `tol`) hides it. */
+  const hidden = (p: THREE.Vector3, tol: number) => {
+    const c = camera.position, dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z, a = dx * dx + dy * dy + dz * dz, L = Math.sqrt(a);
+    if (L <= tol) return false;
+    for (let i = 0; i < chords.length; i += 7) {
+      const ax = chords[i], ay = chords[i + 1], az = chords[i + 2], ex = chords[i + 3] - ax, ey = chords[i + 4] - ay, ez = chords[i + 5] - az, rr = chords[i + 6];
+      // Closest points of the sight line c→p (s) and the chord a→b (t), clamped (after Ericson).
+      const rx = c.x - ax, ry = c.y - ay, rz = c.z - az;
+      const e = ex * ex + ey * ey + ez * ez, f = ex * rx + ey * ry + ez * rz, cc = dx * rx + dy * ry + dz * rz, b = dx * ex + dy * ey + dz * ez;
+      const den = a * e - b * b;
+      let s = den > 1e-12 * a * e ? Math.min(1, Math.max(0, (b * f - cc * e) / den)) : 0;
+      let t = e > 0 ? (b * s + f) / e : 0;
+      if (t < 0) { t = 0; s = Math.min(1, Math.max(0, -cc / a)); } else if (t > 1) { t = 1; s = Math.min(1, Math.max(0, (b - cc) / a)); }
+      if (s * L > L - tol) continue;
+      const qx = c.x + dx * s - (ax + ex * t), qy = c.y + dy * s - (ay + ey * t), qz = c.z + dz * s - (az + ez * t);
+      if (qx * qx + qy * qy + qz * qz < rr * rr) return true;
+    }
+    return false;
+  };
+  /** Which labels show: the selected item's always, then the nearest first, each only where it
+   *  overlaps no label already placed and no pipe stands in front of its node. */
+  const declutter = () => {
+    if (!renderer || !lbls.length) return;
+    const w = renderer.domElement.clientWidth || host.clientWidth, h = host.clientHeight;
+    camera.updateMatrixWorld();
+    const key = camera.matrixWorld.elements.join(",") + camera.projectionMatrix.elements.join(",") + w + "," + h;
+    if (key === lblKey) return;
+    lblKey = key;
+    const cand: [Lbl, number, number, number][] = [];
+    for (const L of lbls) { const s = toScreen(L.p, w, h); if (s) cand.push([L, s[0] + 6, s[1] - 16, L.p.distanceToSquared(camera.position)]); }
+    cand.sort((x, y) => (+lblAlways.has(y[0].n) - +lblAlways.has(x[0].n)) || x[3] - y[3]);
+    const CELL = 48, grid = new Map<number, number[][]>(), on = new Set<Lbl>();
+    const cells = (x: number, y: number, ww: number) => { const out: number[] = []; for (let i = Math.floor(x / CELL); i <= Math.floor((x + ww) / CELL); i++) for (let j = Math.floor(y / CELL); j <= Math.floor((y + lblH) / CELL); j++) out.push(i * 100003 + j); return out; };
+    let tests = 0;
+    for (const [L, x, y] of cand) {
+      const always = lblAlways.has(L.n), r = [x - 1, y - 1, x + L.w + 1, y + lblH + 1], ks = cells(r[0], r[1], L.w + 2);
+      if (!always) {
+        if (x + L.w < 0 || y + lblH < 0 || x > w || y > h) continue;
+        if (ks.some(k => grid.get(k)?.some(q => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]))) continue;
+        if (++tests > 1500 || hidden(L.p, Math.max(lblTol.get(L.n) ?? 0, 1e-3))) continue;
+      }
+      on.add(L);
+      for (const k of ks) { const l = grid.get(k); if (l) l.push(r); else grid.set(k, [r]); }
+      lblEl(L).style.transform = `translate(${x}px, ${y}px)`;
+    }
+    for (const L of lbls) { const v = on.has(L); if (v) L.el!.style.display = ""; else if (L.on && L.el) L.el.style.display = "none"; L.on = v; }
+    host.dataset.labels = String(on.size);
+  };
+  /** How far behind pipe a node may be and still count as seen: the pipe's own size there. */
+  let lblTol = new Map<number, number>();
 
   /** The pipe's tubes kept from one build to the next (0.7.2): a change of colour, case or
    *  selection redraws without making a single tube again; an edit makes only the tubes it moved.
@@ -234,7 +322,7 @@ const View3DInner = () => {
     scene.remove(group); group.traverse(x => { const mm = x as THREE.Mesh; if (!mm.geometry?.userData.kept) mm.geometry?.dispose?.(); }); group = new THREE.Group(); scene.add(group);
     const lastGeo = geoCache; geoCache = new Map(); drawn = {};
     let made = 0;
-    pickables = []; deform = []; labels.innerHTML = "";
+    pickables = []; deform = []; labels.innerHTML = ""; lbls = []; lblKey = ""; selGrp = null; nodeInfo = new Map(); lblTol = new Map(); chords = new Float32Array(0);
     // The ground follows the theme (Light, Dark or Auto, which follows Windows), and nothing
     // else: 0.6.4 turned the view navy whenever results were coloured, which read as the window
     // going dark by itself once a model was analysed (0.7.1, the owner).
@@ -242,8 +330,6 @@ const View3DInner = () => {
     if (renderer) renderer.setClearColor(new THREE.Color(css("--bg2")));
     ground(); floorOn = false;
     const g = o.geom; if (!g || !g.segs.length) { for (const gg of lastGeo.values()) gg.dispose(); draw(); return; }
-    const s = sel();
-    const selEl = s?.kind === "element" ? s.id : null, selNode = s?.kind === "node" ? s.id : null;
     const res = results() && !stale() ? results() : null;
     const c = res ? curCase() : null;
     // A natural mode, when one is chosen, replaces the case's shape (and is always drawn moving).
@@ -270,7 +356,9 @@ const View3DInner = () => {
     // material is outlined (`userData.ol`), not the translucent insulation.
     const ol = <M extends THREE.Material>(m: M) => { m.userData.ol = true; return m; };
     const steel = ol(new THREE.MeshStandardMaterial({ color: 0xa3adb8, metalness: 0.6, roughness: 0.36 }));
-    const selMat = ol(new THREE.MeshStandardMaterial({ color: new THREE.Color(css("--blue")), metalness: 0.2, roughness: 0.45, emissive: new THREE.Color(css("--blue")), emissiveIntensity: 0.25 }));
+    // The selection is drawn over the scene (0.7.21, `showSel`), so a click builds nothing again.
+    selMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(css("--blue")), metalness: 0.2, roughness: 0.45, emissive: new THREE.Color(css("--blue")), emissiveIntensity: 0.25, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
+    selGlass = selMat.clone(); selGlass.transparent = true; selGlass.opacity = 0.45; selGlass.depthWrite = false;
     const insMat = new THREE.MeshStandardMaterial({ color: 0xdfe5ea, metalness: 0.4, roughness: 0.35, transparent: true, opacity: 0.3, depthWrite: false });
     const darkMat = ol(new THREE.MeshStandardMaterial({ color: 0x56616d, metalness: 0.55, roughness: 0.38 }));
     const supMat = ol(new THREE.MeshStandardMaterial({ color: new THREE.Color(css("--green")), metalness: 0.15, roughness: 0.5 }));
@@ -288,7 +376,6 @@ const View3DInner = () => {
     const soilMat = ol(new THREE.MeshStandardMaterial({ color: 0x9c7a4f, roughness: 0.8 }));
     const buried = new Set((model()?.elements ?? []).filter(e => e.soil).map(e => e.id));
     const matFor = (si: number, sg: Seg) => {
-      if (sg.element === selEl) return selMat;
       const col = ratios ? ratioColour(ratios[si]) : moves ? ratioColour(moves[si] / mmax) : cat ? cat.colourOf(si) : null;
       if (col) { if (!colourMats.has(col)) colourMats.set(col, ol(new THREE.MeshStandardMaterial({ color: col, metalness: 0.1, roughness: 0.5 }))); return colourMats.get(col)!; }
       return sg.rigid ? darkMat : buried.has(sg.element) ? soilMat : steel;
@@ -383,6 +470,14 @@ const View3DInner = () => {
       const lg = new THREE.BufferGeometry(); lg.setAttribute("position", new THREE.Float32BufferAttribute(lp, 3)); lg.setAttribute("color", new THREE.Float32BufferAttribute(lc, 3));
       group.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true })));
     }
+    // The pipe as chords, for whether a node's number is hidden behind it (0.7.21).
+    { const ch: number[] = [];
+      g.segs.forEach(sg => {
+        const p = pipeOf(sg.pipe); if (sg.jacket || !p) return;
+        const rr = drawMode() === "centre" ? Math.max(p.od * CL_ROD, 0.002) : p.od / 2, n = sg.shape.kind === "arc" ? 4 : 1;
+        for (let k = 0; k < n; k++) ch.push(...segAt(g, sg, k / n)[0], ...segAt(g, sg, (k + 1) / n)[0], rr);
+      });
+      chords = new Float32Array(ch); }
     // Tees: the run and the branch found from the pieces that meet at the tee's point.
     for (const t of g.tees) {
       const p = pipeOf(t.pipe); if (!p) continue;
@@ -400,17 +495,17 @@ const View3DInner = () => {
     for (const [num, pi] of Object.entries(g.node_point)) {
       const n = +num, pt = g.points[pi].p as Vec, od = localOd(pi)[0];
       const nodeR = od * (centre ? CL_BALL : NODE_BALL);
-      if (n !== selNode) { ballLo = Math.min(ballLo, nodeR / od); ballHi = Math.max(ballHi, nodeR / od); }
-      const br = n === selNode ? nodeR * 1.3 : nodeR, bk = `ball|${br.toPrecision(5)}|${big}`;
+      ballLo = Math.min(ballLo, nodeR / od); ballHi = Math.max(ballHi, nodeR / od);
+      nodeInfo.set(n, { p: V(pt), r: nodeR, od: localOd(pi)[1] });
+      const br = nodeR, bk = `ball|${br.toPrecision(5)}|${big}`;
       let bg = geoCache.get(bk) ?? lastGeo.get(bk);
       if (!bg) { bg = new THREE.SphereGeometry(br, big ? 8 : 14, big ? 6 : 10); bg.userData.kept = true; }
       geoCache.set(bk, bg);
-      const ball = new THREE.Mesh(bg, n === selNode ? selMat : darkMat);
+      const ball = new THREE.Mesh(bg, darkMat);
       ball.position.copy(V(pt)); ball.userData = { node: n }; ball.renderOrder = 2; group.add(ball); pickables.push(ball);
-      if (opts().labels && (Object.keys(g.node_point).length < 400 || n === selNode)) {
-        const el = document.createElement("div"); el.className = "nlabel" + (n === selNode ? " on" : ""); el.textContent = String(n);
-        el.dataset.x = String(pt[0]); el.dataset.y = String(pt[1]); el.dataset.z = String(pt[2]); labels.append(el);
-      }
+      // Every node's number (0.7.21: none above 400 nodes); `declutter` chooses which show.
+      if (opts().labels) lbls.push({ el: null, n, p: V(pt), w: 0, on: false });
+      lblTol.set(n, localOd(pi)[1] * 1.5);
     }
     // For the window checks: the node balls' radius over the pipe's diameter at their node.
     host.dataset.nodeBall = Number.isFinite(ballLo) ? `${ballLo.toFixed(3)},${ballHi.toFixed(3)}` : "";
@@ -425,8 +520,8 @@ const View3DInner = () => {
       const pi = g.node_point[String(sp.node)]; if (pi === undefined) continue;
       // An anchor at a nozzle is the equipment itself (drawn below).
       if (sp.kind.kind === "anchor" && atNozzle.has(sp.node)) continue;
-      const pt = g.points[pi].p as Vec, t = dirAt(pi), [r, ro] = radAt(pi), on = sp.id === (s?.kind === "support" ? s.id : -1);
-      const grp = supportSymbol(sp.kind, r, ro, t, { sup: on ? selMat : supMat, beam: on ? selMat : beamMat }, big);
+      const pt = g.points[pi].p as Vec, t = dirAt(pi), [r, ro] = radAt(pi);
+      const grp = supportSymbol(sp.kind, r, ro, t, { sup: supMat, beam: beamMat }, big);
       count(`support-${sp.kind.kind}`);
       grp.position.copy(V(pt)); grp.traverse(x => { x.userData = { support: sp.id }; }); group.add(grp); pickables.push(grp);
     }
@@ -441,7 +536,7 @@ const View3DInner = () => {
       // Floors scaled to the pipe (0.7.19), so a small line's nozzle is not a 0.7 m box.
       const [r] = radAt(pi), k = small(r), neck = Math.max(r * 2.2, 0.2 * k), B = Math.max(r * 7, 0.7 * k);
       flangeJoint(addv(pt, mul(ax, -Math.max(r * 0.35, 0.012 * k))), ax, r, Math.max(r * 0.5, 0.04 * k), false, { nozzle: z.id });
-      part(new THREE.CylinderGeometry(r * 1.02, r * 1.02, neck, 32), z.id === (s?.kind === "nozzle" ? s.id : -1) ? selMat : nozMat, addv(pt, mul(ax, -neck / 2 - Math.max(r * 0.7, 0.025 * k))), ax, { nozzle: z.id });
+      part(new THREE.CylinderGeometry(r * 1.02, r * 1.02, neck, 32), nozMat, addv(pt, mul(ax, -neck / 2 - Math.max(r * 0.7, 0.025 * k))), ax, { nozzle: z.id });
       count("nozzle");
       const eq = new THREE.Mesh(new RoundedBoxGeometry(B, B, B, 3, B * 0.12), eqMat);
       eq.position.copy(V(addv(pt, mul(ax, -neck - B / 2 - Math.max(r * 0.6, 0.02 * k))))); group.add(eq);
@@ -494,7 +589,67 @@ const View3DInner = () => {
     for (const [k, gg] of lastGeo) if (!geoCache.has(k)) gg.dispose();
     // For the window checks: how many builds, and how many tubes the last one had to make.
     host.dataset.builds = String(+(host.dataset.builds ?? 0) + 1); host.dataset.made = String(made); host.dataset.parts = JSON.stringify(drawn);
-    draw();
+    { const [blo, bhi] = bounds(g); modelC.set((blo[0] + bhi[0]) / 2, (blo[1] + bhi[1]) / 2, (blo[2] + bhi[2]) / 2); modelR = Math.max(0.5, ext / 2); }
+    // The labels' widths from two measured ones: the padding and a digit's width.
+    if (lbls.length) {
+      const probe = (t: string) => { const el = document.createElement("div"); el.className = "nlabel"; el.textContent = t; el.style.visibility = "hidden"; labels.append(el); const r = [el.offsetWidth, el.offsetHeight]; el.remove(); return r; };
+      const [w1, h1] = probe("0"), [w8] = probe("00000000"), cw = w8 > w1 ? (w8 - w1) / 7 : 6.5, pad = w1 ? w1 - cw : 6;
+      for (const L of lbls) L.w = Math.ceil(pad + cw * String(L.n).length) + 1;
+      lblH = h1 || 15;
+    }
+    showSel(false);
+    draw(); declutterSoon(true);
+  };
+  /** The selection, drawn over the scene in the selection's colour (0.7.21): the triangles of the
+   *  item picked, copied out of the merged meshes, and a larger ball for a node. A click changes
+   *  only this (it built the whole scene and took about a second on a large model). */
+  let selMat: THREE.Material | null = null, selGlass: THREE.Material | null = null;
+  let selGrp: THREE.Group | null = null;
+  /** Each node's place, its ball's radius and the pipe's outside diameter there. */
+  let nodeInfo = new Map<number, { p: THREE.Vector3; r: number; od: number }>();
+  const showSel = (redraw = true) => {
+    if (selGrp) { selGrp.parent?.remove(selGrp); selGrp.traverse(x => { const mm = x as THREE.Mesh; if (mm.isMesh && !mm.userData.shared) mm.geometry.dispose(); }); selGrp = null; }
+    const s = sel(), m = model();
+    // The selected item's nodes: their numbers always shown.
+    const always = new Set<number>();
+    if (s?.kind === "node") always.add(s.id);
+    else if (s?.kind === "element") { const e = m?.elements.find(x => x.id === s.id); if (e) { always.add(e.from); always.add(e.to); } }
+    else if (s) { const it = (s.kind === "support" ? m?.supports : s.kind === "nozzle" ? m?.nozzles : s.kind === "load" ? m?.loads : undefined) as { id: number; node: number }[] | undefined; const x = it?.find(q => q.id === s.id); if (x) always.add(x.node); }
+    lblAlways = always;
+    const was = selNodeN; selNodeN = s?.kind === "node" ? s.id : -1;
+    for (const L of lbls) if (L.el && (L.n === was || L.n === selNodeN)) L.el.classList.toggle("on", L.n === selNodeN);
+    let tris = 0;
+    if (s && selMat && ["element", "node", "support", "nozzle"].includes(s.kind)) {
+      const key = s.kind as string, gp = new THREE.Group(); selGrp = gp;
+      group.updateMatrixWorld(true);
+      group.traverse(x => {
+        const mm = x as THREE.Mesh; if (!mm.isMesh || Array.isArray(mm.material) || mm.parent === gp) return;
+        const mat = (mm.material as THREE.Material).transparent ? selGlass! : selMat!;
+        const ranges = mm.userData.ranges as Map<string, number[]> | undefined;
+        if (ranges) {
+          // A merged mesh: copy out the item's triangles.
+          const r = ranges.get(`${key}:${s.id}`); if (!r) return;
+          const src = mm.geometry, sp = src.getAttribute("position") as THREE.BufferAttribute, sn = src.getAttribute("normal") as THREE.BufferAttribute, ix = src.index!.array;
+          let n = 0; for (let i = 1; i < r.length; i += 2) n += r[i];
+          const pos = new Float32Array(n * 9), nor = new Float32Array(n * 9); let o = 0;
+          for (let i = 0; i < r.length; i += 2) for (let f = r[i]; f < r[i] + r[i + 1]; f++) for (let k = 0; k < 3; k++, o += 3) {
+            const v = ix[f * 3 + k]; pos[o] = sp.getX(v); pos[o + 1] = sp.getY(v); pos[o + 2] = sp.getZ(v); nor[o] = sn.getX(v); nor[o + 1] = sn.getY(v); nor[o + 2] = sn.getZ(v);
+          }
+          const gg = new THREE.BufferGeometry(); gg.setAttribute("position", new THREE.BufferAttribute(pos, 3)); gg.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+          const hm = new THREE.Mesh(gg, mat); hm.matrixAutoUpdate = false; hm.matrix.copy(mm.matrixWorld); hm.renderOrder = 3; hm.raycast = () => {}; gp.add(hm); tris += n;
+        } else if (mm.userData[key] === s.id) {
+          // A mesh of its own (one that moves with the deformed shape): drawn again over itself.
+          const hm = new THREE.Mesh(mm.geometry, mat); hm.matrixAutoUpdate = false; hm.matrix.copy(mm.matrixWorld); hm.renderOrder = 3; hm.userData.shared = true; hm.raycast = () => {}; gp.add(hm);
+          tris += (mm.geometry.index ? mm.geometry.index.count : mm.geometry.getAttribute("position").count) / 3;
+        }
+      });
+      const ni = s.kind === "node" ? nodeInfo.get(s.id) : undefined;
+      if (ni) { const b = new THREE.Mesh(new THREE.SphereGeometry(ni.r * 1.3, 14, 10), selMat); b.position.copy(ni.p); b.updateMatrix(); b.matrixAutoUpdate = false; b.renderOrder = 3; b.raycast = () => {}; gp.add(b); tris += 1; }
+      scene.add(gp);
+    }
+    // For the window checks: what is selected and how much of it is drawn.
+    host.dataset.sel = s ? `${s.kind}:${s.id}` : ""; host.dataset.selTris = String(tris);
+    if (redraw) { draw(); declutterSoon(true); }
   };
   /** Thousands of small meshes are thousands of draw calls: merge every still mesh that shares a
    *  material into one, keeping which element, node, support or nozzle each triangle belongs to so
@@ -545,7 +700,10 @@ const View3DInner = () => {
       merged.computeBoundingSphere();
       const big = new THREE.Mesh(merged, mat);
       big.renderOrder = Math.max(...list.map(mm => mm.renderOrder));
-      big.userData = { pick: (face: number) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= face) lo = mid; else hi = mid - 1; } return tags[lo]; } };
+      // Each item's triangles, as [first, count] pairs by "kind:id", for drawing the selection.
+      const ranges = new Map<string, number[]>();
+      list.forEach((mm, i) => { const n = icount(mm.geometry) / 3; for (const k of ["element", "node", "support", "nozzle"]) if (mm.userData[k] !== undefined) { const key = `${k}:${mm.userData[k]}`, r = ranges.get(key); if (r && r[r.length - 2] + r[r.length - 1] === starts[i]) r[r.length - 1] += n; else if (r) r.push(starts[i], n); else ranges.set(key, [starts[i], n]); } });
+      big.userData = { ranges, pick: (face: number) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= face) lo = mid; else hi = mid - 1; } return tags[lo]; } };
       const picked = list.some(mm => pickables.includes(mm) || pickables.some(p => p !== mm && p.getObjectById(mm.id)));
       for (const mm of list) { mm.parent?.remove(mm); if (!mm.geometry.userData.kept) mm.geometry.dispose(); }
       group.add(big);
@@ -744,7 +902,6 @@ const View3DInner = () => {
     const fov = Math.min(camera.fov, 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * freeAspect)));
     const d = r / Math.sin(THREE.MathUtils.degToRad(fov / 2)) * 0.9;
     camera.position.copy(c.clone().add(dir.multiplyScalar(d)));
-    camera.near = d / 1000; camera.far = d * 100; camera.updateProjectionMatrix();
     controls?.target.copy(c); controls?.update(); draw();
   };
   const stdView = (v: string) => {
@@ -804,23 +961,27 @@ const View3DInner = () => {
     // Click (not drag) to select.
     let down: [number, number] | null = null;
     renderer.domElement.addEventListener("pointerdown", e => { down = [e.clientX, e.clientY]; });
-    // What is under the pointer: a node within 14 px wins (nodes are small targets), else what the
-    // ray hits first.
+    // What is under the pointer (0.7.21): what the ray hits first. A support, nozzle or node ball
+    // hit is picked as it is; over pipe (or nothing), a node whose ball is within a few pixels of the
+    // pointer and not behind that pipe by more than the pipe's size (a node within 14 px won, even
+    // behind pipe: on a dense view the pipe, and a support on its node, could not be picked).
     const pickAt = (e: MouseEvent): Record<string, number> => {
-      const r = renderer!.domElement.getBoundingClientRect();
-      const m = model();
-      let best: [number, number] | null = null;
-      for (const n of m?.nodes ?? []) {
-        const v = V([n.x, n.y, n.z]).project(camera);
-        if (v.z > 1) continue;
-        const d = Math.hypot((v.x + 1) / 2 * r.width - (e.clientX - r.left), (1 - v.y) / 2 * r.height - (e.clientY - r.top));
-        if (d < 14 && (!best || d < best[1])) best = [n.num, d];
-      }
-      if (best) return { node: best[0] };
-      const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
+      const r = renderer!.domElement.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(mx / r.width * 2 - 1, -my / r.height * 2 + 1), camera);
       const hit = ray.intersectObjects(pickables, true)[0];
-      const u = hit?.object.userData ?? {};
-      return u.pick && hit?.faceIndex !== undefined && hit.faceIndex !== null ? u.pick(hit.faceIndex) : u;
+      const u0 = hit?.object.userData ?? {};
+      const u: Record<string, number> = u0.pick && hit?.faceIndex !== undefined && hit.faceIndex !== null ? u0.pick(hit.faceIndex) : u0;
+      if (u.support !== undefined || u.nozzle !== undefined || u.node !== undefined) return u;
+      const k = r.height / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      let best: [number, number] | null = null;
+      for (const [n, ni] of nodeInfo) {
+        const s = toScreen(ni.p, r.width, r.height); if (!s) continue;
+        const d = Math.hypot(s[0] - mx, s[1] - my), far = camera.position.distanceTo(ni.p);
+        if (d > Math.max(6, ni.r / far * k + 3)) continue;
+        if (hit && far > hit.distance + Math.max(ni.od * 1.5, ni.r * 2)) continue;
+        if (!best || d < best[1]) best = [n, d];
+      }
+      return best ? { node: best[0] } : u;
     };
     // Right-click (not a right-drag, which pans): select what is under the pointer and offer what
     // can be done to it.
@@ -842,6 +1003,8 @@ const View3DInner = () => {
       else setSel(null);
     });
     setFit(fit); setStdView(stdView);
+    // For the window checks: the camera, the controls and a world point's place on the page.
+    (host as any).__v3d = { camera, controls, toPage: (x: number, y: number, z: number) => { const b = renderer!.domElement.getBoundingClientRect(), s = toScreen(new THREE.Vector3(x, y, z), b.width, b.height); return s && [b.left + s[0], b.top + s[1]]; } };
     build(); setTimeout(fit, 30);
     const tick = (t: number) => { anim = requestAnimationFrame(tick); if (((show().anim && show().deformed) || modeShown) && deform.length) { animT = t * speed() / 600; draw(); } };
     anim = requestAnimationFrame(tick);
@@ -853,8 +1016,9 @@ const View3DInner = () => {
       renderer?.dispose(); renderer?.forceContextLoss(); renderer = null;
     });
   });
-  createEffect(on([() => out(), sel, results, stale, show, colourBy, drawMode, curCase, () => opts().labels, () => opts().contours, () => opts().deform, themeTick], () => { if (!failed) later(); }, { defer: true }));
+  createEffect(on([() => out(), results, stale, show, colourBy, drawMode, curCase, () => opts().labels, () => opts().contours, () => opts().deform, themeTick], () => { if (!failed) later(); }, { defer: true }));
   createEffect(on([cardOpen, () => !!sel()], () => requestAnimationFrame(resize), { defer: true }));
+  createEffect(on(sel, () => { if (!failed && renderer) showSel(); }, { defer: true }));
   // The model's first elements: fit as it grows from nothing.
   createEffect(on(() => out()?.geom?.points.length ?? 0, (n, prev) => { if (renderer && (prev ?? 0) < 2 && n >= 2) setTimeout(fit, 20); }, { defer: true }));
 

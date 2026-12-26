@@ -53,7 +53,12 @@ export interface Settings { n_ope?: number; sus_ope?: boolean; ambient: number; 
 export interface Model {
   format: number; name: string; notes: string; units: "SI" | "US"; project: Project; settings: Settings;
   nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[]; thermowells?: Thermowell[]; jackets?: Jacket[];
+  /** The report builder's choices (0.7.23), saved with the model. */
+  report?: ReportSetup;
 }
+/** The report builder's choices (0.7.23): the sections in print order (the window's keys), the ones
+ *  left out, your notes, and the load cases whose full tables go in. */
+export interface ReportSetup { order: string[]; off: string[]; notes: string; cases: number[] }
 /** A thermowell (0.7.9): shape, material, flow, and the check's coefficients and limits (SI). */
 export interface Thermowell { name: string; node: number; shape: "straight" | "tapered" | "stepped"; length: number; root: number; tip: number; bore: number; step: number; shield: number; tip_t: number; fillet: number; fillet_step: number; e: number; rho_m: number; allow: number; fatigue: number; e_ref: number; fe: number; sensor: number; rho_s: number; mount: "stiffness" | "threaded" | "welded"; mount_k: number; velocity: number; rho_f: number; visc: number; pressure: number; st: number; st_auto: boolean; cd: number; cl: number; cdi: number; ca: number; damping: number; rule: "limit" | "ptc"; limit: number }
 export interface ThermowellCheck { name: string; node: number; pressure: number; rho_f: number; reynolds: number; st: number; fs: number; fn_beam: number; hc: number; fn_: number; ratio: number; rule: string; upper: number; band: boolean; freq_pass: boolean; steady: number; steady_at: number; steady_root: number; steady_step: number; vm: number; vm_at: number; vm_allow: number; cyclic_lift: number; cyclic_drag: number; amp_lift: number; amp_drag: number; kt_root: number; kt_step: number; cyclic: number; cyclic_at: number; fatigue_allow: number; v_ir: number; cyclic_ir: number; hoop: number; p_shank: number; p_tip: number; p_rating: number; scruton: number; allow: number; fatigue: number; pass: boolean; notes: string[]; scope: string[]; sweep: [number, number][] }

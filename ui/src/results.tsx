@@ -40,6 +40,7 @@ export const ResultsRibbon = () => {
     <G l="Tables" h="results"><S><B i="table" l="Summary" off={!r()} run={() => openTable("summary")} /><B i="table" l="Code Stresses" off={!r()} run={() => openTable("stress")} /><B i="table" l="Displacements" off={!r()} run={() => openTable("disp")} /></S>
       <S><B i="table" l="Support Loads" off={!r()} run={() => openTable("supports")} /><B i="nozzle" l="Nozzle Loads" off={!r()} run={() => openTable("nozzles")} /><B i="table" l="Forces" off={!r()} run={() => openTable("forces")} /></S></G>
     <G l="Output" h="results"><B big i="export" l="Output" off={!r()} run={outputDialog} title="Chosen cases and reports to a spreadsheet file (CSV)" /></G>
+    <G l="Report" h="report"><B big i="report" l="Report Builder" run={() => import("./print").then(p => p.openBuilder())} title="The report's sections: which print, in what order, the full tables of the cases you choose, and your notes" /></G>
     <G l="Overstressed" h="code"><B big i="check" l="Next Overstress" off={!r()} run={nextOver} title="Select the next overstressed point, worst first" /><B big i="info" l="Overstressed" off={!r()} dd={e => { const list = over(); openMenu(e, list.length ? list.slice(0, 30).map(o => ({ label: `${o.label} · ${o.case} · ratio ${num(o.ratio, 3)}`, run: () => jump(o.node) })) : [{ label: "Nothing is overstressed", off: true }]); }} /></G>
   </>;
 };
@@ -138,20 +139,20 @@ export const SoilTable = (p: { r: Results; c: CaseResult }) => {
   </Show>;
 };
 
-const Stresses = (p: { r: Results; c: CaseResult }) => {
+export const Stresses = (p: { r: Results; c: CaseResult; print?: boolean }) => {
   const [worst, setWorst] = createSignal(false);
   // In table order: by element, then along it (its straight part, then its bend).
   const order = createMemo(() => { const m = model(); const idx = new Map((m?.elements ?? []).map((e, i) => [e.id, i])); return (si: number) => idx.get(p.r.geom.segs[si]?.element) ?? 0; });
   const rows = createMemo(() => { const s = [...p.c.stresses]; return worst() ? s.sort((a, b) => b.ratio - a.ratio) : s.sort((a, b) => order()(a.seg) - order()(b.seg)); });
   const el = (si: number) => { const e = model()?.elements.find(x => x.id === p.r.geom.segs[si]?.element); return e ? `${e.from}–${e.to}${p.r.geom.segs[si]?.jacket ? " jacket" : ""}` : ""; };
   return <Show when={p.c.stresses.length} fallback={<p class="muted">{KIND[p.c.kind]} cases have no code stress check: see the support and nozzle loads.</p>}>
-    <p class="ibtns"><label class="chk"><input type="checkbox" checked={worst()} onChange={e => setWorst(e.currentTarget.checked)} />Worst first</label><span class="muted small">{p.c.kind === "sus" ? "Sustained longitudinal stress SL (pressure and weight, wall less corrosion) against the hot allowable Sh." : p.c.kind === "exp" ? "Displacement stress range SE (nominal wall, in- and out-of-plane SIFs) against the allowable range SA." : `Sustained plus occasional stress against ${model()?.settings.occ_k ?? 1.33} Sh.`}</span></p>
+    <p class="ibtns"><Show when={!p.print}><label class="chk"><input type="checkbox" checked={worst()} onChange={e => setWorst(e.currentTarget.checked)} />Worst first</label></Show><span class="muted small">{p.c.kind === "sus" ? "Sustained longitudinal stress SL (pressure and weight, wall less corrosion) against the hot allowable Sh." : p.c.kind === "exp" ? "Displacement stress range SE (nominal wall, in- and out-of-plane SIFs) against the allowable range SA." : `Sustained plus occasional stress against ${model()?.settings.occ_k ?? 1.33} Sh.`}</span></p>
     <table class="tbl"><thead><tr><Th>Point</Th><Th>Element</Th><Th r>Stress {u("stress")}</Th><Th r>Allowable</Th><Th r>Ratio</Th><Th r>SIF in / out</Th><Th>Result</Th></tr></thead><tbody>
       <For each={rows()}>{s => <tr class="f" onClick={() => jump(nodeOf(p.r, s.point))}><td>{p.r.geom.points[s.point]?.label}</td><td>{el(s.seg)}</td><td class="r">{v("stress", s.stress)}</td><td class="r">{v("stress", s.allow)}</td><td class="r"><b>{num(s.ratio, 3)}</b></td><td class="r">{num(s.ii, 3)} / {num(s.io, 3)}</td><td><Badge pass={s.pass} /></td></tr>}</For></tbody></table>
   </Show>;
 };
 
-const Disp = (p: { r: Results; c: CaseResult }) => (
+export const Disp = (p: { r: Results; c: CaseResult }) => (
   <table class="tbl"><thead><tr><Th>Point</Th><Th r>DX {u("disp")}</Th><Th r>DY</Th><Th r>DZ</Th><Th r>RX {u("rot")}</Th><Th r>RY</Th><Th r>RZ</Th></tr></thead><tbody>
     <For each={p.c.disp}>{(d, i) => <tr><td>{p.r.geom.points[i()].label}</td><For each={[0, 1, 2]}>{k => <td class="r">{v("disp", Math.abs(d[k]) < 1e-12 ? 0 : d[k], 4)}</td>}</For><For each={[3, 4, 5]}>{k => <td class="r">{v("rot", Math.abs(d[k]) < 1e-14 ? 0 : d[k], 4)}</td>}</For></tr>}</For></tbody></table>
 );
@@ -278,33 +279,72 @@ export const Equilibrium = (p: { r: Results }) => (
 );
 
 // ---------- the report's results pages ----------
-import { setResultBlocks } from "./report";
+import { setResultBlocks, Part } from "./report";
+/** The results' sections of the report (0.7.23: by key, for the report builder), and what was
+ *  checked: only the checks the engine ran on this model, with their counts from its results. */
 setResultBlocks(m => {
   const r = results();
-  if (!r || stale()) return [() => <p class="muted">Analyze the model (F5) to add the stress summary, support loads, nozzle loads and the equilibrium checks to the report.{r && stale() ? " (The model changed since the last analysis.)" : ""}</p>];
+  if (!r || stale()) return { parts: {}, pending: () => <p class="muted">Analyze the model (F5) to add the stress summary, support loads, nozzle loads and the equilibrium checks to the report.{r && stale() ? " (The model changed since the last analysis.)" : ""}</p>,
+    ran: [], not: [r ? "The model changed since the last analysis: no result is checked until it is analysed again." : "The model has not been analysed: none of the results' checks has run."] };
   const exp = r.cases.find(c => c.kind === "exp") ?? r.cases[0];
   const sus = r.cases.find(c => c.kind === "sus");
   const ope = r.cases.find(c => c.kind === "ope") ?? r.cases[0];
-  const blocks = [
-    () => <div><h3>3. Stress summary</h3><Summary r={r} />
-      <p class="muted small">Calculated using the equations of {codeName(m.settings.code)}: sustained stress SL against Sh, displacement stress range SE against SA = f (1.25 Sc + 0.25 Sh){m.settings.liberal ? " with the liberal allowance" : ""}, f = {num(Math.min(1, 6 * Math.pow(Math.max(1, m.settings.cycles), -0.2)), 3)} for {m.settings.cycles} cycles.</p></div>,
-    ...(sus ? [() => <div><h4>Highest sustained stresses ({sus.name})</h4><TopStresses r={r} c={sus} /></div>] : []),
-    ...(exp && exp.stresses.length ? [() => <div><h4>Highest expansion stress ranges ({exp.name})</h4><TopStresses r={r} c={exp} /></div>] : []),
-    () => <div><h3>4. Support loads ({ope.name})</h3><Supports r={r} c={ope} /></div>,
-    ...((r.design ?? []).length ? [() => <div><h4>Design support loads</h4><DesignTable r={r} /></div>] : []),
-    ...(r.hangers?.length ? [() => <div><h4>Spring hangers</h4><Hangers r={r} /></div>] : []),
-    ...(ope.equipment?.length ? [() => <div><h4>Rotating equipment ({ope.name})</h4><EquipTable c={ope} /></div>] : []),
-    ...(ope.flanges?.length ? [() => <div><h4>Flange leakage ({ope.name})</h4><FlangeTable c={ope} /></div>] : []),
-    ...(r.reliefs?.length ? [() => <div><h4>Relief valve thrust</h4><ReliefTable r={r} /></div>] : []),
-    ...((ope.soil ?? []).length ? [() => <div><h4>Soil loads on buried pipe ({ope.name})</h4><SoilTable r={r} c={ope} /></div>] : []),
-    ...(r.cases.some(c => (c.joints ?? []).length) ? [() => <div><h4>Expansion joint movements</h4><JointTable r={r} /></div>] : []),
-    ...r.cases.filter(c => (c.kind !== "ope" || c.spectrum) && c.id !== ope.id && c.kind !== "exp").map(c => () => <div><h4>Support loads ({c.name}{c.spectrum && c.kind === "ope" ? ", amplitudes" : ""})</h4><Supports r={r} c={c} /></div>),
-    ...(r.modes?.length ? [() => <div><h4>Natural modes</h4><ModesTable r={r} print /></div>] : []),
-    ...(m.nozzles.length ? r.cases.filter(c => c.kind !== "exp").map(c => () => <div><h3>{c === r.cases.find(x => x.kind !== "exp") ? "5. Nozzle loads" : ""}</h3><h4>{c.name}</h4><Nozzles r={r} c={c} /></div>) : []),
-    ...(r.walls.length ? [() => <div><h3>6. Minimum wall</h3><Walls r={r} /></div>] : []),
-    () => <div><h3>7. Equilibrium checks</h3><Equilibrium r={r} /></div>,
-  ];
-  return blocks;
+  const part = (title: string, blocks: (() => JSX.Element)[]): Part | undefined => blocks.length ? { title, blocks } : undefined;
+  const others = r.cases.filter(c => (c.kind !== "ope" || c.spectrum) && c.id !== ope.id && c.kind !== "exp");
+  const chosen = (m.report?.cases ?? []).map(id => r.cases.find(c => c.id === id)).filter((c): c is CaseResult => !!c);
+  const parts: Record<string, Part | undefined> = {
+    summary: part("Stress summary", [() => <div><Summary r={r} />
+      <p class="muted small">Calculated using the equations of {codeName(m.settings.code)}: sustained stress SL against Sh, displacement stress range SE against SA = f (1.25 Sc + 0.25 Sh){m.settings.liberal ? " with the liberal allowance" : ""}, f = {num(Math.min(1, 6 * Math.pow(Math.max(1, m.settings.cycles), -0.2)), 3)} for {m.settings.cycles} cycles.</p></div>]),
+    stresses: part("Highest stresses", [
+      ...(sus ? [() => <div><h4>Highest sustained stresses ({sus.name})</h4><TopStresses r={r} c={sus} /></div>] : []),
+      ...(exp && exp.stresses.length ? [() => <div><h4>Highest expansion stress ranges ({exp.name})</h4><TopStresses r={r} c={exp} /></div>] : []),
+    ]),
+    supports: part("Support loads", [
+      () => <div><h4>{ope.name}</h4><Supports r={r} c={ope} /></div>,
+      ...others.map(c => () => <div><h4>{c.name}{c.spectrum && c.kind === "ope" ? ", amplitudes" : ""}</h4><Supports r={r} c={c} /></div>),
+    ]),
+    design: part("Design support loads", (r.design ?? []).length ? [() => <div><DesignTable r={r} /></div>] : []),
+    hangers: part("Spring hangers", r.hangers?.length ? [() => <div><Hangers r={r} /></div>] : []),
+    equipment: part(`Rotating equipment (${ope.name})`, ope.equipment?.length ? [() => <div><EquipTable c={ope} /></div>] : []),
+    flanges: part(`Flange leakage (${ope.name})`, ope.flanges?.length ? [() => <div><FlangeTable c={ope} /></div>] : []),
+    reliefs: part("Relief valve thrust", r.reliefs?.length ? [() => <div><ReliefTable r={r} /></div>] : []),
+    soil: part(`Soil loads on buried pipe (${ope.name})`, (ope.soil ?? []).length ? [() => <div><SoilTable r={r} c={ope} /></div>] : []),
+    joints: part("Expansion joint movements", r.cases.some(c => (c.joints ?? []).length) ? [() => <div><JointTable r={r} /></div>] : []),
+    modes: part("Natural modes", r.modes?.length ? [() => <div><ModesTable r={r} print /></div>] : []),
+    nozzles: part("Nozzle loads", m.nozzles.length ? r.cases.filter(c => c.kind !== "exp").map(c => () => <div><h4>{c.name}</h4><Nozzles r={r} c={c} /></div>) : []),
+    walls: part("Minimum wall", r.walls.length ? [() => <div><Walls r={r} /></div>] : []),
+    equilibrium: part("Equilibrium checks", [() => <div><Equilibrium r={r} /></div>]),
+    // The full tables of the cases chosen in the report builder: every value as the engine gave it.
+    tables: part("Results for the chosen load cases", chosen.flatMap(c => [
+      () => <div class="rfull" data-case={c.id} data-t="disp"><h4>{c.name}: movements at every point</h4><Disp r={r} c={c} /></div>,
+      () => <div class="rfull" data-case={c.id} data-t="supports"><h4>{c.name}: support loads</h4><Supports r={r} c={c} /></div>,
+      ...(c.stresses.length ? [() => <div class="rfull" data-case={c.id} data-t="stress"><h4>{c.name}: code stresses at every point</h4><Stresses r={r} c={c} print /></div>] : []),
+    ])),
+  };
+  // What was checked: each line only when that check ran here, with the engine's own pass flags.
+  const ran: string[] = [], not: string[] = [];
+  const bal = r.cases.filter(c => !c.spectrum && !c.combined), na = r.cases.filter(c => c.spectrum || c.combined);
+  if (bal.length) ran.push(`Equilibrium: the loads and the support reactions were added up independently in ${bal.length} ${bal.length === 1 ? "case" : "cases"} (${bal.map(c => c.name).join(", ")}); ${bal.filter(c => c.imbalance <= 1e-6).length} balance within 1e-6.`);
+  if (na.length) not.push(`Equilibrium does not apply to ${na.map(c => c.name).join(", ")}: combined without signs, or amplitudes.`);
+  const sc = r.cases.filter(c => c.stresses.length);
+  if (sc.length) ran.push(`Code stresses, using the equations of ${codeName(m.settings.code)}, in ${sc.map(c => `${c.name} (${c.stresses.length} points, ${c.stresses.filter(s => !s.pass).length} over the allowable)`).join(", ")}.`);
+  const loads = r.cases.filter(c => !c.stresses.length);
+  if (loads.length) not.push(`${loads.map(c => c.name).join(", ")}: loads only, no code stress check.`);
+  if (r.walls.length) ran.push(`Minimum wall for pressure at ${r.walls.length} ${r.walls.length === 1 ? "place" : "places"}, ${r.walls.filter(w => !w.pass).length} short.`);
+  const nz = r.cases.flatMap(c => c.nozzles), nzc = nz.filter(z => z.pass !== null && z.pass !== undefined);
+  if (nzc.length) ran.push(`Nozzle loads against the allowables you entered: ${new Set(nzc.map(z => z.nozzle)).size} ${new Set(nzc.map(z => z.nozzle)).size === 1 ? "nozzle" : "nozzles"}, ${nzc.filter(z => !z.pass).length} over in some case.`);
+  else if (nz.length) not.push("Nozzle loads are listed but not checked: no allowable loads were entered.");
+  const eq = r.cases.flatMap(c => c.equipment ?? []);
+  if (eq.length) ran.push(`Rotating equipment against the published criteria: ${[...new Set(eq.map(e => e.name))].join(", ")}.`);
+  const fl = r.cases.flatMap(c => c.flanges ?? []).filter(f => f.rating > 0);
+  if (fl.length) ran.push(`Flange leakage by the equivalent pressure method at ${new Set(fl.map(f => f.element)).size} ${new Set(fl.map(f => f.element)).size === 1 ? "joint" : "joints"}.`);
+  const vl = r.vessel_links ?? [];
+  if (vl.length) ran.push(`Vessel nozzle necks under the piping loads against 1.5 S: ${vl.length} ${vl.length === 1 ? "check" : "checks"}, ${vl.filter(x => !x.pass).length} over.`);
+  if (r.hangers?.length) ran.push(`Spring hangers sized from the spring table: ${r.hangers.length}, with the load variation within the limit set.`);
+  if (r.cases.some(c => (c.joints ?? []).length)) not.push("Expansion joint movements are listed, not checked: compare them with the maker's limits.");
+  if ((m.soils ?? []).length) not.push("Buried pipe: the codes' own rules for restrained buried pipe are not applied.");
+  if ((m.jackets ?? []).length) not.push("Jacketed pipe: the core's collapse under the jacket's pressure is not checked.");
+  return { parts: Object.fromEntries(Object.entries(parts).filter(([, x]) => x)) as Record<string, Part>, ran, not };
 });
 
 /** The ten highest stress ratios of a case. */

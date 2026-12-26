@@ -1,10 +1,14 @@
 // The stress report: the title block, the input echo (pipes, materials, line conditions, elements,
 // supports, nozzles), the load cases, and once analysed the results sections. Each block is a
 // function so the print page can lay the report out on as many pages as it needs.
+// 0.7.23, the report builder (copied from Datum Mesh's): the report is made of named sections, which
+// print in the order chosen, can be left out, and number themselves; with your notes, the full tables
+// of the load cases you choose, and what was checked and what was not. The choices are the model's
+// (ReportSetup), so they are saved with it and undo like any edit.
 import { For, Show, JSX, onMount } from "solid-js";
-import { Model, num, codeName, codeBody, opeCases } from "./api";
+import { Model, ReportSetup, num, codeName, codeBody, opeCases } from "./api";
 import { checkText } from "./results";
-import { call, setBackstage, model } from "./store";
+import { call, setBackstage, model, act } from "./store";
 import { Help } from "./help";
 import { TitleBlock, version, setVersion } from "./print";
 import { fmt, unit, toU } from "./units";
@@ -12,9 +16,14 @@ import { compName } from "./table";
 import { supName } from "./panels";
 import { recipeText } from "./props";
 
-type Block = () => JSX.Element;
-let resultBlocks: (m: Model) => Block[] = () => [() => <p class="muted">Analyze the model (F5) to add the stress summary, support loads, nozzle loads and the equilibrium checks.</p>];
-export const setResultBlocks = (f: (m: Model) => Block[]) => { resultBlocks = f; };
+export type Block = () => JSX.Element;
+/** A section's title (numbered when it prints) and its blocks. */
+export type Part = { title: string; blocks: Block[] };
+/** What the results give the report: their sections, the line shown before they exist, and what
+ *  was checked and what was not. */
+export type ResultParts = { parts: Record<string, Part>; pending?: Block; ran: string[]; not: string[] };
+let resultParts: (m: Model) => ResultParts = () => ({ parts: {}, pending: () => <p class="muted">Analyze the model (F5) to add the stress summary, support loads, nozzle loads and the equilibrium checks.</p>, ran: [], not: [] });
+export const setResultBlocks = (f: (m: Model) => ResultParts) => { resultParts = f; };
 let isoPages: (m: Model, w: number, h: number) => JSX.Element[] = () => [];
 export const setIsoPages = (f: (m: Model, w: number, h: number) => JSX.Element[]) => { isoPages = f; };
 export const reportExtras = (m: Model, w: number, h: number) => isoPages(m, w, h);
@@ -22,16 +31,58 @@ let vesselBlocks: () => Block[] = () => [];
 export const setVesselBlocks = (f: () => Block[]) => { vesselBlocks = f; };
 let instrumentBlocks: () => Block[] = () => [];
 export const setInstrumentBlocks = (f: () => Block[]) => { instrumentBlocks = f; };
+/** The checks the vessels and the instruments ran, and what they leave out. */
+const checkedHooks: (() => { ran: string[]; not: string[] })[] = [];
+export const addCheckedHook = (f: () => { ran: string[]; not: string[] }) => { checkedHooks.push(f); };
+
+/** The report's sections, in their usual order. The title is always first and cannot be left out;
+ *  the contents are left out unless chosen. */
+export const SECTIONS: [string, string][] = [
+  ["cover", "Title, title block and basis"], ["contents", "Contents"], ["input", "Input"], ["cases", "Load cases"],
+  ["summary", "Stress summary"], ["stresses", "Highest stresses"], ["supports", "Support loads"], ["design", "Design support loads"],
+  ["hangers", "Spring hangers"], ["equipment", "Rotating equipment"], ["flanges", "Flange leakage"], ["reliefs", "Relief valve thrust"],
+  ["soil", "Soil loads on buried pipe"], ["joints", "Expansion joint movements"], ["modes", "Natural modes"], ["nozzles", "Nozzle loads"],
+  ["walls", "Minimum wall"], ["equilibrium", "Equilibrium checks"], ["tables", "Results for the chosen load cases"],
+  ["vessels", "Vessels"], ["instruments", "Thermowells"], ["checked", "What was checked, and what was not"], ["notes", "Your notes"],
+];
+const KEYS = SECTIONS.map(x => x[0]);
+const RESULT_KEYS = new Set(["summary", "stresses", "supports", "design", "hangers", "equipment", "flanges", "reliefs", "soil", "joints", "modes", "nozzles", "walls", "equilibrium", "tables"]);
+export const sectionName = (k: string) => SECTIONS.find(x => x[0] === k)?.[1] ?? k;
+const setup = (m: Model | undefined): ReportSetup => ({ order: m?.report?.order ?? [], off: m?.report?.off ?? [], notes: m?.report?.notes ?? "", cases: m?.report?.cases ?? [] });
+/** The sections in print order: those listed in the model's order (unknown keys skipped), and each
+ *  one not listed in its usual place, after the section it usually follows. */
+export const sectionOrder = (m: Model | undefined): string[] => {
+  const list = [...new Set(setup(m).order.filter(k => KEYS.includes(k) && k !== "cover"))];
+  KEYS.forEach((k, i) => {
+    if (k === "cover" || list.includes(k)) return;
+    let at = -1;
+    for (let q = i - 1; q >= 0 && at < 0; q--) at = list.indexOf(KEYS[q]);
+    list.splice(at + 1, 0, k);
+  });
+  return ["cover", ...list];
+};
+/** The sections left out: those the model lists, and the contents unless the order names them
+ *  (the usual report, whose order is empty, has none). */
+export const sectionsOff = (m: Model | undefined): Set<string> => {
+  const r = setup(m);
+  return new Set([...r.off.filter(k => k !== "cover"), ...(r.order.includes("contents") ? [] : ["contents"])]);
+};
+/** Send the report's choices, the whole order and every section left out each time. */
+export const setReport = (patch: Partial<ReportSetup>) => {
+  const m = model(); if (!m) return;
+  const r = setup(m);
+  return act({ SetReport: { report: { order: sectionOrder(m), off: [...sectionsOff(m)], notes: r.notes, cases: r.cases, ...patch } } });
+};
 
 const v = (q: Parameters<typeof fmt>[0], x: number) => num(toU(q, x), 4);
 
 export const ReportBody = (p: { m: Model }): Block[] => {
   const m = p.m;
   const name = (l: { id: number; name: string }[], id: number) => l.find(x => x.id === id)?.name ?? "?";
-  return [
-    () => <div><h2>{m.project.project || m.name}</h2><TitleBlock m={m} /><Show when={m.notes}><p>{m.notes}</p></Show>
-      <p class="muted small">{m.elements.length ? <>Calculated using the published equations of {codeName(m.settings.code)}; not affiliated with or endorsed by {codeBody(m.settings.code)}.</> : <>No piping in this model: each section below names the published equations it is calculated with.</>} Allowable stresses are the user's inputs. Results must be checked by a qualified engineer against the code edition that applies to the project.</p></div>,
-    () => <div><h3>1. Input</h3><h4>Pipes</h4>
+  const cover: Block = () => <div data-sec="cover"><h2>{m.project.project || m.name}</h2><TitleBlock m={m} /><Show when={m.notes}><p>{m.notes}</p></Show>
+      <p class="muted small">{m.elements.length ? <>Calculated using the published equations of {codeName(m.settings.code)}; not affiliated with or endorsed by {codeBody(m.settings.code)}.</> : <>No piping in this model: each section below names the published equations it is calculated with.</>} Allowable stresses are the user's inputs. Results must be checked by a qualified engineer against the code edition that applies to the project.</p></div>;
+  const input: Block[] = [
+    () => <div><h4>Pipes</h4>
       <table class="tbl"><thead><tr><th>Pipe</th><th class="r">OD ({unit("len")})</th><th class="r">Wall</th><th class="r">Corrosion</th><th class="r">Mill tol.</th><th class="r">Insulation</th><th class="r">Ins. density ({unit("density")})</th><th class="r">Contents ({unit("density")})</th></tr></thead><tbody>
         <For each={m.pipes}>{x => <tr><td>{x.name}</td><td class="r">{v("len", x.od)}</td><td class="r">{v("len", x.wall)}</td><td class="r">{v("len", x.corrosion)}</td><td class="r">{num(x.mill * 100, 3)} %</td><td class="r">{v("len", x.ins_t)}</td><td class="r">{v("density", x.ins_rho)}</td><td class="r">{v("density", x.fluid_rho)}</td></tr>}</For></tbody></table></div>,
     () => <div><h4>Materials</h4>
@@ -64,15 +115,62 @@ export const ReportBody = (p: { m: Model }): Block[] => {
       <table class="tbl"><thead><tr><th>Jacket</th><th>Pipe</th><th>Material</th><th>Line conditions</th><th>Elements</th></tr></thead><tbody>
         <For each={m.jackets}>{j => <tr><td>{j.name}</td><td>{m.pipes.find(p => p.id === j.pipe)?.name}</td><td>{m.materials.find(x => x.id === j.material)?.name}</td><td>{m.conds.find(x => x.id === j.cond)?.name}</td><td>{m.elements.filter(e => e.jacket === j.id).map(e => `${e.from}–${e.to}`).join(", ")}</td></tr>}</For></tbody></table>
       <p class="muted small">The core and the jacket are two pipes on the same nodes, joined at every node; each is checked with the piping code's equations, the jacket's pressure acting on the annulus. The core's collapse under the jacket's pressure is not checked.</p></div>] : []),
-    () => <div><h3>2. Load cases</h3>
+  ];
+  const cases: Block[] = [
+    () => <div>
       <table class="tbl"><thead><tr><th>Case</th><th>Kind</th><th>Made of</th><th>Check</th></tr></thead><tbody>
         <For each={m.cases}>{c => <tr><td>{c.name}</td><td>{c.kind.toUpperCase()}</td><td>{recipeText(c, m.cases)}</td><td>{checkText(c.kind)}</td></tr>}</For></tbody></table>
       <p class="muted small">W weight (pipe, contents, insulation, cladding, components, extra loads); T thermal; D imposed displacements; P pressure; HP hydrotest pressure; CS cold spring.</p></div>,
-    ...(m.elements.length ? resultBlocks(m) : []),
-    ...vesselBlocks(),
-    ...instrumentBlocks(),
-    () => <p class="muted small">Datum Pipe {version()} · free and open source (MIT) · https://github.com/Edgar-Mendonca/Datum-Pipe</p>,
   ];
+  const rp = m.elements.length ? resultParts(m) : null;
+  const vb = vesselBlocks(), ib = instrumentBlocks(), notes = setup(m).notes;
+  const parts: Record<string, Part | undefined> = {
+    input: { title: "Input", blocks: input }, cases: { title: "Load cases", blocks: cases },
+    ...(rp?.parts ?? {}),
+    vessels: vb.length ? { title: "Vessels", blocks: vb } : undefined,
+    instruments: ib.length ? { title: "Thermowells", blocks: ib } : undefined,
+    checked: { title: "What was checked, and what was not", blocks: [() => checkedBlock(m, rp)] },
+    notes: notes.trim() ? { title: "Your notes", blocks: [() => <p class="rbnote">{notes}</p>] } : undefined,
+  };
+  const off = sectionsOff(m), order = sectionOrder(m).filter(k => !off.has(k));
+  // The sections number themselves in print order; one with nothing to show is left out.
+  const shown = new Map<string, string>();
+  for (const k of order) { const pt = parts[k]; if (pt?.blocks.length && !(rp?.pending && RESULT_KEYS.has(k))) shown.set(k, `${shown.size + 1}. ${pt.title}`); }
+  const blocks: Block[] = [];
+  let pending = false;
+  for (const k of order) {
+    if (k === "cover") blocks.push(cover);
+    else if (k === "contents") blocks.push(() => <div data-sec="contents" class="rcontents"><h3>Contents</h3><ul>{[...shown.values()].map(t => <li>{t}</li>)}</ul></div>);
+    else if (rp?.pending && RESULT_KEYS.has(k)) { if (!pending) { pending = true; blocks.push(rp.pending); } }
+    else {
+      const pt = parts[k], t = shown.get(k);
+      if (!pt || !t) continue;
+      const [first, ...rest] = pt.blocks;
+      blocks.push(() => <div data-sec={k}><h3>{t}</h3>{first()}</div>, ...rest);
+    }
+  }
+  blocks.push(() => <p class="muted small">Datum Pipe {version()} · free and open source (MIT) · https://github.com/Edgar-Mendonca/Datum-Pipe</p>);
+  return blocks;
+};
+
+/** What was checked, and what was not (0.7.23): only the checks that ran on this model, from the
+ *  results and the vessels' and thermowells' checks; then plainly what none of them covers. */
+const checkedBlock = (m: Model, rp: ResultParts | null) => {
+  const hooks = checkedHooks.map(f => f());
+  const ran = [...(rp?.ran ?? []), ...hooks.flatMap(h => h.ran)];
+  const not = [...(rp?.not ?? []), ...hooks.flatMap(h => h.not)];
+  if (m.elements.length) not.push(
+    "Allowable stresses and the material data are your inputs, pre-filled with typical values: check them against the code edition that applies.",
+    "Local stresses in the vessel or equipment shell around a nozzle are not calculated: the loads on the nozzles are given for that check.",
+    "Anything the model leaves out is not checked: loads not entered (slug flow or water hammer, for example), the supporting steel and foundations, and the equipment's own design.");
+  return <div class="rchecked">
+    <p class="muted small">Only the checks that ran on this model are listed. Results must be checked by a qualified engineer.</p>
+    <h4>Checked</h4>
+    {ran.length ? <ul class="ran">{ran.map(t => <li>{t}</li>)}</ul> : <p class="ran muted">No checks have run on this model yet.</p>}
+    <h4>Not checked</h4>
+    <ul class="notran">{not.map(t => <li>{t}</li>)}</ul>
+    <p class="muted small">The engine's own benchmarks, each against a known answer, are listed in Help › Verification for the version that made this report{version() ? ` (${version()})` : ""}.</p>
+  </div>;
 };
 
 /** The Report view: the stress report on screen, with a button to print it. */
@@ -81,6 +179,25 @@ export const ReportPage = () => {
   return <div class="page">
     <h1>Report <Help k="report" /></h1>
     <p class="muted">The stress report as it prints: the input, the load cases, and once analysed the stress summary, support and nozzle loads, the isometric and the equilibrium checks. <button class="btn pri sm" onClick={() => setBackstage("print")}>Print or save as PDF</button></p>
+    <details class="rbdet"><summary>Sections, their order, the full tables and your notes</summary><Builder /></details>
     <div class="rsheet"><Show when={model()}>{mm => <div class="preport">{ReportBody({ m: mm() }).map(b => b())}</div>}</Show></div>
+  </div>;
+};
+
+/** The report builder (0.7.23, from Datum Mesh's): a tick for each section, ↑ and ↓ to move it,
+ *  the load cases whose full tables go in, and your notes. Every change is an edit of the model. */
+export const Builder = () => {
+  const order = () => sectionOrder(model()), off = () => sectionsOff(model()), r = () => setup(model());
+  const move = (k: string, d: number) => { const o = order(), i = o.indexOf(k), j = i + d; if (i < 1 || j < 1 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; setReport({ order: o }); };
+  const tick = (k: string, on: boolean) => { const o = [...off()].filter(x => x !== k); setReport({ off: on ? o : [...o, k] }); };
+  const pick = (id: number, on: boolean) => { const c = r().cases.filter(x => x !== id); setReport({ cases: on ? [...c, id] : c }); };
+  return <div class="rbuild">
+    <For each={order()}>{(k, i) => <div class="rbrow" data-k={k}>
+      <label class="chk"><input type="checkbox" checked={!off().has(k)} disabled={k === "cover"} onChange={e => tick(k, e.currentTarget.checked)} />{sectionName(k)}</label>
+      <span class="rbmv"><button class="x" title="Earlier in the report" disabled={i() <= 1} onClick={() => move(k, -1)}>↑</button><button class="x" title="Later in the report" disabled={i() === 0 || i() === order().length - 1} onClick={() => move(k, 1)}>↓</button></span></div>}</For>
+    <div class="rbcases"><small class="muted">Full tables (the movements at every point, the support loads and the code stresses) for</small>
+      <For each={model()?.cases ?? []} fallback={<small class="muted">no load cases yet.</small>}>{c => <label class="chk"><input type="checkbox" checked={r().cases.includes(c.id)} onChange={e => pick(c.id, e.currentTarget.checked)} />{c.name}</label>}</For></div>
+    <label class="rbnotes"><span class="muted small">Your notes (printed as their own section)</span><textarea rows="4" value={r().notes} onChange={e => setReport({ notes: e.currentTarget.value })} placeholder="What was asked, what was assumed, what the results mean." /></label>
+    <p class="muted small">Kept with the model: saved in its file, and undone like any edit.</p>
   </div>;
 };

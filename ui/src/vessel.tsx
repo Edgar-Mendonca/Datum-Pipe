@@ -365,7 +365,20 @@ export const VesselPage = () => {
 /** The vessels' pages of the report. */
 export const vesselReport = (): (() => JSX.Element)[] => (model()?.vessels ?? []).map((x, k) => () => {
   const c = vchecks()[k];
-  return <div><h3>Vessel {x.name}</h3>
+  return <div><h4>Vessel {x.name}</h4>
     <p class="muted small">{x.vertical ? "Vertical" : "Horizontal"}{x.rules === "en13445" ? "; European rules (EN 13445-3) for shells, spheres and cones" : ""}; design {v4("press", x.p)} {unit("press")} at {v4("temp", x.temp)} {unit("temp")}; S hot {v4("stress", x.s)}, cold {v4("stress", x.s_cold)} {unit("stress")}; corrosion {v4("len", x.corrosion)} {unit("len")}; liquid {v4("density", x.liquid)} {unit("density")} to {v4("coord", x.level)} {unit("coord")}.</p>
     <Show when={c?.result} fallback={<p class="warnline">{c?.error}</p>}><div class="vtop"><VesselDrawing v={x} r={c!.result!} w={220} h={300} /><div class="vtables"><VesselTables v={x} r={c!.result!} k={k} /></div></div></Show></div>;
 });
+
+// What was checked (0.7.23): each vessel that was checked, and the checks its results hold.
+export const vesselChecked = () => {
+  const l = model()?.vessels ?? [], cs = vchecks();
+  const ran = l.flatMap((x, k) => {
+    const r = cs[k]?.result; if (!r) return [];
+    const what = ["each part's thickness and MAWP", "the hydrotest", ...(r.nozzles?.length ? ["nozzle reinforcement"] : []), ...(r.flanges?.length ? ["bolted flanges"] : []), ...(r.saddles ? ["saddles"] : []), ...(r.support ? ["the skirt or support under wind and seismic"] : []), ...(r.legs?.length ? ["legs"] : []), ...(r.lifting?.length ? ["lifting"] : []), ...(r.external?.length ? ["external pressure"] : [])];
+    return [`Vessel ${x.name}, using the equations of ${x.rules === "en13445" ? "EN 13445-3 for shells, spheres and cones" : "the thin-shell rules"}: ${what.join(", ")}; ${r.pass ? "all pass" : "something fails"}.`];
+  });
+  const not = l.flatMap((x, k) => cs[k]?.error ? [`Vessel ${x.name} was not checked: ${cs[k].error}`] : []);
+  if (l.length) not.push("Vessels: the allowable stresses, joint efficiencies and yield are your inputs; check them against your code edition and the material certificates.");
+  return { ran, not };
+};

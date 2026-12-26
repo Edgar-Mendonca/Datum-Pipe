@@ -1,6 +1,6 @@
 // Commands: what the ribbon, menus, keys and Tell Me run.
 import { Out, Element, SupKind, Model } from "./api";
-import { setOut, act, call, sel, setSel, setBackstage, loadOut, toast, setView, model, onEdit, commit } from "./store";
+import { setOut, act, call, sel, setSel, setBackstage, loadOut, toast, setView, model, onEdit, onlyReport, commit } from "./store";
 import * as D from "./dialogs";
 
 /** The node a support or load goes on: the selected node, or the To node of the selected element. */
@@ -46,8 +46,8 @@ export const C = {
   openPath: (path: string) => D.keepChanges(() => loadOut("open", { path }).then(o => { if (o) setTimeout(fitHook, 60); })),
   newModel: (example: string | null, after?: () => void) => D.keepChanges(() => loadOut("new_model", { example }).then(o => { if (o) { setTimeout(fitHook, 60); after?.(); } })),
   print: () => commit().then(() => setBackstage("print")),
-  undo: async () => { await commit(); const o = await call<Out>("history", { redo: false }); if (o) { setOut(o); onEdit(); } },
-  redo: async () => { await commit(); const o = await call<Out>("history", { redo: true }); if (o) { setOut(o); onEdit(); } },
+  undo: async () => { await commit(); const was = model(); const o = await call<Out>("history", { redo: false }); if (o) { setOut(o); if (!onlyReport(was, o.m)) onEdit(); } },
+  redo: async () => { await commit(); const was = model(); const o = await call<Out>("history", { redo: true }); if (o) { setOut(o); if (!onlyReport(was, o.m)) onEdit(); } },
 
   // ---------- elements ----------
   del: () => {
@@ -111,7 +111,7 @@ export const ALL_CMDS: [string, () => void, string?][] = [
   ["Nozzle point", C.nozzle], ["Force or moment at a node", C.load], ["Recommend load cases", C.recommendCases],
   ["SI units", () => C.units("SI")], ["US units", () => C.units("US")],
   ["Fit the model", C.fit, "F"], ["Isometric view", () => C.std("iso"), "1"], ["Plan view", () => C.std("plan"), "2"], ["Front view", () => C.std("front"), "3"], ["Side view", () => C.std("side"), "4"],
-  ["Results tables", () => setView("results")], ["Isometric drawing", () => setView("iso")], ["Save the isometric as DXF", () => import("./iso").then(m => m.saveCad("dxf"))], ["Save the isometric as DWG", () => import("./iso").then(m => m.saveCad("dwg"))], ["Stress report", () => setView("report")],
+  ["Results tables", () => setView("results")], ["Isometric drawing", () => setView("iso")], ["Save the isometric as DXF", () => import("./iso").then(m => m.saveCad("dxf"))], ["Save the isometric as DWG", () => import("./iso").then(m => m.saveCad("dwg"))], ["Stress report", () => setView("report")], ["Report builder: the report's sections, their order, full tables and notes", () => import("./print").then(p => p.openBuilder())],
   ["Vessels", () => setView("vessel")], ["Add a vertical vessel", () => { setView("vessel"); import("./vessel").then(v => v.addVessel(true)); }], ["Add a horizontal vessel", () => { setView("vessel"); import("./vessel").then(v => v.addVessel(false)); }],
   ["Instruments", () => setView("instruments")], ["Add a thermowell (wake frequency check)", () => { setView("instruments"); import("./instruments").then(i => i.addThermowell()); }], ["Thermowells: two worked examples", () => C.newModel("twworked", () => setView("instruments"))],
   ["Options", () => setBackstage("options")], ["Check for updates", () => setBackstage("about")], ["Roadmap", () => setBackstage("roadmap")],

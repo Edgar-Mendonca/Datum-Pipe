@@ -45,6 +45,8 @@ const shots = process.env.SHOTS;
             if (a.op.SetReliefs) nx.m.reliefs = a.op.SetReliefs.list;
             if (a.op.SetVessels) nx.m.vessels = a.op.SetVessels.list;
             if (a.op.SetThermowells) nx.m.thermowells = a.op.SetThermowells.list;
+            // 0.7.23: the report builder's choices; cases not in the model are dropped, as the engine does.
+            if (a.op.SetReport) nx.m.report = { ...a.op.SetReport.report, cases: a.op.SetReport.report.cases.filter(id => nx.m.cases.some(c => c.id === id)) };
             if (a.op.SetJackets) nx.m.jackets = a.op.SetJackets.list;
             if (a.op.Set?.item?.Pipe) nx.m.pipes = nx.m.pipes.map(q => q.id === a.op.Set.item.Pipe.id ? a.op.Set.item.Pipe : q);
             if (a.op.SetCases) nx.m.cases = a.op.SetCases.cases.map((c, i) => ({ ...c, id: c.id || 8000 + i }));
@@ -59,6 +61,7 @@ const shots = process.env.SHOTS;
           // as it was when the solve was asked for, as over the real bridge.
           if (c === "analyze") { const k = curKey(); if (window.__analyzeDelay) await new Promise(ok => setTimeout(ok, window.__analyzeDelay)); const r = f.results?.[k]; if (r) return r; throw "The piping can move without resistance: add supports."; }
           // File › Open: the model named in `__openNext` (none: the dialog was cancelled).
+          if (c === "open" && window.__openModel) { window.__cur = window.__openModel; window.__openModel = null; return window.__cur; }
           if (c === "open") { const k = window.__openNext; if (!k) return null; window.__cur = f.models[k]; return window.__cur; }
           if (c === "isometric") return f.iso?.[curKey()] ?? { sheets: [] };
           if (c === "vessel_check") return f.vessels?.[curKey()] ?? [];
@@ -266,7 +269,10 @@ const shots = process.env.SHOTS;
   check("nozzle loads name the pump nozzle with a result", (await p.textContent(".rtable")).includes("P-101 discharge") && (await p.$$(".rtable .pass")).length >= 1);
   await p.click('.side button[title="Report"]'); await p.waitForTimeout(300);
   const rep = await p.textContent(".rsheet");
-  check("the report has the stress summary, support and nozzle loads and the equilibrium", rep.includes("3. Stress summary") && rep.includes("4. Support loads") && rep.includes("5. Nozzle loads") && rep.includes("7. Equilibrium checks"));
+  check("the report has the stress summary, support and nozzle loads and the equilibrium", rep.includes("3. Stress summary") && /\d+\. Support loads/.test(rep) && /\d+\. Nozzle loads/.test(rep) && /\d+\. Equilibrium checks/.test(rep));
+  // 0.7.23: the sections number themselves in print order.
+  { const hs = await p.$$eval(".rsheet .preport h3", els => els.map(e => e.textContent));
+    check("the report's sections are numbered 1, 2, 3 … in print order", hs.length >= 7 && hs.filter(h => /^\d+\. /.test(h)).every((h, i) => h.startsWith(`${i + 1}. `)), JSON.stringify(hs)); }
   await p.click('.side button[title="Route"]'); await p.waitForTimeout(200);
 
   // 11. The isometric: lines, dimensions, symbols, tags; it prints with the report.
@@ -522,7 +528,7 @@ const shots = process.env.SHOTS;
   check("Stop goes back to the load case", !((await p.textContent(".legend3d")) ?? "").includes("Mode 1"));
   await p.click('.side button[title="Report"]'); await p.waitForTimeout(300);
   { const rep = (await p.textContent(".preport")) ?? "";
-    check("the report has the dynamics input, the modes and HARM's support loads", rep.includes("Dynamics: 10 natural modes") && rep.includes("harmonic load at node 60") && rep.includes("Natural modes") && rep.includes("Support loads (HARM, amplitudes)") && !(await p.$('.preport button:text-is("Show")'))); }
+    check("the report has the dynamics input, the modes and HARM's support loads", rep.includes("Dynamics: 10 natural modes") && rep.includes("harmonic load at node 60") && rep.includes("Natural modes") && /\d+\. Support loads/.test(rep) && rep.includes("HARM, amplitudes") && !(await p.$('.preport button:text-is("Show")'))); }
   // The harmonic load's editor: shown for the steam rack, a node that does not exist is refused, removable.
   await open("steam");
   check("Dynamics shows the steam rack's harmonic load", !!(await p.$("#harm-node")) && (await p.inputValue("#harm-node")) === "60");
@@ -1282,6 +1288,70 @@ const shots = process.env.SHOTS;
     const o = elOps(await since(n));
     check("a cell typed in is sent to its element when the table scrolls", o.length === 1 && o[0].id === fix.models.big.m.elements[2].id && Math.abs(o[0].d[0] - 4.321) < 1e-12, JSON.stringify(o.map(x => [x.id, x.d])));
     check("… and the row now drawn in its place shows its own value", (await cell.inputValue()) !== "4321", await cell.inputValue()); }
+  // 0.7.23: the report builder: the sections in or out, their order and numbering, your notes, the
+  // full tables of the cases chosen, the contents, the choices from the file, and what was checked.
+  { await open("pump");
+    await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(300);
+    const heads = () => p.$$eval(".rsheet .preport h3", els => els.map(e => e.textContent));
+    await p.click(".rbdet summary"); await p.waitForTimeout(150);
+    const keys = await p.$$eval(".rbdet .rbrow", els => els.map(e => e.dataset.k));
+    check("the report builder lists the sections, the title first", keys.length === 23 && keys[0] === "cover" && ["contents", "input", "cases", "summary", "stresses", "supports", "nozzles", "walls", "equilibrium", "tables", "vessels", "instruments", "checked", "notes"].every(k => keys.includes(k)), JSON.stringify(keys));
+    check("… the title cannot be left out, the contents are out at first", await p.isDisabled('.rbdet .rbrow[data-k="cover"] input') && !(await p.isChecked('.rbdet .rbrow[data-k="contents"] input')) && !(await heads()).includes("Contents"));
+    const h0 = await heads();
+    check("… and the usual report has what was checked", h0.some(h => /^\d+\. What was checked, and what was not$/.test(h)) && h0.some(h => /^\d+\. Nozzle loads$/.test(h)), JSON.stringify(h0));
+    await p.click('.rbdet .rbrow[data-k="nozzles"] input'); await p.waitForTimeout(300);
+    { const o = await lastOp(), r = o?.SetReport?.report;
+      check("unticking a section sends SetReport with it left out (and the whole order)", !!r && r.off.includes("nozzles") && r.off.includes("contents") && r.order[0] === "cover" && r.order.length === 23, JSON.stringify(o)); }
+    { const hs = await heads();
+      check("… and the Report page leaves it out, the rest numbered again", !hs.some(h => h.includes("Nozzle loads")) && hs.filter(h => /^\d+\. /.test(h)).every((h, i) => h.startsWith(`${i + 1}. `)), JSON.stringify(hs)); }
+    check("… a report choice leaves the results up to date", !((await p.textContent(".rsheet")) ?? "").includes("Analyze the model (F5)"));
+    await p.click('.rbdet .rbrow[data-k="cases"] button[title="Earlier in the report"]'); await p.waitForTimeout(300);
+    { const hs = await heads(); check("moving a section up changes the order and the numbering", hs[0] === "1. Load cases" && hs[1] === "2. Input", JSON.stringify(hs.slice(0, 3)));
+      check("… and sends the new order", JSON.stringify((await lastOp())?.SetReport?.report?.order?.slice(0, 4)) === JSON.stringify(["cover", "contents", "cases", "input"])); }
+    await p.fill(".rbdet textarea", "Checked for the 2027 turnaround."); await p.$eval(".rbdet textarea", e => e.blur()); await p.waitForTimeout(300);
+    check("your notes are sent and printed as their own section", (await lastOp())?.SetReport?.report?.notes === "Checked for the 2027 turnaround." && (await heads()).some(h => /^\d+\. Your notes$/.test(h)) && ((await p.textContent(".rsheet .rbnote")) ?? "").includes("2027 turnaround"));
+    await p.click('.rbdet .rbrow[data-k="contents"] input'); await p.waitForTimeout(300);
+    { const hs = await heads(), items = await p.$$eval(".rsheet .rcontents li", els => els.map(e => e.textContent));
+      check("ticking the contents lists the sections as numbered", hs.includes("Contents") && items.length >= 5 && JSON.stringify(items) === JSON.stringify(hs.filter(h => /^\d+\. /.test(h))), JSON.stringify(items)); }
+    const sus = fix.results.pump.cases.find(c => c.name === "SUS");
+    await p.evaluate(() => [...document.querySelectorAll(".rbdet .rbcases label")].find(l => l.textContent === "SUS").querySelector("input").click()); await p.waitForTimeout(400);
+    check("choosing a case sends its id", JSON.stringify((await lastOp())?.SetReport?.report?.cases) === JSON.stringify([sus.id]));
+    { const n = t => p.$$eval(`.rsheet .rfull[data-t="${t}"] tbody tr`, els => els.length);
+      const [d, s, st] = [await n("disp"), await n("supports"), await n("stress")];
+      check("… and adds its full tables: a movement at every point, every support, every stress point", (await heads()).some(h => /^\d+\. Results for the chosen load cases$/.test(h)) && d === sus.disp.length && s === sus.reactions.length && st === sus.stresses.length && d > 0, `${d}/${sus.disp.length} ${s}/${sus.reactions.length} ${st}/${sus.stresses.length}`); }
+    // What was checked: only what ran (the pump has a nozzle with allowables and its equipment checks).
+    { const ran = (await p.textContent(".rsheet .rchecked .ran")) ?? "", not = (await p.textContent(".rsheet .rchecked .notran")) ?? "";
+      check("what was checked lists the equilibrium, the code stresses and the pump's nozzle", ran.includes("Equilibrium") && ran.includes("Code stresses") && ran.includes("SUS (44 points") && ran.includes("Nozzle loads") && not.includes("OPE1, HYD: loads only") && not.includes("your inputs"), ran + " | " + not); }
+    // The printout: the same sections, in the same order; the builder under "The report's sections".
+    await p.keyboard.press("Control+p"); await p.waitForTimeout(400);
+    await p.waitForFunction(() => document.querySelectorAll(".pprev .ppage").length > 1, null, { timeout: 30000 }); await p.waitForTimeout(1500);
+    { const t = await p.$$eval(".pprev .ppage", ps => ps.map(x => x.textContent).join(" "));
+      const rows = await p.$$eval('.pprev .ppage .rfull[data-t="stress"] tbody tr', els => els.length);
+      if (shots) await p.screenshot({ path: `${shots}/report-builder.png` });
+      check("the Print page has the builder under the report's sections", (await p.textContent(".pset")).includes("The report's sections") && (await p.$$(".pset .rbuild .rbrow")).length === 23);
+      check("… and the printout follows it: no nozzle loads, the cases before the input, the notes, every stress row", !/\d+\. Nozzle loads/.test(t) && t.indexOf("1. Load cases") >= 0 && t.indexOf("1. Load cases") < t.indexOf("2. Input") && t.includes("2027 turnaround") && rows === sus.stresses.length, `${t.indexOf("1. Load cases")} ${t.indexOf("2. Input")} ${rows}`); }
+    await p.click('.pset .rbrow[data-k="checked"] input'); await p.waitForTimeout(1500);
+    check("unticking a section on the Print page takes it out of the printout", !(await p.$$eval(".pprev .ppage", ps => ps.map(x => x.textContent).join(" "))).includes("What was checked, and what was not") && (await lastOp())?.SetReport?.report?.off.includes("checked"));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(200);
+    // Results › Report Builder opens the Print page with the builder; so does Tell Me.
+    await p.click('.tabs button:text-is("Results")'); await p.waitForTimeout(150);
+    await p.click('.ribbon button[title^="The report\'s sections: which print"]'); await p.waitForTimeout(500);
+    check("Results › Report Builder opens Print with the report's sections", !!(await p.$(".pset .rbuild")));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(200);
+    // A model with no nozzles does not claim nozzle checks.
+    await open("header");
+    await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(300);
+    { const ran = (await p.textContent(".rsheet .rchecked .ran")) ?? "";
+      check("what was checked does not claim checks that did not run (no nozzles, no equipment, no flanges)", ran.includes("Equilibrium") && !/nozzle/i.test(ran) && !ran.includes("Rotating equipment") && !ran.includes("Flange") && !ran.includes("Thermowell") && !ran.includes("Vessel"), ran); }
+    // The choices come with the file: a model saved with its report opens with that order.
+    await p.evaluate(m => { window.__openModel = { ...m, m: { ...m.m, report: { order: ["notes", "checked", "input"], off: [], notes: "From the file.", cases: [] } } }; }, fix.models.lbend);
+    await p.keyboard.press("Control+o"); await p.waitForTimeout(400);
+    if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(300); }
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(400);
+    { const hs = await heads(); check("a model's report choices from its file show on open", hs[0] === "1. Your notes" && hs[1] === "2. What was checked, and what was not" && hs[2] === "3. Input" && hs[3] === "4. Load cases" && ((await p.textContent(".rsheet .rbnote")) ?? "") === "From the file.", JSON.stringify(hs)); }
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(150); }
   // N14: work recovered after a crash opens as a model does (selection, results and solve).
   { await p.evaluate(() => sessionStorage.setItem("__rec", "1"));
     await p.reload(); await p.waitForTimeout(900);

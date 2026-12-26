@@ -179,9 +179,16 @@ export const InstrumentsPage = () => {
 export const instrumentReport = () => {
   const l = list(), cs = twChecks();
   if (!l.length || !cs.length) return [];
-  return [() => <div><h3>Thermowells</h3>
+  return [() => <div>
     <p class="muted small">Wake frequency and stress check using the equations of ASME PTC 19.3 TW, the natural frequency from a beam model with shear; coefficients, allowables and fatigue limits are the user's inputs (check against your code edition).</p>
     <table class="tbl twrep"><thead><tr><th>Tag</th><th>Shape</th><th class="r">L ({unit("len")})</th><th class="r">A / B</th><th class="r">V ({unit("speed")})</th><th class="r">f_s (Hz)</th><th class="r">f_n (Hz)</th><th class="r">f_s/f_n</th><th class="r">Limit</th><th class="r">Steady VM ({unit("stress")})</th><th class="r">Cyclic</th><th class="r">Fatigue limit</th><th class="r">P rating ({unit("press")})</th><th>Result</th></tr></thead><tbody>
       <For each={l}>{(w, k) => { const c = cs[k()]; return <Show when={c}><tr><td>{w.name}{w.node ? ` (node ${w.node})` : ""}</td><td>{w.shape}</td><td class="r">{num(toU("len", w.length), 4)}</td><td class="r">{num(toU("len", w.root), 3)} / {num(toU("len", w.tip), 3)}</td><td class="r">{num(toU("speed", w.velocity), 3)}</td><td class="r">{num(c!.fs, 4)}</td><td class="r">{num(c!.fn_, 4)}</td><td class="r">{num(c!.ratio, 3)}</td><td class="r">{c!.band ? `${num(c!.upper, 2)}, not 0.4–0.6` : num(c!.upper, 2)}</td><td class="r">{num(toU("stress", c!.vm), 3)}</td><td class="r">{num(toU("stress", c!.cyclic), 3)}</td><td class="r">{num(toU("stress", c!.fatigue_allow), 3)}</td><td class="r">{num(toU("press", c!.p_rating), 4)}</td><td><Badge pass={c!.pass} /></td></tr></Show>; }}</For></tbody></table>
     <For each={l}>{(w, k) => { const c = cs[k()]; return <Show when={c && (c.notes.length || c.scope.length)}><p class="muted small"><b>{w.name}:</b> {[...c!.notes, ...c!.scope].join(" ")}</p></Show>; }}</For></div>];
+};
+
+// What was checked (0.7.23): the thermowells whose check came back.
+export const instrumentChecked = () => {
+  const l = list(), cs = twChecks();
+  const done = l.filter((_, k) => cs[k]);
+  return done.length ? { ran: [`Thermowells, using the equations of ASME PTC 19.3 TW: wake frequency, steady and cyclic stress and the pressure rating of ${done.map(w => w.name).join(", ")}; ${l.filter((_, k) => cs[k] && !cs[k].pass).length} failing.`], not: ["Thermowells: the coefficients, allowables and fatigue limits are your inputs; check them against your code edition."] } : { ran: [], not: [] };
 };

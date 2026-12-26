@@ -7,10 +7,10 @@ import { For, Show, JSX, createSignal, createMemo, createEffect, on, onMount, on
 import { Portal } from "solid-js/web";
 import { createStore } from "solid-js/store";
 import { Model } from "./api";
-import { out, opts, call, toast, model, setBackstage } from "./store";
+import { out, opts, call, toast, model, setBackstage, commit } from "./store";
 import { Help } from "./help";
 import { Pick, Check } from "./ui";
-import { ReportBody, reportExtras } from "./report";
+import { ReportBody, reportExtras, Builder } from "./report";
 
 export const PAPERS: [string, number, number][] = [["A4", 210, 297], ["A3", 297, 420], ["A2", 420, 594], ["Letter", 215.9, 279.4], ["Legal", 215.9, 355.6], ["Tabloid", 279.4, 431.8]];
 export const MM = 96 / 25.4;
@@ -116,6 +116,8 @@ const paginate = (el: HTMLElement, h: number, w: number): HTMLElement[][] => {
 };
 
 const [printing, setPrinting] = createSignal(false);
+/** Report Builder (Results › Report Builder, 0.7.23): the Print page with the report's sections. */
+export const openBuilder = () => { setPs("report", true); commit().then(() => setBackstage("print")); };
 
 export const PrintPage = () => {
   setPs({ paper: opts().paper || "A4", landscape: opts().landscape === true });
@@ -156,6 +158,7 @@ export const PrintPage = () => {
         <h4>What to print</h4>
         <Check label="The stress report" value={ps.report} set={v => { setPs("report", v); relayout(); }} />
         <Check label="The isometric drawing" value={ps.iso} set={v => setPs("iso", v)} />
+        <Show when={ps.report}><h4>The report's sections <Help k="report" /></h4><Builder /></Show>
         <div class="prow"><label>Paper<Pick value={ps.paper} set={v => { setPs("paper", v); relayout(); }} options={PAPERS.map(p => p[0])} /></label><label>Orientation<Pick value={ps.landscape ? "1" : "0"} set={v => { setPs("landscape", v === "1"); relayout(); }} options={[["0", "Portrait"], ["1", "Landscape"]]} /></label></div>
         <h4>Header and footer</h4>
         <For each={["header", "footer"] as const}>{k => <div class="pslots"><b>{k === "header" ? "Header" : "Footer"}</b>

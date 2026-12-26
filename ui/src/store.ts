@@ -40,7 +40,8 @@ export const [sel, setSel] = createSignal<Sel | null>(null);
 const inflight = new Set<Promise<Out | null>>();
 export const act = (op: object | string, quiet = false): Promise<Out | null> => {
   const p = (async () => {
-    try { const o = await invoke<Out>("apply", { op }); setOut(o); note(describeOp(op), "edit"); onEdit(); return o; }
+    // 0.7.23: the report builder's choices change no result: the results stay up to date.
+    try { const o = await invoke<Out>("apply", { op }); setOut(o); note(describeOp(op), "edit"); if (!(typeof op === "object" && "SetReport" in op)) onEdit(); return o; }
     catch (e) { if (!quiet) toast(String(e)); return null; }
   })();
   inflight.add(p); p.finally(() => inflight.delete(p));
@@ -61,6 +62,9 @@ export const commit = async () => { commitField(); await settled(); };
 const edited: (() => void)[] = [];
 export const onEditHook = (f: () => void) => { edited.push(f); };
 export const onEdit = () => edited.forEach(f => f());
+/** Whether two models differ in their report choices alone (an undo of a report edit leaves the
+ *  results up to date). */
+export const onlyReport = (a: Model | undefined, b: Model | undefined) => !!a && !!b && a.report !== b.report && JSON.stringify({ ...a, report: null }) === JSON.stringify({ ...b, report: null });
 export const call = async <T = any>(cmd: string, args?: object): Promise<T | undefined> => {
   try { return await invoke<T>(cmd, args); } catch (e) { toast(String(e)); return undefined; }
 };
@@ -91,7 +95,7 @@ export const [msg, setMsg] = createSignal<{ text: string; ok: boolean } | null>(
 let timer = 0;
 export const toast = (text: string, ok = false, keep = true) => { setMsg({ text, ok }); if (keep) note(text, ok ? "ok" : "warn"); clearTimeout(timer); timer = window.setTimeout(() => setMsg(null), ok ? 3000 : 7000); };
 /** An edit in words, for the Messages tab. */
-const VERB: Record<string, string> = { Add: "Added", Set: "Changed", Delete: "Deleted", Split: "Inserted a node", Loop: "Added an expansion loop", Renumber: "Renumbered the nodes", Duplicate: "Copied", SetSettings: "Changed the settings", SetCases: "Changed the load cases", RecommendCases: "Rebuilt the load cases", SetVessels: "Changed the vessels", SetReliefs: "Changed the relief valves", SetSoils: "Changed the soils", SetJackets: "Changed the jackets", SetEquipment: "Changed the equipment", SetFlanges: "Changed the flange checks", SetProject: "Changed the title block", Move: "Moved" };
+const VERB: Record<string, string> = { Add: "Added", Set: "Changed", Delete: "Deleted", Split: "Inserted a node", Loop: "Added an expansion loop", Renumber: "Renumbered the nodes", Duplicate: "Copied", SetSettings: "Changed the settings", SetCases: "Changed the load cases", RecommendCases: "Rebuilt the load cases", SetVessels: "Changed the vessels", SetReliefs: "Changed the relief valves", SetSoils: "Changed the soils", SetJackets: "Changed the jackets", SetEquipment: "Changed the equipment", SetFlanges: "Changed the flange checks", SetProject: "Changed the title block", SetReport: "Changed the report's sections", Move: "Moved" };
 export const describeOp = (op: object | string): string => {
   const k = typeof op === "string" ? op : Object.keys(op)[0] ?? "Edit";
   const body = typeof op === "string" ? null : (op as any)[k];

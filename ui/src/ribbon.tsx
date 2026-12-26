@@ -175,12 +175,12 @@ export const Ribbon = () => {
       <Show when={tab() === "vessels"}>
         <G l="Add" h="vessels"><B big i="vessel" l="Vertical Vessel" run={() => { setView("vessel"); addVessel(true); }} title="A vertical vessel: two heads and a shell, with example values to change" /><B big i="vessel" l="Horizontal Vessel" run={() => { setView("vessel"); addVessel(false); }} title="A horizontal vessel: two heads and a shell, with example values to change" /></G>
         <G l="Examples" h="examples"><S><B i="open" l="Vertical separator V-101" run={() => C.newModel("separator", () => setView("vessel"))} /><B i="open" l="Horizontal drum D-201" run={() => C.newModel("drum", () => setView("vessel"))} /></S></G>
-        <G l="Report"><B big i="report" l="Report" run={() => setView("report")} title="The vessels' calculations are in the report" /></G>
+        <G l="Report"><B big i="report" l="Report" run={() => setView("report")} title="The vessels' calculations are in the report" /><B big i="report" l="Report Builder" run={() => import("./print").then(p => p.openBuilder())} title="The report's sections, their order and your notes" /></G>
       </Show>
       <Show when={tab() === "instruments"}>
         <G l="Modules" h="instruments"><For each={MODULES}>{([k, l, built]) => <B big i={MOD_ICON[k] ?? "temp"} l={l} on={view() === "instruments" && mod() === k} off={!built} title={built ? l : `${l}: planned (Help › Roadmap)`} run={() => { setMod(k); setView("instruments"); }} />}</For></G>
         <G l="Thermowells" h="instruments"><B big i="well" l="Add Thermowell" run={() => { setView("instruments"); addThermowell(); }} title="A tapered well with example values to change: on its own, or at a node of the piping" /><S><B i="open" l="Example: thermowells on their own" run={() => C.newModel("thermowells", () => setView("instruments"))} /><B i="open" l="Example: steam line with TW-301" run={() => C.newModel("steam", () => setView("instruments"))} /><B i="open" l="Example: two worked thermowells" run={() => C.newModel("twworked", () => setView("instruments"))} /></S></G>
-        <G l="Report"><B big i="report" l="Report" run={() => setView("report")} title="The thermowells' checks are in the report" /></G>
+        <G l="Report"><B big i="report" l="Report" run={() => setView("report")} title="The thermowells' checks are in the report" /><B big i="report" l="Report Builder" run={() => import("./print").then(p => p.openBuilder())} title="The report's sections, their order and your notes" /></G>
       </Show>
       <Show when={tab() === "view"}>
         <G l="Zoom" h="view"><B big i="fit" l="Fit" run={C.fit} /></G>

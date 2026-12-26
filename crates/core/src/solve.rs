@@ -301,6 +301,10 @@ pub fn choose_spring(table: &[crate::model::SpringSize], hot: f64, travels: &[f6
 /// load).
 pub fn analyze(m: &Model) -> Result<Results, String> {
     let hangers: Vec<u32> = m.supports.iter().filter(|s| matches!(s.kind, SupKind::Hanger { .. })).map(|s| s.id).collect();
+    // The geometry first, so its errors are not reported as the hangers' (0.7.21).
+    if !m.elements.is_empty() {
+        Geom::build(m)?;
+    }
     if hangers.is_empty() || m.elements.is_empty() {
         let mut r = solve_model(m)?;
         r.vessel_links = crate::vessel::link_checks(m, &r.cases);

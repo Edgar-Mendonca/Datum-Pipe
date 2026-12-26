@@ -247,7 +247,12 @@ impl Geom {
             'find: for (x, ux) in &list {
                 for (y, uy) in &list {
                     if x < y && dot(*ux, *uy) < -0.99 {
-                        run_pipe = m.elements[*x].pipe;
+                        // A reducing run takes the larger of its two pipes at the tee (0.7.21: it took
+                        // whichever came first in the table).
+                        let at_tee = |i: usize| { let el = &m.elements[i]; match el.comp { Comp::Reducer { to } if el.to == e.to => to, _ => el.pipe } };
+                        let od = |p: u32| m.pipe(p).map_or(0.0, |q| q.od);
+                        let (px, py) = (at_tee(*x), at_tee(*y));
+                        run_pipe = if od(py) > od(px) { py } else { px };
                         if let Some((zi, ub)) = list.iter().find(|(z, _)| z != x && z != y) {
                             branch = Some((m.elements[*zi].id, m.elements[*zi].pipe));
                             let n = cross(*ux, *ub);
@@ -296,6 +301,41 @@ impl Geom {
 mod tests {
     use super::*;
     use crate::model::Comp;
+
+    #[test]
+    fn a_reducing_run_and_two_bends_at_a_node() {
+        use crate::doc::{Item, Op};
+        use crate::model::{Element, Pipe, TeeKind};
+        // A tee at 20 on a run that reduces from 8" (10–20) to 6" (20–30), with a 4" branch: the
+        // run's size is the 8", whichever run element is first in the table (0.7.21).
+        for order in [false, true] {
+            let mut d = crate::examples::table("t", &[(10, 20, 3.0, 0.0, 0.0), (20, 30, 3.0, 0.0, 0.0), (20, 40, 0.0, 2.0, 0.0)]);
+            let six = d.m.pipes[0].id;
+            d.apply(Op::Add { item: Item::Pipe(Pipe::std(0, "8", "40")), after: None }).unwrap();
+            let eight = d.m.pipes.last().unwrap().id;
+            let mut a = d.m.elements[0].clone();
+            a.pipe = eight;
+            a.comp = Comp::Tee { tee: TeeKind::Welding, pad: 0.0 };
+            d.apply(Op::Set { item: Item::Element(a) }).unwrap();
+            if order {
+                let b = d.m.elements[1].clone();
+                d.apply(Op::Delete { ids: vec![b.id] }).unwrap();
+                d.apply(Op::Add { item: Item::Element(Element { id: 0, ..b }), after: None }).unwrap();
+                d.m.elements.rotate_right(1);
+            }
+            let g = Geom::build(&d.m).unwrap();
+            assert_eq!(g.tees[0].pipe, eight, "order {order}: {}", if g.tees[0].pipe == six { "6\"" } else { "?" });
+        }
+        // A second bend at a node is refused with a clear message (0.7.21).
+        let mut d = crate::examples::table("b", &[(10, 20, 3.0, 0.0, 0.0), (30, 20, 0.0, 0.0, -3.0)]);
+        let mut a = d.m.elements[0].clone();
+        a.comp = Comp::Bend { bend: BendKind::Long, r: 0.0 };
+        d.apply(Op::Set { item: Item::Element(a) }).unwrap();
+        let mut b = d.m.elements[1].clone();
+        b.comp = Comp::Bend { bend: BendKind::Long, r: 0.0 };
+        let e = d.apply(Op::Set { item: Item::Element(b) }).unwrap_err();
+        assert!(e.contains("Two elements put a bend at node 20"), "{e}");
+    }
 
     #[test]
     fn two_nodes_at_one_place_are_not_joined() {

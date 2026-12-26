@@ -978,6 +978,10 @@ impl Model {
             }
         }
         let mut pairs = HashSet::new();
+        let mut bends_at: HashMap<u32, usize> = HashMap::new();
+        for e in self.elements.iter().filter(|e| matches!(e.comp, Comp::Bend { .. })) {
+            *bends_at.entry(e.to).or_default() += 1;
+        }
         for e in &self.elements {
             if e.from == e.to || e.from == 0 || e.to == 0 {
                 return Err(format!("Element {}–{} must join two different nodes (numbers from 1).", e.from, e.to));
@@ -996,6 +1000,11 @@ impl Model {
             }
             if !e.cold_ok() {
                 return Err(format!("Element {}–{}: a cold spring is on straight pipe, 0 or more and less than a tenth of its length.", e.from, e.to));
+            }
+            // One bend at a node (0.7.21: a second was taken, and the analysis failed with a
+            // misleading message).
+            if matches!(e.comp, Comp::Bend { .. }) && bends_at.get(&e.to).copied().unwrap_or(0) > 1 {
+                return Err(format!("Two elements put a bend at node {}: a bend joins two elements, so mark only one of them.", e.to));
             }
             match &e.comp {
                 Comp::Bend { bend: BendKind::Custom, r } if !(*r > 0.0 && fin(*r)) => return Err(format!("The bend at node {} needs a radius.", e.to)),

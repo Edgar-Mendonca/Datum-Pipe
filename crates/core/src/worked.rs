@@ -1131,3 +1131,17 @@ fn pasted_rows_arrive_as_one_batch_of_elements() {
     assert_eq!(ids.len(), 3, "each pasted element gets its own id");
     assert!(d.m.check().is_ok());
 }
+
+#[test]
+fn a_geometry_error_with_hangers_is_not_called_a_hanger_error() {
+    // 0.7.21: with a spring hanger in the model, a bend that does not fit was reported as "Sizing
+    // the spring hangers: …".
+    let mut d = table("h", &[(10, 20, 0.1, 0.0, 0.0), (20, 30, 0.0, 0.0, 3.0)]);
+    sup(&mut d, 10, SupKind::Anchor);
+    sup(&mut d, 30, SupKind::Hanger { k: 0.0, cold: 0.0 });
+    let mut e = d.m.elements[0].clone();
+    e.comp = Comp::Bend { bend: crate::model::BendKind::Long, r: 0.0 };
+    d.apply(Op::Set { item: Item::Element(e) }).unwrap();
+    let err = analyze(&d.m).unwrap_err();
+    assert!(err.contains("bends need") && !err.contains("hangers"), "{err}");
+}

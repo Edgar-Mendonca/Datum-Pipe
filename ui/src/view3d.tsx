@@ -249,7 +249,10 @@ const View3DInner = () => {
     // A natural mode, when one is chosen, replaces the case's shape (and is always drawn moving).
     const md = res && modeNo() !== null ? res.modes?.[modeNo()!] ?? null : null;
     modeShown = !!md;
-    const dsrc = md ? md.shape : c?.disp ?? null;
+    // Only a shape with one movement for every point of this geometry (0.7.19): results of another
+    // model must never be drawn on this one, nor index past its points.
+    const dsrc0 = md ? md.shape : c?.disp ?? null;
+    const dsrc = dsrc0 && dsrc0.length === g.points.length ? dsrc0 : null;
     // Colour by (0.6.4): a result needs an analysis that is up to date; a property needs none.
     const cb = colourBy();
     const ratios = res && show().colour && !md && cb === "ratio" ? segRatios(c, g.segs.length) : null;
@@ -302,8 +305,22 @@ const View3DInner = () => {
     const dispAt = (sg: Seg, f: number): Vec => {
       if (!dsrc) return [0, 0, 0];
       const da = dsrc[sg.a], db = dsrc[sg.b];
+      if (!da || !db) return [0, 0, 0];
       return [0, 1, 2].map(i => da[i] + (db[i] - da[i]) * f) as Vec;
     };
+    // The pipe at each point (0.7.19): the largest outside diameter of the pieces that meet there, and
+    // with its insulation. Every symbol at a node (its ball, a support, a nozzle, a load's arrow) is
+    // sized from it, never from the model's extent: on a large plant model with small lines, sizes
+    // from the extent made the node balls many times the pipe and hid it.
+    const odAt = new Map<number, [number, number]>();
+    for (const sg of g.segs) for (const [pi, pid] of [[sg.a, sg.pipe], [sg.b, sg.pipe_b]] as [number, number][]) {
+      const p = pipeOf(pid) ?? pipeOf(sg.pipe); if (!p) continue;
+      const was = odAt.get(pi) ?? [0, 0];
+      odAt.set(pi, [Math.max(was[0], p.od), Math.max(was[1], p.od + 2 * ((p.ins_t ?? 0) + (p.clad_t ?? 0)))]);
+    }
+    const od0 = m.pipes[0]?.od ?? 0.17;
+    /** The outside diameter at a point, and with insulation. */
+    const localOd = (pi: number): [number, number] => odAt.get(pi) ?? [od0, od0];
     // Detail by size: a large model is seen from far away, so fewer facets cost nothing visible.
     const big = g.segs.length > 600, rad = big ? 10 : 24, arcSteps = big ? 6 : 16;
     const rings: number[] = [], nodePts = new Set(Object.values(g.node_point));
@@ -312,8 +329,9 @@ const View3DInner = () => {
     scene.environment = big ? null : roomLight; sky.intensity = big ? 1.5 : 0.55;
     g.segs.forEach((sg, si) => {
       const p = pipeOf(sg.pipe), pb = pipeOf(sg.pipe_b) ?? p; if (!p) return;
-      // Centre line: a thin rod in place of the pipe (0.6.4).
-      const thin = drawMode() === "centre" ? Math.max(ext * 0.0015, 0.004) : 0;
+      // Centre line: a thin rod in place of the pipe (0.6.4), a fraction of the pipe's own size
+      // (0.7.19: not of the model's extent); the line under it keeps it seen from far off.
+      const thin = drawMode() === "centre" ? Math.max(p.od * CL_ROD, 0.002) : 0;
       const r0 = thin || p.od / 2, r1 = thin || (pb?.od ?? p.od) / 2;
       const curve = new ArcCurve(f => segAt(g, sg, f)[0]);
       const steps = sg.shape.kind === "arc" ? arcSteps : 1;
@@ -352,6 +370,19 @@ const View3DInner = () => {
       if (sg.rigid && !thin) rigidSymbol(sg, r0);
       if (sg.bellows && !thin) bellowsSymbol(sg, r0);
     });
+    // The centre line drawn as a line too (0.7.19), a pixel wide at any distance: with the symbols
+    // sized from the pipe, a long model seen whole would otherwise be too thin to see.
+    if (ampl === 0) {
+      const lp: number[] = [], lc: number[] = [], cc = new THREE.Color();
+      g.segs.forEach((sg, si) => {
+        if (sg.jacket) return;
+        const mt = matFor(si, sg) as THREE.MeshStandardMaterial; cc.copy(mt === steel ? darkMat.color : mt.color);
+        const n = sg.shape.kind === "arc" ? 8 : 1;
+        for (let k = 0; k < n; k++) { lp.push(...segAt(g, sg, k / n)[0], ...segAt(g, sg, (k + 1) / n)[0]); lc.push(cc.r, cc.g, cc.b, cc.r, cc.g, cc.b); }
+      });
+      const lg = new THREE.BufferGeometry(); lg.setAttribute("position", new THREE.Float32BufferAttribute(lp, 3)); lg.setAttribute("color", new THREE.Float32BufferAttribute(lc, 3));
+      group.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true })));
+    }
     // Tees: the run and the branch found from the pieces that meet at the tee's point.
     for (const t of g.tees) {
       const p = pipeOf(t.pipe); if (!p) continue;
@@ -362,12 +393,15 @@ const View3DInner = () => {
       const rb = (pipeOf(br.pipe)?.od ?? p.od) / 2;
       teeSymbol(t, R, rb, unitv(run.d), unitv(br.d), sg0Mat(run.el));
     }
-    // Nodes: small spheres to click, and their numbers.
-    const od0 = m.pipes[0]?.od ?? 0.17;
-    const nodeR = Math.max(od0 * 0.32, ext * 0.004);
+    // Nodes: spheres to click, a little larger than the pipe at the node (a fraction of it on the
+    // centre line, still larger than its rod), and their numbers.
+    const centre = drawMode() === "centre";
+    let ballLo = Infinity, ballHi = 0;
     for (const [num, pi] of Object.entries(g.node_point)) {
-      const n = +num, pt = g.points[pi].p as Vec;
-      const br = n === selNode ? nodeR * 1.6 : nodeR, bk = `ball|${br}|${big}`;
+      const n = +num, pt = g.points[pi].p as Vec, od = localOd(pi)[0];
+      const nodeR = od * (centre ? CL_BALL : NODE_BALL);
+      if (n !== selNode) { ballLo = Math.min(ballLo, nodeR / od); ballHi = Math.max(ballHi, nodeR / od); }
+      const br = n === selNode ? nodeR * 1.3 : nodeR, bk = `ball|${br.toPrecision(5)}|${big}`;
       let bg = geoCache.get(bk) ?? lastGeo.get(bk);
       if (!bg) { bg = new THREE.SphereGeometry(br, big ? 8 : 14, big ? 6 : 10); bg.userData.kept = true; }
       geoCache.set(bk, bg);
@@ -378,12 +412,13 @@ const View3DInner = () => {
         el.dataset.x = String(pt[0]); el.dataset.y = String(pt[1]); el.dataset.z = String(pt[2]); labels.append(el);
       }
     }
+    // For the window checks: the node balls' radius over the pipe's diameter at their node.
+    host.dataset.nodeBall = Number.isFinite(ballLo) ? `${ballLo.toFixed(3)},${ballHi.toFixed(3)}` : "";
     // Supports, nozzles and loads.
-    const sz = Math.max(od0, ext * 0.012);
     const dirAt = (pi: number): Vec => { const sg = g.segs.find(x => x.a === pi || x.b === pi); return sg ? segAt(g, sg, sg.a === pi ? 0 : 1)[1] : [1, 0, 0]; };
-    // The pipe's radius (and with insulation) at a point: of the first piece that meets it (a
+    // The pipe's radius (and with insulation) at a point: of the largest piece that meets it (a
     // jacket's, where there is one: the supports carry the jacket).
-    const radAt = (pi: number): [number, number] => { const sg = g.segs.find(x => x.jacket && (x.a === pi || x.b === pi)) ?? g.segs.find(x => x.a === pi || x.b === pi); const p = sg ? pipeOf(sg.a === pi ? sg.pipe : sg.pipe_b) : m.pipes[0]; const r = (p?.od ?? 0.17) / 2; return [r, r + (p?.ins_t ?? 0) + (p?.clad_t ?? 0)]; };
+    const radAt = (pi: number): [number, number] => { const [od, oi] = localOd(pi); return [od / 2, oi / 2]; };
     const atNozzle = new Set(m.nozzles.map(z => z.node));
     const beamMat = ol(new THREE.MeshStandardMaterial({ color: 0x7d8792, metalness: 0.45, roughness: 0.5 }));
     for (const sp of m.supports) {
@@ -403,12 +438,13 @@ const View3DInner = () => {
       if (!ax) { const sg = g.segs.find(x => x.a === pi || x.b === pi); ax = sg ? (sg.a === pi ? segAt(g, sg, 0)[1] : mul(segAt(g, sg, 1)[1], -1)) : [1, 0, 0]; }
       // The nozzle (0.7.5): a flanged joint at the node, the nozzle's neck, and the equipment's body
       // behind it, light and see-through (its shape is not in the model).
-      const [r] = radAt(pi), neck = Math.max(r * 2.2, 0.2), B = Math.max(r * 7, 0.7);
-      flangeJoint(addv(pt, mul(ax, -Math.max(r * 0.35, 0.012))), ax, r, Math.max(r * 0.5, 0.04), false, { nozzle: z.id });
-      part(new THREE.CylinderGeometry(r * 1.02, r * 1.02, neck, 32), z.id === (s?.kind === "nozzle" ? s.id : -1) ? selMat : nozMat, addv(pt, mul(ax, -neck / 2 - Math.max(r * 0.7, 0.025))), ax, { nozzle: z.id });
+      // Floors scaled to the pipe (0.7.19), so a small line's nozzle is not a 0.7 m box.
+      const [r] = radAt(pi), k = small(r), neck = Math.max(r * 2.2, 0.2 * k), B = Math.max(r * 7, 0.7 * k);
+      flangeJoint(addv(pt, mul(ax, -Math.max(r * 0.35, 0.012 * k))), ax, r, Math.max(r * 0.5, 0.04 * k), false, { nozzle: z.id });
+      part(new THREE.CylinderGeometry(r * 1.02, r * 1.02, neck, 32), z.id === (s?.kind === "nozzle" ? s.id : -1) ? selMat : nozMat, addv(pt, mul(ax, -neck / 2 - Math.max(r * 0.7, 0.025 * k))), ax, { nozzle: z.id });
       count("nozzle");
       const eq = new THREE.Mesh(new RoundedBoxGeometry(B, B, B, 3, B * 0.12), eqMat);
-      eq.position.copy(V(addv(pt, mul(ax, -neck - B / 2 - Math.max(r * 0.6, 0.02))))); group.add(eq);
+      eq.position.copy(V(addv(pt, mul(ax, -neck - B / 2 - Math.max(r * 0.6, 0.02 * k))))); group.add(eq);
     }
     // Thermowells at nodes (0.7.9): the nozzle on top of the pipe (across it on a vertical line),
     // its flange and the sensor's head, in proportion to the well.
@@ -426,8 +462,9 @@ const View3DInner = () => {
     for (const l of m.loads) {
       const pi = g.node_point[String(l.node)]; if (pi === undefined) continue;
       const f = l.f as Vec; if (len(f) === 0) continue;
-      const d = unitv(f), L = sz * 4;
-      const arr = new THREE.ArrowHelper(V(d), V(sub(g.points[pi].p as Vec, mul(d, L + od0 / 2))), L, 0xc0392b, L * 0.3, L * 0.18);
+      // An arrow a few pipe diameters long, its tip at the pipe's surface (0.7.19: at its node's pipe).
+      const d = unitv(f), [od, oi] = localOd(pi), L = od * 4;
+      const arr = new THREE.ArrowHelper(V(d), V(sub(g.points[pi].p as Vec, mul(d, L + oi / 2))), L, 0xc0392b, L * 0.3, L * 0.18);
       group.add(arr);
     }
     // Deformed shape: the undeformed centreline as a faint line.
@@ -903,6 +940,14 @@ export const bounds = (g: Geom): [V3, V3] => {
 };
 const extent = (g: Geom) => { const [lo, hi] = bounds(g); return Math.max(0.5, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])); };
 
+/** Sizes of the symbols at a node, as fractions of the pipe's outside diameter there (0.7.19): the
+ *  node ball's radius (a little larger than the pipe), and on the centre line the rod's radius and
+ *  the ball's (larger than the rod, so it shows and can be clicked, smaller than the pipe). */
+const NODE_BALL = 0.62, CL_ROD = 0.12, CL_BALL = 0.4;
+/** The supports' and nozzles' least sizes were set for a 6" line (radius 84 mm); on a smaller line
+ *  they shrink with it (0.7.19: a 0.8 m beam and a 0.25 m shoe dwarfed a 1" line). */
+const small = (r: number) => Math.min(1, r / 0.084);
+
 /** A support's symbol, at the origin, sized s, for a pipe along t. */
 /** A support drawn as it is built (0.7.5), in proportion to the pipe at its node: `r` the pipe's
  *  radius, `ro` its outside with insulation, `t` the pipe's direction. Rests, guides and line stops
@@ -918,7 +963,7 @@ const sgeo = (key: string, make: () => THREE.BufferGeometry) => {
   return gg;
 };
 const supportSymbol = (kind: Model["supports"][number]["kind"], r: number, ro: number, t: Vec, M: { sup: THREE.Material; beam: THREE.Material }, simple = false): THREE.Group => {
-  const g = new THREE.Group();
+  const g = new THREE.Group(), sk = small(r);
   const f = (x: number) => x.toPrecision(5);
   const vertical = Math.abs(t[1]) > 0.9;
   // The local frame: x along the pipe, y up (square to the pipe), z across.
@@ -938,23 +983,23 @@ const supportSymbol = (kind: Model["supports"][number]["kind"], r: number, ro: n
   const cyl = (rad: number, h: number, at: Vec, dir: Vec, mat = M.sup, n = 20) => { const m = new THREE.Mesh(sgeo(`c${f(rad)},${f(h)},${n}`, () => new THREE.CylinderGeometry(rad, rad, h, n)), mat); m.position.copy(V(at)); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), V(unitv(dir))); g.add(m); return m; };
   /** A clamp band round the pipe (a ring with a square section). */
   const band = (w: number, at = 0) => {
-    const ri = ro * 1.0, rb = ro + Math.max(r * 0.08, 0.006);
+    const ri = ro * 1.0, rb = ro + Math.max(r * 0.08, 0.006 * sk);
     const geo = sgeo(`l${f(ri)},${f(rb)},${f(w)}`, () => new THREE.LatheGeometry([new THREE.Vector2(ri, -w / 2), new THREE.Vector2(rb, -w / 2), new THREE.Vector2(rb, w / 2), new THREE.Vector2(ri, w / 2), new THREE.Vector2(ri, -w / 2)], 36));
     const m = new THREE.Mesh(geo, M.sup); m.position.copy(V(mul(ex, at))); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), V(ex)); g.add(m); return rb;
   };
   /** An I-beam across under (or over) the pipe, its top (or bottom) face at local height `y`. */
   const beam = (y: number, below = true) => {
-    const D = Math.max(r * 1.3, 0.12), bf = D * 0.55, tf = D * 0.08, tw = D * 0.05, len = Math.max(ro * 5, 0.8);
+    const D = Math.max(r * 1.3, 0.12 * sk), bf = D * 0.55, tf = D * 0.08, tw = D * 0.05, len = Math.max(ro * 5, 0.8 * sk);
     const c = below ? y - D / 2 : y + D / 2;
     if (simple) { box(bf, D, len, [0, c, 0], M.beam); return D; }
     const I: [number, number][] = [[-bf / 2, -D / 2], [bf / 2, -D / 2], [bf / 2, -D / 2 + tf], [tw / 2, -D / 2 + tf], [tw / 2, D / 2 - tf], [bf / 2, D / 2 - tf], [bf / 2, D / 2], [-bf / 2, D / 2], [-bf / 2, D / 2 - tf], [-tw / 2, D / 2 - tf], [-tw / 2, -D / 2 + tf], [-bf / 2, -D / 2 + tf]];
     prism(I, len, [0, c, 0], true);
     return D;
   };
-  const tp = Math.max(r * 0.07, 0.006), Ls = Math.max(r * 2.4, 0.25), bw = Math.max(ro * 1.3, 0.14);
+  const tp = Math.max(r * 0.07, 0.006 * sk), Ls = Math.max(r * 2.4, 0.25 * sk), bw = Math.max(ro * 1.3, 0.14 * sk);
   /** A pipe shoe: the curved plate under the pipe, the web, the base plate; returns its base height. */
   const shoe = () => {
-    const base = -(ro + Math.max(r * 0.35, 0.05)), tb = tp * 1.3;
+    const base = -(ro + Math.max(r * 0.35, 0.05 * sk)), tb = tp * 1.3;
     if (simple) { box(Ls, -base - r * 0.9, bw, [0, (base - r * 0.9) / 2, 0]); return base; }
     const arc: [number, number][] = [];
     for (let k = 0; k <= 16; k++) { const a = Math.PI * (1.25 + 0.5 * k / 16); arc.push([r * Math.cos(a), r * Math.sin(a)]); }
@@ -965,10 +1010,10 @@ const supportSymbol = (kind: Model["supports"][number]["kind"], r: number, ro: n
     box(Ls, tb, bw, [0, base + tb / 2, 0]);
     return base;
   };
-  const vlugs = () => { const rb = band(Math.max(r * 0.6, 0.06)); for (const k of [-1, 1]) box(Math.max(r * 0.5, 0.05), tp * 1.5, Math.max(r * 0.9, 0.08), [0, 0, k * (rb + Math.max(r * 0.45, 0.04))]); return rb; };
+  const vlugs = () => { const rb = band(Math.max(r * 0.6, 0.06 * sk)); for (const k of [-1, 1]) box(Math.max(r * 0.5, 0.05 * sk), tp * 1.5, Math.max(r * 0.9, 0.08 * sk), [0, 0, k * (rb + Math.max(r * 0.45, 0.04 * sk))]); return rb; };
   switch (kind.kind) {
     case "rest": case "guide": case "linestop": {
-      if (vertical) { const rb = vlugs(); for (const k of [-1, 1]) box(Math.max(r * 0.9, 0.1), tp * 2, Math.max(r * 1.0, 0.1), [0, -tp * 1.8, k * (rb + Math.max(r * 0.45, 0.04))], M.beam); break; }
+      if (vertical) { const rb = vlugs(); for (const k of [-1, 1]) box(Math.max(r * 0.9, 0.1 * sk), tp * 2, Math.max(r * 1.0, 0.1 * sk), [0, -tp * 1.8, k * (rb + Math.max(r * 0.45, 0.04 * sk))], M.beam); break; }
       const base = shoe();
       beam(base);
       if (kind.kind === "guide") for (const k of [-1, 1]) { box(Ls * 0.5, tp * 4, tp * 1.4, [0, base + tp * 2, k * (bw / 2 + tp * 1.6)]); box(Ls * 0.5, tp * 1.2, tp * 3, [0, base + tp * 0.6, k * (bw / 2 + tp * 3)]); }
@@ -976,7 +1021,7 @@ const supportSymbol = (kind: Model["supports"][number]["kind"], r: number, ro: n
       break;
     }
     case "anchor": {
-      if (vertical) { const rb = vlugs(); for (const k of [-1, 1]) for (const j of [-1, 1]) box(tp * 1.2, Math.max(r * 0.6, 0.06), Math.max(r * 0.5, 0.05), [j * Math.max(r * 0.25, 0.03), -Math.max(r * 0.3, 0.03), k * (rb + Math.max(r * 0.25, 0.025))]); box(Math.max(r * 2.6, 0.3), tp * 2, Math.max(rb * 3.2, 0.4), [0, -Math.max(r * 0.6, 0.06) - tp, 0], M.beam); break; }
+      if (vertical) { const rb = vlugs(); for (const k of [-1, 1]) for (const j of [-1, 1]) box(tp * 1.2, Math.max(r * 0.6, 0.06 * sk), Math.max(r * 0.5, 0.05 * sk), [j * Math.max(r * 0.25, 0.03 * sk), -Math.max(r * 0.3, 0.03 * sk), k * (rb + Math.max(r * 0.25, 0.025 * sk))]); box(Math.max(r * 2.6, 0.3 * sk), tp * 2, Math.max(rb * 3.2, 0.4 * sk), [0, -Math.max(r * 0.6, 0.06 * sk) - tp, 0], M.beam); break; }
       const base = shoe();
       beam(base);
       // Stiffeners across the shoe at its ends and middle: welded down, it holds every way.
@@ -985,16 +1030,16 @@ const supportSymbol = (kind: Model["supports"][number]["kind"], r: number, ro: n
     }
     case "restraint": case "spring": {
       const d = unitv(kind.dir as Vec), along = Math.abs(d[0] * ex[0] + d[1] * ex[1] + d[2] * ex[2]) > 0.7;
-      const rb = band(Math.max(r * 0.6, 0.06));
-      const isSpring = kind.kind === "spring", Ln = Math.max(ro * 3, 0.45), rr = Math.max(r * 0.07, 0.01);
+      const rb = band(Math.max(r * 0.6, 0.06 * sk));
+      const isSpring = kind.kind === "spring", Ln = Math.max(ro * 3, 0.45 * sk), rr = Math.max(r * 0.07, 0.01 * sk);
       if (isSpring && Math.abs(d[1]) > 0.9 && !vertical) {
         // A base-mounted spring can under the pipe, its load column up to a plate under the pipe.
-        const base = -(ro + Math.max(r * 0.35, 0.05));
+        const base = -(ro + Math.max(r * 0.35, 0.05 * sk));
         box(Ls * 0.8, tp * 1.3, bw, [0, base + tp, 0]);
-        const can = Math.max(r * 1.6, 0.18), cr = Math.max(r * 0.8, 0.08);
-        cyl(rr * 1.6, Math.max(r * 0.4, 0.04), L([0, base - Math.max(r * 0.2, 0.02), 0]), ey);
-        cyl(cr, can, L([0, base - Math.max(r * 0.4, 0.04) - can / 2, 0]), ey, M.sup, 28);
-        box(cr * 2.6, tp * 1.5, cr * 2.6, [0, base - Math.max(r * 0.4, 0.04) - can - tp, 0], M.beam);
+        const can = Math.max(r * 1.6, 0.18 * sk), cr = Math.max(r * 0.8, 0.08 * sk);
+        cyl(rr * 1.6, Math.max(r * 0.4, 0.04 * sk), L([0, base - Math.max(r * 0.2, 0.02 * sk), 0]), ey);
+        cyl(cr, can, L([0, base - Math.max(r * 0.4, 0.04 * sk) - can / 2, 0]), ey, M.sup, 28);
+        box(cr * 2.6, tp * 1.5, cr * 2.6, [0, base - Math.max(r * 0.4, 0.04 * sk) - can - tp, 0], M.beam);
         break;
       }
       // A strut from the clamp outwards (two, beside the pipe, when it holds along the pipe).
@@ -1002,7 +1047,7 @@ const supportSymbol = (kind: Model["supports"][number]["kind"], r: number, ro: n
       for (const o of offs) {
         const a0 = o, a1 = addv(o, mul(away, Ln));
         cyl(rr, Ln, mul(addv(a0, a1), 0.5), away, M.beam, 10);
-        if (isSpring) cyl(Math.max(r * 0.55, 0.06), Ln * 0.35, mul(addv(a0, a1), 0.5), away, M.sup, 24);
+        if (isSpring) cyl(Math.max(r * 0.55, 0.06 * sk), Ln * 0.35, mul(addv(a0, a1), 0.5), away, M.sup, 24);
         cyl(rr * 2.2, rr * 2.6, a0, away, M.sup, 10);
         const pl = new THREE.Mesh(new THREE.BoxGeometry(rr * 9, tp * 1.6, rr * 9), M.beam); pl.position.copy(V(a1)); pl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), V(away)); g.add(pl);
       }
@@ -1010,15 +1055,15 @@ const supportSymbol = (kind: Model["supports"][number]["kind"], r: number, ro: n
     }
     case "hanger": case "constant": {
       // Hung from a beam above: the clamp, the rod, the spring can or the constant-force housing.
-      const up: Vec = [0, 1, 0], rb = vertical ? ro : band(Math.max(r * 0.6, 0.06));
-      const rr = Math.max(r * 0.06, 0.008), gap = Math.max(ro * 1.2, 0.2), can = Math.max(r * 1.8, 0.22), cr = Math.max(r * 0.75, 0.08), top = rb + gap + can + gap * 0.6;
-      if (!vertical) for (const k of [-1, 1]) box(Math.max(r * 0.25, 0.03), Math.max(r * 0.35, 0.04), tp * 1.2, [0, rb + Math.max(r * 0.15, 0.015), k * tp * 1.5]);
+      const up: Vec = [0, 1, 0], rb = vertical ? ro : band(Math.max(r * 0.6, 0.06 * sk));
+      const rr = Math.max(r * 0.06, 0.008 * sk), gap = Math.max(ro * 1.2, 0.2 * sk), can = Math.max(r * 1.8, 0.22 * sk), cr = Math.max(r * 0.75, 0.08 * sk), top = rb + gap + can + gap * 0.6;
+      if (!vertical) for (const k of [-1, 1]) box(Math.max(r * 0.25, 0.03 * sk), Math.max(r * 0.35, 0.04 * sk), tp * 1.2, [0, rb + Math.max(r * 0.15, 0.015 * sk), k * tp * 1.5]);
       cyl(rr, gap, mul(up, rb + gap / 2), up, M.beam, 8);
       if (kind.kind === "hanger") { cyl(cr, can, mul(up, rb + gap + can / 2), up, M.sup, 28); for (const y of [rb + gap, rb + gap + can]) cyl(cr * 1.12, tp * 1.4, mul(up, y), up, M.sup, 28); }
       else { const hb = new THREE.Mesh(new THREE.BoxGeometry(cr * 3, can, cr * 1.8), M.sup); hb.position.set(0, rb + gap + can / 2, 0); g.add(hb); }
       cyl(rr, gap * 0.6, mul(up, rb + gap + can + gap * 0.3), up, M.beam, 8);
       // The beam above, across the pipe.
-      const D = Math.max(r * 1.3, 0.12), bf = D * 0.55, tf = D * 0.08, tw = D * 0.05, len = Math.max(ro * 5, 0.8);
+      const D = Math.max(r * 1.3, 0.12 * sk), bf = D * 0.55, tf = D * 0.08, tw = D * 0.05, len = Math.max(ro * 5, 0.8 * sk);
       const I: [number, number][] = [[-bf / 2, -D / 2], [bf / 2, -D / 2], [bf / 2, -D / 2 + tf], [tw / 2, -D / 2 + tf], [tw / 2, D / 2 - tf], [bf / 2, D / 2 - tf], [bf / 2, D / 2], [-bf / 2, D / 2], [-bf / 2, D / 2 - tf], [-tw / 2, D / 2 - tf], [-tw / 2, -D / 2 + tf], [-bf / 2, -D / 2 + tf]];
       const sh = new THREE.Shape(I.map(([a, b]) => new THREE.Vector2(a, b))), geo = new THREE.ExtrudeGeometry(sh, { depth: len, bevelEnabled: false }); geo.translate(0, 0, -len / 2);
       const bm = new THREE.Mesh(geo, M.beam); bm.position.set(0, top + D / 2, 0);
@@ -1026,7 +1071,7 @@ const supportSymbol = (kind: Model["supports"][number]["kind"], r: number, ro: n
       bm.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(alongH), new THREE.Vector3(0, 1, 0), V(across))); g.add(bm);
       break;
     }
-    case "rotspring": { const m = new THREE.Mesh(new THREE.TorusGeometry(ro * 1.4, Math.max(r * 0.08, 0.008), 8, 32), M.sup); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), V(unitv(kind.dir as Vec))); g.add(m); break; }
+    case "rotspring": { const m = new THREE.Mesh(new THREE.TorusGeometry(ro * 1.4, Math.max(r * 0.08, 0.008 * sk), 8, 32), M.sup); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), V(unitv(kind.dir as Vec))); g.add(m); break; }
   }
   return g;
 };

@@ -49,7 +49,11 @@ const shots = process.env.SHOTS;
           }
           if (c === "history") return window.__cur;
           const curKey = () => Object.keys(f.models).find(k => f.models[k].m.name === window.__cur.m.name) ?? "";
-          if (c === "analyze") { const r = f.results?.[curKey()]; if (r) return r; throw "The piping can move without resistance: add supports."; }
+          // 0.7.19: the engine's answer can be made to come later (`__analyzeDelay` ms), for the model
+          // as it was when the solve was asked for, as over the real bridge.
+          if (c === "analyze") { const k = curKey(); if (window.__analyzeDelay) await new Promise(ok => setTimeout(ok, window.__analyzeDelay)); const r = f.results?.[k]; if (r) return r; throw "The piping can move without resistance: add supports."; }
+          // File › Open: the model named in `__openNext` (none: the dialog was cancelled).
+          if (c === "open") { const k = window.__openNext; if (!k) return null; window.__cur = f.models[k]; return window.__cur; }
           if (c === "isometric") return f.iso?.[curKey()] ?? { sheets: [] };
           if (c === "vessel_check") return f.vessels?.[curKey()] ?? [];
           // A thermowell's check, from the engine's fixture for the example, or worked out from the
@@ -1042,6 +1046,55 @@ const shots = process.env.SHOTS;
     check("the report has the joint movements in every case", ((await p.textContent(".preport")) ?? "").includes("Expansion joint movements") && (await p.$$(".preport .jtable tbody tr")).length >= 3);
     { const fr = await p.$$eval(".preport .jtable tbody tr", trs => trs.map(t => [...t.children].map(c => c.textContent))); const ope = fr.find(r => r[0] === "OPE1"); check("… with the slip joint's friction resisting its closing when hot", !!ope && /^[−-]8/.test(ope[ope.length - 1] ?? ""), JSON.stringify(ope)); }
     await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
+
+  // 0.7.19: a solve's answer is only shown for the model it was asked for. An edit made while a
+  // solve runs leaves the results out of date and is solved after it (the answer marked the edited
+  // model's results up to date, and the edit's own solve was dropped).
+  { await open("lbend"); await p.waitForTimeout(800);
+    await p.evaluate(() => { window.__analyzeDelay = 1500; });
+    const dx = async v => { const c = (await (await p.$$(".egrid tbody tr:not(.spacer):not(.newrow)"))[0].$$("td input"))[2]; await c.fill(v); await c.press("Enter"); };
+    await dx("7000"); await p.waitForTimeout(900);
+    await dx("8000"); await p.waitForTimeout(1100);
+    check("an edit during a solve: the solve's answer leaves the results out of date", !!(await p.$(".stalebar3d")));
+    await p.waitForTimeout(2200);
+    const calls = await p.evaluate(() => window.__calls.map(c => c[0]));
+    check("… and the model is solved again after the edit", calls.lastIndexOf("analyze") > calls.lastIndexOf("apply") && !(await p.$(".stalebar3d")) && !!(await p.$(".legend3d")), calls.slice(-8).join(" "));
+    // A model opened while the previous one is being solved: that answer is not shown on it, and
+    // the model opened is solved.
+    await open("pump"); await p.waitForTimeout(500);
+    const n0 = await p.evaluate(() => window.__calls.length);
+    await open("lbend"); await p.waitForTimeout(600);
+    check("a model opened during a solve does not show the previous model's results", !(await p.$(".legend3d")));
+    await p.waitForTimeout(3000);
+    const after = await p.evaluate(n => window.__calls.slice(n).map(c => c[0]), n0);
+    const worst = (await p.textContent(".legend3d").catch(() => "")) ?? "";
+    check("… and it is solved and shows its own results", after.lastIndexOf("analyze") > after.indexOf("new_model") && worst.includes("Worst 0.304"), `${after.join(" ")} | ${worst}`);
+    await p.evaluate(() => { window.__analyzeDelay = 0; }); }
+
+  // 0.7.19: the symbols at a node are sized from the pipe there, not from the model's extent (on a
+  // large plant model the node balls were many times the pipe and hid it).
+  { const ball = async () => (await p.$eval(".v3d", e => e.dataset.nodeBall ?? "")).split(",").map(Number);
+    await open("pump"); await p.waitForTimeout(400);
+    const [lo, hi] = await ball();
+    check("the node balls are sized from the pipe at the node (a small model)", lo >= 0.5 && hi <= 1, `${lo} ${hi}`);
+    await p.evaluate(() => { window.__openNext = "big"; }); await p.keyboard.press("Control+o"); await p.waitForTimeout(400);
+    if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(300); }
+    await p.evaluate(() => { window.__openNext = null; });
+    await p.waitForFunction(n => (document.querySelector(".etable header")?.textContent ?? "").includes(`${n} elements`), fix.models.big.m.elements.length, { timeout: 30000 }); await p.waitForTimeout(1500);
+    const [blo, bhi] = await ball();
+    check("… and on a model 6 km across", blo >= 0.5 && bhi <= 1, `${blo} ${bhi}`);
+    if (shots) await p.screenshot({ path: `${shots}/big3d.png` });
+    // 0.7.19: the printed report splits long tables over pages (the page cut them off after its
+    // first page), and nothing on a page runs off it at the bottom or the side.
+    await p.keyboard.press("F5"); await p.waitForTimeout(2500);
+    await p.keyboard.press("Control+p");
+    await p.waitForFunction(() => document.querySelectorAll(".pprev .ppage").length > 0, null, { timeout: 60000 }); await p.waitForTimeout(4000);
+    const pr = await p.$$eval(".pprev .ppage", ps => ({ n: ps.length, over: ps.map((x, i) => [x, x.querySelector(".pbody"), i]).filter(([x, b]) => x.scrollHeight > x.clientHeight || x.scrollWidth > x.clientWidth || (b && (b.scrollHeight > b.clientHeight || b.scrollWidth > b.clientWidth))).map(a => a[2]),
+      rows: [...document.querySelectorAll(".pprev .ppage table")].filter(t => /^Elements( \(continued\))?$/.test(t.previousElementSibling?.textContent ?? "")).reduce((a, t) => a + t.querySelectorAll("tbody tr").length, 0),
+      cont: [...document.querySelectorAll(".pprev .ppage h4")].filter(h => h.textContent === "Elements (continued)").length }));
+    check(`the printed report's ${pr.n} pages: nothing runs off a page`, pr.over.length === 0, JSON.stringify(pr.over.slice(0, 10)));
+    check("… every element is printed, the table continued over pages under its heading", pr.rows === fix.models.big.m.elements.length && pr.cont > 3, `${pr.rows} of ${fix.models.big.m.elements.length}, ${pr.cont} continued`);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(300); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

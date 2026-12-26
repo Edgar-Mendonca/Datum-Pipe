@@ -829,6 +829,9 @@ tr.behind td { background: var(--err-bg); }
 .preport h4 { text-transform: none; letter-spacing: 0; font: 600 11.5px var(--sans); color: #1B2733; }
 .preport .muted { color: #55606E; }
 .pin .pbody { flex: 1; min-height: 0; overflow: hidden; }
+/* 0.7.19: a printed table's headings wrap, so a wide table fits the page (one still wider is made
+   smaller when the report is laid out); numbers keep to one line. */
+.pmeasure .tbl th, .pin .tbl th { white-space: normal; }
 .form2 { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; margin: 8px 0; }
 .form2 .unit { font: 10.5px var(--mono); color: var(--muted); }
 .looppic { display: block; background: var(--panel); border: 1px solid var(--line); margin: 6px 0; }

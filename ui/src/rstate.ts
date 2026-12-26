@@ -39,8 +39,15 @@ export const segRatios = (c: CaseResult | null, nseg: number): number[] => {
   return out;
 };
 
-onEditHook(() => { if (results()) setStale(true); });
+/** The model's generation (0.7.19): one more at every edit and every model opened. An answer to a
+ *  solve that started on an older generation is not the open model's: it is put aside (the results
+ *  stay out of date, or empty for a model just opened), and a solve asked for meanwhile runs then.
+ *  Before, an edit made during a solve was marked up to date by the solve's answer, and a model
+ *  opened during one showed the previous model's results. */
+let gen = 0;
+onEditHook(() => { gen++; if (results()) setStale(true); });
 onLoadHook(() => {
+  gen++;
   setResults(null); setStale(false); setCaseId(null); setModeNo(null);
   // With Analyze automatically on, a model that opens is analysed too (quietly).
   if (opts().autoAnalyze ?? true) { clearTimeout(timer); timer = window.setTimeout(() => { if (model()?.elements.length) solve(true); }, 300); }
@@ -49,11 +56,16 @@ onLoadHook(() => {
 /** Run the analysis. Quiet (after an edit, with Analyze automatically on): stay on the tab you are
  *  on, and only speak up when something is wrong or has changed. */
 let lastQuiet = "", lastLogged = "";
-const solve = async (quiet = false) => {
-  if (solving() || !model()) return;
+/** A solve asked for while one runs: null, or whether it is quiet (one asked for aloud wins). */
+let again: boolean | null = null;
+const solve = async (quiet = false): Promise<void> => {
+  if (!model()) return;
+  if (solving()) { again = again === null ? quiet : again && quiet; return; }
   setSolving(true);
+  const g = gen;
   try {
     const r = await invoke<Results>("analyze");
+    if (g !== gen) return;
     batch(() => { setResults(r); setStale(false); if (!r.cases.some(c => c.id === caseId())) setCaseId(null); if (!quiet) setTab("results"); });
     const bad = r.cases.filter(c => c.imbalance > 1e-6);
     const worst = r.cases.flatMap(c => c.stresses).reduce((m, s) => Math.max(m, s.ratio), 0);
@@ -76,6 +88,7 @@ const solve = async (quiet = false) => {
     else if (!good && text.replace(/ in [\d.]+ (ms|s)\.| in under 1 ms\./, "") !== lastQuiet) toast(text, false, false);
     lastQuiet = good ? "" : text.replace(/ in [\d.]+ (ms|s)\.| in under 1 ms\./, "");
   } catch (e) {
+    if (g !== gen) return;
     const s = String(e);
     setResults(null);
     setSolverLog(l => [...l.slice(-199), `${new Date().toLocaleTimeString()}  not solved: ${s}`]);
@@ -85,7 +98,11 @@ const solve = async (quiet = false) => {
     const at = /at node (\d+)/.exec(s);
     if (at && !quiet) { setSel({ kind: "node", id: +at[1] }); setView("model"); }
   }
-  finally { setSolving(false); }
+  finally {
+    setSolving(false);
+    const q = again; again = null;
+    if (q !== null && model()?.elements.length) void solve(q);
+  }
 };
 setSolve(() => solve(false));
 

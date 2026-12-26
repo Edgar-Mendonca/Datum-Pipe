@@ -3,7 +3,7 @@
 // Built on Datum Plan's print page (paper sizes, header and footer slots and codes, @page), by way
 // of Datum Mesh. The stress report flows over as many pages as it needs, with the header and
 // footer on every page.
-import { For, Show, JSX, createSignal, createMemo, createEffect, on, onMount } from "solid-js";
+import { For, Show, JSX, createSignal, createMemo, createEffect, on, onMount, onCleanup } from "solid-js";
 import { Portal } from "solid-js/web";
 import { createStore } from "solid-js/store";
 import { Model } from "./api";
@@ -47,19 +47,72 @@ const Sheet = (p: { body: JSX.Element; n: number; pages: number; w: number; h: n
 
 /**
  * Splits the report into pages: the report is laid out once off screen in a column as wide as the
- * page, and its blocks (sections, tables, pictures) are packed onto pages by their heights.
+ * page, and its blocks (sections, tables, pictures) are packed onto pages by their heights. A block
+ * that will not fit on the page left goes over to the next; one taller than a page is split (0.7.19:
+ * the page cut it off, so a large model's element and support-load tables lost all but their first
+ * page): its tables by rows, each part with the table's header, and on each new page the heading it
+ * is under, "(continued)". A block wider than the page is made smaller to fit (it was cut off at
+ * the side). The pages hold copies of the laid-out column.
  */
-const paginate = (el: HTMLElement, h: number): number[][] => {
-  const blocks = [...(el.firstElementChild?.children ?? [])] as HTMLElement[];
-  const pages: number[][] = [[]];
-  let used = 0;
-  blocks.forEach((b, i) => {
-    const bh = b.getBoundingClientRect().height + 6;
-    if (used + bh > h && pages[pages.length - 1].length) { pages.push([]); used = 0; }
-    pages[pages.length - 1].push(i);
-    used += bh;
-  });
-  return pages;
+const paginate = (el: HTMLElement, h: number, w: number): HTMLElement[][] => {
+  const root = el.firstElementChild as HTMLElement | null; if (!root) return [];
+  const blocks = [...root.children] as HTMLElement[];
+  for (const b of blocks) b.style.zoom = "";
+  for (const b of blocks) { const sw = b.scrollWidth; if (sw > w + 1) b.style.zoom = String(Math.floor(w / sw * 1000) / 1000); }
+  const H = h - 4, top = (e: Element) => e.getBoundingClientRect().top;
+  const pages: HTMLElement[][] = [[]];
+  let used = 0, empty = true, heading: HTMLElement | null = null;
+  /** The containers being split, open on this page (the copy, and the one it copies). */
+  let path: [HTMLElement, HTMLElement][] = [];
+  const add = (n: HTMLElement) => { if (path.length) path[path.length - 1][0].append(n); else pages[pages.length - 1].push(n); };
+  const copy = (n: HTMLElement) => n.cloneNode(true) as HTMLElement;
+  const turn = () => {
+    pages.push([]); used = 0; empty = true;
+    const open = path; path = [];
+    for (const [, o] of open) { const c = o.cloneNode(false) as HTMLElement; add(c); path.push([c, o]); }
+    if (heading) { const c = copy(heading); c.textContent = `${heading.textContent} (continued)`; add(c); used += heading.getBoundingClientRect().height + 8; }
+  };
+  const isHead = (n: Element) => /^H[1-6]$/.test(n.tagName);
+  /** Whether a box can be split between its children (text directly in it cannot). */
+  const parts = (n: HTMLElement) => n.children.length > 0 && [...n.childNodes].every(c => c.nodeType !== 3 || !c.textContent!.trim());
+  const table = (t: HTMLTableElement) => {
+    const head = t.tHead, hh = head ? head.getBoundingClientRect().height : 0;
+    const rows = [...t.tBodies].flatMap(b => [...b.rows]), rh = rows.map(r => r.getBoundingClientRect().height);
+    if (!empty && used + hh + rh.slice(0, 3).reduce((a, x) => a + x, 0) > H) turn();
+    // Each part keeps the whole table's column widths (on its own rows alone they would differ, and
+    // so would the rows' heights).
+    const full = [...t.rows].find(r => [...r.cells].every(c => c.colSpan === 1) && r.cells.length === Math.max(...[...t.rows].map(x => x.cells.length)));
+    const tw = t.getBoundingClientRect().width, cols = full ? [...full.cells].map(c => c.getBoundingClientRect().width / tw * 100) : [];
+    let body: HTMLTableSectionElement | null = null;
+    const part = () => {
+      const c = t.cloneNode(false) as HTMLTableElement;
+      if (cols.length) { const g = document.createElement("colgroup"); for (const x of cols) { const e = document.createElement("col"); e.style.width = `${x.toFixed(3)}%`; g.append(e); } c.append(g); c.style.tableLayout = "fixed"; }
+      if (head) c.append(copy(head)); body = document.createElement("tbody"); c.append(body); add(c); used += hh; };
+    part();
+    rows.forEach((r, i) => {
+      if (used + rh[i] > H && body!.rows.length) { turn(); part(); }
+      body!.append(copy(r)); used += rh[i]; empty = false;
+    });
+  };
+  const place = (n: HTMLElement, nh: number, inner: boolean) => {
+    if (isHead(n)) {
+      // A heading stays with what follows it.
+      if (!empty && used + nh + 48 > H) { heading = null; turn(); }
+      add(copy(n)); used += nh; heading = n; return;
+    }
+    if (used + nh <= H) { add(copy(n)); used += nh; empty = false; return; }
+    if (inner && n.tagName === "TABLE" && (n as HTMLTableElement).tBodies.length) return table(n as HTMLTableElement);
+    if (nh > H && parts(n)) {
+      const c = n.cloneNode(false) as HTMLElement; add(c); path.push([c, n]);
+      const kids = [...n.children] as HTMLElement[], end = n.getBoundingClientRect().bottom;
+      kids.forEach((k, i) => place(k, (i + 1 < kids.length ? top(kids[i + 1]) : end) - top(k), true));
+      path.pop(); return;
+    }
+    if (!empty) turn();
+    add(copy(n)); used += nh; empty = false;
+  };
+  for (const b of blocks) { heading = null; place(b, b.getBoundingClientRect().height + 6, false); }
+  return pages.filter(p => p.length);
 };
 
 const [printing, setPrinting] = createSignal(false);
@@ -69,17 +122,23 @@ export const PrintPage = () => {
   const [zoomP, setZoomP] = createSignal(0.55);
   const size = createMemo(() => { const p = PAPERS.find(x => x[0] === ps.paper) ?? PAPERS[0]; const [w, h] = ps.landscape ? [p[2], p[1]] : [p[1], p[2]]; return { pw: w, ph: h, w: w * MM, h: h * MM }; });
   const inner = () => ({ w: size().w - (ps.margins[1] + ps.margins[3]) * MM, h: size().h - (ps.margins[0] + ps.margins[2]) * MM - 84 });
-  const [split, setSplit] = createSignal<number[][]>([]);
+  const [split, setSplit] = createSignal<HTMLElement[][]>([]);
   let measure!: HTMLDivElement;
-  const relayout = () => requestAnimationFrame(() => { if (measure) setSplit(ps.report ? paginate(measure, inner().h) : []); });
-  onMount(async () => { setVersion(await call<string>("version") ?? ""); relayout(); });
+  let queued = 0;
+  const relayout = () => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; if (measure) setSplit(ps.report ? paginate(measure, inner().h, inner().w) : []); }); };
+  // The pages are copies of the laid-out report: whatever changes in it (results that arrive, a
+  // name edited) lays the pages out again.
+  const watch = new MutationObserver(relayout);
+  onMount(async () => { watch.observe(measure, { subtree: true, childList: true, characterData: true }); setVersion(await call<string>("version") ?? ""); relayout(); });
+  onCleanup(() => { watch.disconnect(); cancelAnimationFrame(queued); });
   const blocks = createMemo(() => { const m = model(); return m && ps.report ? ReportBody({ m }) : []; });
   createEffect(on(blocks, relayout, { defer: true }));
   const extra = createMemo(() => { const m = model(); return m && ps.iso ? reportExtras(m, inner().w, inner().h) : []; });
-  const pages = createMemo<JSX.Element[]>(() => {
-    const b = blocks(); const out: JSX.Element[] = split().map(ix => <div class="preport">{ix.map(i => b[i]?.())}</div>);
-    return [...out, ...extra()];
-  });
+  // Each page made when drawn (a copy each time: the preview and the printout each hold their own).
+  const pages = createMemo<(() => JSX.Element)[]>(() => [
+    ...split().map(ns => () => <div class="preport">{ns.map(n => n.cloneNode(true))}</div>),
+    ...extra().map(e => () => e),
+  ]);
   const doPrint = () => {
     setPrinting(true);
     const css = document.createElement("style");
@@ -109,9 +168,9 @@ export const PrintPage = () => {
         <div class="pzoom"><span class="muted">Preview</span><input type="range" min="0.25" max="1.2" step="0.05" value={zoomP()} onInput={e => setZoomP(+e.currentTarget.value)} /><span class="muted">{Math.round(zoomP() * 100)}%</span></div>
         <div class="pmeasure" ref={measure} style={{ width: `${inner().w}px` }}><div class="preport">{blocks().map(b => b())}</div></div>
         <For each={pages()} fallback={<p class="pempty">Nothing chosen to print.</p>}>{(pg, i) =>
-          <div class="pwrap" style={{ width: `${size().w * zoomP()}px`, height: `${size().h * zoomP()}px` }}><div style={{ transform: `scale(${zoomP()})`, "transform-origin": "0 0" }}><Sheet body={pg} n={i() + 1} pages={pages().length} w={size().w} h={size().h} /></div><small>Page {i() + 1} of {pages().length}</small></div>}</For>
+          <div class="pwrap" style={{ width: `${size().w * zoomP()}px`, height: `${size().h * zoomP()}px` }}><div style={{ transform: `scale(${zoomP()})`, "transform-origin": "0 0" }}><Sheet body={pg()} n={i() + 1} pages={pages().length} w={size().w} h={size().h} /></div><small>Page {i() + 1} of {pages().length}</small></div>}</For>
       </div>
-      <Show when={printing()}><Portal mount={document.body}><div id="printroot"><For each={pages()}>{(pg, i) => <Sheet body={pg} n={i() + 1} pages={pages().length} w={size().w} h={size().h} />}</For></div></Portal></Show>
+      <Show when={printing()}><Portal mount={document.body}><div id="printroot"><For each={pages()}>{(pg, i) => <Sheet body={pg()} n={i() + 1} pages={pages().length} w={size().w} h={size().h} />}</For></div></Portal></Show>
     </div>
   );
 };

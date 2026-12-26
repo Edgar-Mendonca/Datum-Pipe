@@ -397,3 +397,61 @@ fn speed_gate_for_natural_modes() {
     eprintln!("modes: {s:.2} s, f1 {:.3} Hz", r.modes[0].freq);
     assert!(s < 30.0, "{s} s");
 }
+
+/// 0.7.19: supports with friction settle (the audit's rack line and random models).
+#[cfg(test)]
+mod friction_settles {
+    use super::*;
+    use crate::model::BendKind;
+
+    #[test]
+    fn a_rack_line_with_guided_rests_settles() {
+        // Anchors at both ends; at nodes 20, 50 and 80 a one-way rest and a guide, both μ 0.3. Before
+        // 0.7.19 the rest and the guide handed the direction along the pipe to each other on every
+        // solve, and every case ended "did not settle".
+        let mut d = Doc::new(Model::new());
+        let (p, m, c) = (d.m.pipes[0].id, d.m.materials[0].id, d.m.conds[0].id);
+        let bend = Comp::Bend { bend: BendKind::Long, r: 0.0 };
+        let run: [(u32, [f64; 3], bool); 8] = [(20, [4.5, 0.0, 0.0], false), (30, [4.5, 0.0, 0.0], false), (40, [4.5, 0.0, 0.0], true), (50, [0.0, 0.0, 4.5], false), (60, [0.0, 0.0, 4.5], true), (70, [0.0, 2.0, 0.0], true), (80, [4.5, 0.0, 0.0], false), (90, [4.5, 0.0, 0.0], false)];
+        for (to, dv, b) in run {
+            let el = Element { from: to - 10, to, d: dv, pipe: p, material: m, cond: c, comp: if b { bend.clone() } else { Comp::Pipe }, ..Default::default() };
+            d.apply(Op::Add { item: Item::Element(el), after: None }).expect("element");
+        }
+        d.m.conds[0].t[0] = 423.15;
+        for n in [10, 90] {
+            d.apply(Op::Add { item: Item::Support(Support { node: n, kind: SupKind::Anchor, ..Default::default() }), after: None }).expect("anchor");
+        }
+        for n in [20, 50, 80] {
+            for kind in [SupKind::Rest, SupKind::Guide] {
+                let one_way = kind == SupKind::Rest;
+                d.apply(Op::Add { item: Item::Support(Support { node: n, kind, one_way, mu: 0.3, ..Default::default() }), after: None }).expect("support");
+            }
+        }
+        let r = crate::solve::analyze(&d.m).expect("analyze");
+        assert!(!r.warnings.iter().any(|w| w.contains("did not settle")), "{:?}", r.warnings);
+        assert!(r.cases.iter().all(|c| c.imbalance < 1e-6), "{:?}", r.cases.iter().map(|c| c.imbalance).collect::<Vec<_>>());
+        // The hot case slides: friction at the guided rests, each at most μ times its load.
+        let hot = r.cases.iter().find(|c| c.friction.iter().any(|f| f.state == "sliding")).expect("sliding");
+        for f in &hot.friction {
+            let size = (f.force[0].powi(2) + f.force[1].powi(2) + f.force[2].powi(2)).sqrt();
+            assert!(size <= f.mu * f.normal * (1.0 + 1e-4) + 1e-6, "{size} {} {}", f.mu, f.normal);
+        }
+    }
+
+    #[test]
+    fn random_models_with_friction_gaps_and_one_way_rests_settle() {
+        // 120 random models (before 0.7.19, 8 of them had cases that ended "did not settle").
+        let mut unsettled = vec![];
+        for seed in 0..120u64 {
+            let mut r = Rng::new(seed);
+            let m = random_model(&mut r, [15, 30, 60][(seed % 3) as usize]);
+            if let Ok(res) = crate::solve::analyze(&m) {
+                if res.warnings.iter().any(|w| w.contains("did not settle")) {
+                    unsettled.push(seed);
+                }
+                assert!(res.cases.iter().all(|c| c.imbalance < 1e-5), "seed {seed}");
+            }
+        }
+        assert!(unsettled.is_empty(), "{unsettled:?}");
+    }
+}

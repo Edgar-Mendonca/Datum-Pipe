@@ -1004,6 +1004,8 @@ pub fn run() -> Vec<Check> {
             ("C-MAX", CaseKind::Ope, ComboRule::Max, vec![(sus, 1.0), (ope, -1.0)]),
             ("C-SIGNMAX", CaseKind::Ope, ComboRule::Signmax, vec![(sus, 1.0), (ope, 1.0), (exp, -2.0)]),
             ("C-SIGNMIN", CaseKind::Ope, ComboRule::Signmin, vec![(sus, 1.0), (ope, 1.0), (exp, -2.0)]),
+            ("C-SRSS1", CaseKind::Exp, ComboRule::Srss, vec![(exp, 1.0)]),
+            ("C-SCALAR1", CaseKind::Exp, ComboRule::Scalar, vec![(exp, 1.0)]),
         ] {
             m.cases.push(LoadCase { id: next, name: name.into(), kind, recipe: Recipe::Combo { rule, parts: parts.into_iter().map(|(case, factor)| ComboPart { case, factor }).collect() }, states: 0 });
             next += 1;
@@ -1024,6 +1026,11 @@ pub fn run() -> Vec<Check> {
         out.push(row(41, name, "Largest value of SUS, OPE1 and −2 EXP1: node 20's movement X", "disp", a[0].max(b[0]).max(-2.0 * e[0]), disp(&r, "C-SIGNMAX", 20)[0], 1e-9, "max(SUS, OPE1, −2 EXP1)"));
         out.push(row(41, name, "Smallest value of SUS, OPE1 and −2 EXP1: node 20's movement X", "disp", a[0].min(b[0]).min(-2.0 * e[0]), disp(&r, "C-SIGNMIN", 20)[0], 1e-9, "min(SUS, OPE1, −2 EXP1)"));
         out.push(row(41, name, "An algebraic combination balances", "ratio", 0.0, case(&r, "C-2SUS").imbalance, 1e-9, "Statics: Σ reactions + Σ loads = 0"));
+        // 0.7.19: a rule that drops signs combines the pipe's forces in its own axes, so one case alone
+        // gives that case's stresses at every point, whichever way the pipe runs.
+        let apart = |c: &str| case(&r, "EXP1").stresses.iter().zip(&case(&r, c).stresses).map(|(a, b)| (a.stress - b.stress).abs() / a.stress.max(1.0)).fold(0.0, f64::max);
+        out.push(row(41, name, "SRSS of EXP1 alone: largest difference from EXP1's stress at any point", "ratio", 0.0, apart("C-SRSS1"), 1e-9, "√(EXP1²) = |EXP1|, in the pipe's own axes"));
+        out.push(row(41, name, "Scalar sum of EXP1 alone: largest difference from EXP1's stress at any point", "ratio", 0.0, apart("C-SCALAR1"), 1e-9, "|EXP1|, in the pipe's own axes"));
     }
     // 42. Design support loads (0.7.7) on the steam line: each support's largest and smallest
     // loads are those of its load cases, listed here by hand (the operating cases with and without

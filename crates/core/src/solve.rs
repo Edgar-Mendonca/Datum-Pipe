@@ -609,37 +609,98 @@ enum FState {
     Slide(V),
 }
 
-/// The sliding friction force at one support, in the coordinates of its directions across (one or
-/// two): with the pipe's movement there `v0` without this support's friction and its flexibility
+/// Solves the n × n system (n ≤ 3) m x = b by elimination with partial pivoting.
+fn solve_small(m: &[[f64; 3]; 3], b: &[f64], n: usize) -> Vec<f64> {
+    let mut a = [[0.0; 4]; 3];
+    for i in 0..n {
+        for j in 0..n {
+            a[i][j] = m[i][j];
+        }
+        a[i][3] = b[i];
+    }
+    for col in 0..n {
+        let piv = (col..n).max_by(|&x, &y| a[x][col].abs().total_cmp(&a[y][col].abs())).unwrap_or(col);
+        a.swap(col, piv);
+        let d = if a[col][col].abs() < 1e-300 { 1e-300 } else { a[col][col] };
+        for r in 0..n {
+            if r != col {
+                let f = a[r][col] / d;
+                for k in col..4 {
+                    a[r][k] -= f * a[col][k];
+                }
+            }
+        }
+    }
+    (0..n).map(|i| a[i][3] / if a[i][i].abs() < 1e-300 { 1e-300 } else { a[i][i] }).collect()
+}
+
+/// The sliding friction force at one contact, in the coordinates of its directions across (one to
+/// three): with the pipe's movement there `v0` without this contact's friction and its flexibility
 /// `c` there (m/N), find F with |F| = `limit` against the movement v = v0 + c F. None: it sticks
 /// (the force that would hold it, c⁻¹ v0, is within the limit). With one direction it is direct;
-/// with two, the size s of the movement solves |(I + limit c / s)⁻¹ v0| = s, found by bisection
+/// with more, the size s of the movement solves |(I + limit c / s)⁻¹ v0| = s, found by bisection
 /// (the left side minus s falls from positive to −|v0| on (0, |v0|]).
-fn slide_force(v0: &[f64], c: &[[f64; 2]; 2], limit: f64) -> Option<Vec<f64>> {
-    match v0.len() {
+fn slide_force(v0: &[f64], c: &[[f64; 3]; 3], limit: f64) -> Option<Vec<f64>> {
+    let n = v0.len();
+    let len = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    match n {
+        0 => None,
         1 => (v0[0].abs() > limit * c[0][0]).then(|| vec![-limit * v0[0].signum()]),
-        2 => {
-            let solve2 = |m: [[f64; 2]; 2], b: [f64; 2]| {
-                let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
-                [(b[0] * m[1][1] - m[0][1] * b[1]) / det, (m[0][0] * b[1] - m[1][0] * b[0]) / det]
-            };
-            let hold = solve2(*c, [v0[0], v0[1]]);
-            if hold[0].hypot(hold[1]) <= limit {
+        _ => {
+            if len(&solve_small(c, v0, n)) <= limit {
                 return None;
             }
-            let v_of = |s: f64| solve2([[1.0 + limit * c[0][0] / s, limit * c[0][1] / s], [limit * c[1][0] / s, 1.0 + limit * c[1][1] / s]], [v0[0], v0[1]]);
-            let (mut lo, mut hi) = (0.0, v0[0].hypot(v0[1]));
+            let v_of = |s: f64| {
+                let mut m = [[0.0; 3]; 3];
+                for i in 0..n {
+                    for j in 0..n {
+                        m[i][j] = limit * c[i][j] / s + if i == j { 1.0 } else { 0.0 };
+                    }
+                }
+                solve_small(&m, v0, n)
+            };
+            let (mut lo, mut hi) = (0.0, len(v0));
             for _ in 0..200 {
                 let mid = 0.5 * (lo + hi);
-                let v = v_of(mid);
-                if v[0].hypot(v[1]) > mid { lo = mid } else { hi = mid }
+                if len(&v_of(mid)) > mid { lo = mid } else { hi = mid }
             }
             let v = v_of(hi);
-            let n = v[0].hypot(v[1]).max(1e-300);
-            Some(vec![-limit * v[0] / n, -limit * v[1] / n])
+            let l = len(&v).max(1e-300);
+            Some(v.iter().map(|x| -limit * x / l).collect())
         }
-        _ => None,
     }
+}
+
+/// The supports with friction at one point, settled as one contact (0.7.19): a rest and a guide at
+/// a node share the direction along the pipe, and deciding each one's sticking on its own made them
+/// hand it to each other on every solve, never settling. `across`: the directions friction can act
+/// in, the span of every member's own (orthonormal).
+struct FricGroup {
+    pt: usize,
+    members: Vec<usize>,
+    across: Vec<V>,
+}
+
+fn fric_groups(frics: &[Fric]) -> Vec<FricGroup> {
+    let mut out: Vec<FricGroup> = vec![];
+    for (j, fr) in frics.iter().enumerate() {
+        let k = match out.iter().position(|c| c.pt == fr.pt) {
+            Some(k) => k,
+            None => {
+                out.push(FricGroup { pt: fr.pt, members: vec![], across: vec![] });
+                out.len() - 1
+            }
+        };
+        let c = &mut out[k];
+        c.members.push(j);
+        for &b in &fr.across {
+            let r = c.across.iter().fold(b, |acc, e| sub(acc, scale(*e, dot(acc, *e))));
+            if norm(r) > 1e-6 && c.across.len() < 3 {
+                c.across.push(unit(r));
+            }
+        }
+    }
+    out
 }
 
 /// The linear supports, for the load that presses a support with friction.
@@ -694,7 +755,23 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
     };
     // Soil springs start elastic on their minus side (the pipe's weight presses down on the soil).
     let mut sstate: Vec<i8> = vec![-1; soils.len()];
-    let mut fstate: Vec<FState> = vec![FState::Stick; frics.len()];
+    let cts = fric_groups(frics);
+    let mut fstate: Vec<FState> = vec![FState::Stick; cts.len()];
+    // One-way and gapped supports that chatter (0.7.19): when the states come back to ones already
+    // tried, change only the most wrong support at a time (the most pulled-on first).
+    let mut seen: Vec<Vec<i8>> = vec![state.clone()];
+    // The last change of each contact's sliding force: a change that reverses the last one is
+    // halved, so sliding supports that pull on each other settle instead of swinging (0.7.19).
+    let mut last_df: Vec<V> = vec![[0.0; 3]; cts.len()];
+    // The same for contacts at different points that take turns sticking and sliding: once the
+    // pattern repeats, only the most overloaded contact changes in a solve.
+    let mut seen_f: Vec<Vec<bool>> = vec![vec![false; cts.len()]];
+    let mut fric_one = false;
+    // A contact that keeps flipping on its own sits at its limit with no slip: after a few flips it
+    // stays sliding with the force at the limit (slip on the point of starting), never more than it
+    // had (a limit raised by other supports' friction must not feed itself).
+    let mut nflips: Vec<u32> = vec![0; cts.len()];
+    let mut one_at_a_time = false;
     let u0 = |c: &Cond| if dcase > 0 { c.u0[dcase as usize - 1] } else { 0.0 };
     let gap_of = |c: &Cond| if locked.is_some() { 0.0 } else { c.gap };
     let fscale = f.iter().map(|v| v.abs()).fold(0.0, f64::max).max(1.0);
@@ -703,7 +780,7 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
     // direction) with few supports; with many, estimated from the stiffness at its own node, which
     // costs nothing and settles to the same answer (the flexibility only speeds the settling), and
     // exactly again if that has not settled within FAST_ITER solves.
-    let mut exact = frics.len() <= EXACT_FRICS;
+    let mut exact = cts.len() <= EXACT_FRICS;
     let disp = |u: &[f64], pt: usize| [u[6 * pt], u[6 * pt + 1], u[6 * pt + 2]];
     loop {
         iter += 1;
@@ -762,8 +839,8 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
         // Friction: a sticking support holds the pipe across its direction where nothing else does
         // (exactly along a global axis, else a stiff spring); a sliding one pushes with its force.
         // `live[j]`: the directions it acts in, and whether each is held exactly.
-        let mut live: Vec<Vec<(V, bool)>> = vec![vec![]; frics.len()];
-        for (j, fr) in frics.iter().enumerate() {
+        let mut live: Vec<Vec<(V, bool)>> = vec![vec![]; cts.len()];
+        for (j, fr) in cts.iter().enumerate() {
             for &b in &fr.across {
                 match axis_of(b) {
                     Some(ax) if h2[6 * fr.pt + ax] => {}
@@ -806,7 +883,7 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
         }
         // With the case, a unit load along each direction a sliding support acts in: its flexibility.
         let mut cases = vec![(f2.clone(), x2)];
-        for (j, fr) in frics.iter().enumerate() {
+        for (j, fr) in cts.iter().enumerate() {
             if let (true, FState::Slide(..)) = (exact, fstate[j]) {
                 for &(b, _) in &live[j] {
                     let mut e = vec![0.0; sys.n];
@@ -844,6 +921,9 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
                 changed = true;
             }
         }
+        // The changes this solve calls for, each with how wrong the support is (a support pulled on
+        // ranks above one the pipe moved into).
+        let mut moves: Vec<(usize, i8, f64)> = vec![];
         for (i, c) in conds.iter().enumerate() {
             let v = dot(c.dir, disp(&u, c.pt)) - u0(c);
             let r = conds_reaction(c, state[i], spring_k[i], share[i], &u, &ku, &f2, u0(c), gap_of(c));
@@ -855,15 +935,28 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
                 s => s,
             } };
             if next != state[i] {
-                state[i] = next;
-                changed = true;
+                let how = if state[i] != 0 { 1.0 + r.abs() / fscale } else { (v.abs() - c.gap).abs() / (v.abs() + c.gap + 1e-12) };
+                moves.push((i, next, how));
             }
+        }
+        if one_at_a_time && moves.len() > 1 {
+            let best = moves.iter().cloned().fold(moves[0], |a, b| if b.2 > a.2 { b } else { a });
+            moves = vec![best];
+        }
+        for &(i, next, _) in &moves {
+            state[i] = next;
+            changed = true;
+        }
+        if !moves.is_empty() {
+            if seen.contains(&state) {
+                one_at_a_time = true;
+            }
+            seen.push(state.clone());
         }
         // Friction: the load pressing each support, the force it needs to stick, and its slide. Sliding
         // forces are updated one support after another (Gauss–Seidel): `ug` follows each change
         // through the supports' flexibility, so supports at one node do not overshoot each other.
         let mut ug = u.clone();
-        let mut fout = vec![];
         let mut kblock: HashMap<usize, [[f64; 3]; 3]> = HashMap::new();
         if !exact {
             let pts: std::collections::HashSet<usize> = frics.iter().map(|f| f.pt).collect();
@@ -873,22 +966,36 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
                 }
             }
         }
-        for (j, fr) in frics.iter().enumerate() {
-            let mut press = [0.0; 3];
-            for (&dof, owners) in lin.owners {
-                if dof / 6 == fr.pt && dof % 6 < 3 && owners.contains(&fr.support) {
-                    press[dof % 6] += (ku[dof] - f2[dof]) / owners.len() as f64;
+        let mut fout = vec![([0.0; 3], 0.0, "free"); frics.len()];
+        // Contacts that changed between sticking and sliding: (contact, state before, how overloaded).
+        let mut flips: Vec<(usize, FState, f64)> = vec![];
+        for (j, fr) in cts.iter().enumerate() {
+            // The load pressing each member (rounding noise counts as none), and the contact's limit:
+            // the sum of each member's μ times its load.
+            let mut presses = Vec::with_capacity(fr.members.len());
+            for &mi in &fr.members {
+                let fm = &frics[mi];
+                let mut press = [0.0; 3];
+                for (&dof, owners) in lin.owners {
+                    if dof / 6 == fm.pt && dof % 6 < 3 && owners.contains(&fm.support) {
+                        press[dof % 6] += (ku[dof] - f2[dof]) / owners.len() as f64;
+                    }
                 }
+                for sp in lin.springs.iter().filter(|s| s.support == fm.support && !s.rot) {
+                    let su0 = if dcase > 0 { sp.u0[dcase as usize - 1] } else { 0.0 };
+                    press = add(press, scale(sp.dir, -sp.k * (dot(sp.dir, disp(&u, sp.pt)) - su0)));
+                }
+                for (i, c) in conds.iter().enumerate().filter(|(_, c)| c.support == fm.support) {
+                    press = add(press, scale(c.dir, conds_reaction(c, used[i], spring_k[i], share[i], &u, &ku, &f2, u0(c), gap_of(c))));
+                }
+                let pn = norm(press);
+                presses.push(if pn < 1e-9 * fscale { 0.0 } else { pn });
             }
-            for sp in lin.springs.iter().filter(|s| s.support == fr.support && !s.rot) {
-                let su0 = if dcase > 0 { sp.u0[dcase as usize - 1] } else { 0.0 };
-                press = add(press, scale(sp.dir, -sp.k * (dot(sp.dir, disp(&u, sp.pt)) - su0)));
-            }
-            for (i, c) in conds.iter().enumerate().filter(|(_, c)| c.support == fr.support) {
-                press = add(press, scale(c.dir, conds_reaction(c, used[i], spring_k[i], share[i], &u, &ku, &f2, u0(c), gap_of(c))));
-            }
-            let limit = fr.mu * norm(press);
-            let tol = 1e-9 * (limit + 1.0);
+            let limits: Vec<f64> = fr.members.iter().zip(&presses).map(|(&mi, p)| frics[mi].mu * p).collect();
+            let limit: f64 = limits.iter().sum();
+            // Settled to 1e-6 of the limit, or to rounding of the case's loads (0.7.19: an absolute
+            // 1e-9 N never settled for loads of hundreds of newtons).
+            let tol = 1e-6 * limit + 1e-9 * fscale;
             let (force, label) = match fstate[j] {
                 FState::Stick => {
                     let mut need = [0.0; 3];
@@ -898,6 +1005,7 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
                     }
                     if norm(need) > limit + tol {
                         let d = unit(need);
+                        flips.push((j, fstate[j], norm(need) / limit.max(1e-300)));
                         fstate[j] = FState::Slide(scale(d, limit));
                         changed = true;
                     }
@@ -907,7 +1015,7 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
                     // The movement without this support's own friction, and its flexibility there.
                     let dirs: Vec<V> = live[j].iter().map(|x| x.0).collect();
                     let flex: Vec<Vec<f64>> = if exact { (0..dirs.len()).map(|_| cols.next().unwrap_or_default()).collect() } else { vec![] };
-                    let mut c = [[0.0; 2]; 2];
+                    let mut c = [[0.0; 3]; 3];
                     if exact {
                         for (a, ba) in dirs.iter().enumerate() {
                             for (b, col) in flex.iter().enumerate() {
@@ -918,24 +1026,42 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
                         // The node's own stiffness across the support, inverted.
                         let kb = kblock.get(&fr.pt).copied().unwrap_or([[0.0; 3]; 3]);
                         let kk = |a: V, b: V| (0..3).map(|i| (0..3).map(|j| a[i] * kb[i][j] * b[j]).sum::<f64>()).sum::<f64>();
-                        match dirs.len() {
-                            1 => c[0][0] = 1.0 / kk(dirs[0], dirs[0]).max(1e-300),
-                            2 => {
-                                let (a, b, d) = (kk(dirs[0], dirs[0]), kk(dirs[0], dirs[1]), kk(dirs[1], dirs[1]));
-                                let det = (a * d - b * b).max(1e-300);
-                                c = [[d / det, -b / det], [-b / det, a / det]];
+                        // The node's stiffness across the contact, inverted column by column.
+                        let nd = dirs.len();
+                        let mut km = [[0.0; 3]; 3];
+                        for a in 0..nd {
+                            for b in 0..nd {
+                                km[a][b] = kk(dirs[a], dirs[b]);
                             }
-                            _ => {}
+                        }
+                        for col in 0..nd {
+                            let mut e = vec![0.0; nd];
+                            e[col] = 1.0;
+                            let x = solve_small(&km, &e, nd);
+                            for row in 0..nd {
+                                c[row][col] = x[row];
+                            }
                         }
                     }
                     let fc: Vec<f64> = dirs.iter().map(|b| dot(*b, force)).collect();
                     let v0: Vec<f64> = dirs.iter().enumerate().map(|(a, b)| dot(*b, disp(&ug, fr.pt)) - (0..dirs.len()).map(|k| c[a][k] * fc[k]).sum::<f64>()).collect();
                     let fnew = slide_force(&v0, &c, limit);
-                    if fnew.is_none() {
+                    let pinned = nflips[j] >= 6 && limit > 0.0;
+                    if fnew.is_none() && !pinned {
+                        flips.push((j, fstate[j], 0.0));
                         fstate[j] = FState::Stick;
                         changed = true;
                     }
-                    let fnew = fnew.unwrap_or_else(|| vec![0.0; dirs.len()]);
+                    let mut fnew = fnew.unwrap_or_else(|| if pinned { let at = scale(unit(force), limit.min(norm(force))); dirs.iter().map(|b| dot(*b, at)).collect() } else { vec![0.0; dirs.len()] });
+                    if matches!(fstate[j], FState::Slide(_)) {
+                        let to = dirs.iter().zip(&fnew).fold([0.0; 3], |acc, (b, x)| add(acc, scale(*b, *x)));
+                        let mut d = sub(to, force);
+                        if dot(d, last_df[j]) < 0.0 {
+                            d = scale(d, 0.5);
+                            fnew = dirs.iter().map(|b| dot(*b, add(force, d))).collect();
+                        }
+                        last_df[j] = d;
+                    }
                     for (b, col) in flex.iter().enumerate() {
                         if !col.is_empty() {
                             let df = fnew[b] - fc[b];
@@ -956,7 +1082,30 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
                     (add(force, light), if limit == 0.0 { "free" } else { "sliding" })
                 }
             };
-            fout.push((force, norm(press), label));
+            for (k, &mi) in fr.members.iter().enumerate() {
+                let part = if limit > 0.0 { limits[k] / limit } else { 1.0 / fr.members.len() as f64 };
+                fout[mi] = (scale(force, part), presses[k], label);
+            }
+        }
+        if !flips.is_empty() {
+            if fric_one && flips.len() > 1 {
+                let keep = flips.iter().enumerate().fold(0, |a, (i, f)| if f.2 > flips[a].2 { i } else { a });
+                for (i, &(j, before, _)) in flips.iter().enumerate() {
+                    if i != keep {
+                        fstate[j] = before;
+                    }
+                }
+            }
+            for &(j, before, _) in &flips {
+                if std::mem::discriminant(&before) != std::mem::discriminant(&fstate[j]) {
+                    nflips[j] += 1;
+                }
+            }
+            let pattern: Vec<bool> = fstate.iter().map(|f| matches!(f, FState::Slide(_))).collect();
+            if seen_f.contains(&pattern) {
+                fric_one = true;
+            }
+            seen_f.push(pattern);
         }
         if !changed || iter >= MAX_ITER {
             // The states this solve used, so the loads always match it (also when it did not settle).
@@ -1126,7 +1275,13 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
         }
         let _ = si;
-        let cs = m.elements.iter().find(|e| e.id == s.element).filter(|e| e.cold > 0.0).map_or(0.0, |e| -e.cold / e.length());
+        // The cold spring is pulled in over the element's straight pipe as it is drawn: next to a bend
+        // that is shorter than node to node (0.7.19: it was spread over the whole length, so the pull-in
+        // came out short by the part the bend takes).
+        let cs = m.elements.iter().find(|e| e.id == s.element).filter(|e| e.cold > 0.0 && matches!(s.shape, Shape::Straight)).map_or(0.0, |e| {
+            let run: f64 = g.segs.iter().filter(|x| x.element == e.id && matches!(x.shape, Shape::Straight)).map(|x| norm(sub(g.points[x.b].p, g.points[x.a].p))).sum();
+            -e.cold / run.max(1e-9)
+        });
         parts.push(Part { el, sec: (secf(0.0), secf(1.0)), w, w_water: ww, strain: strain3, cs, e_cold, mat: mat.id, corrosion: [pipe.corrosion, m.pipe(s.pipe_b).map_or(pipe.corrosion, |q| q.corrosion)], p: std::array::from_fn(|i| if i < N_OPE { cond.p[i] } else { cond.hydro }), t: cond.t, sif, plane, ze: [None; 2], over, joint, mass_len, core_od });
     }
     // Tees: their SIF at every segment end on the tee's point.
@@ -1773,12 +1928,28 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 raw.insert(c.id, glob);
                 CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: false, combined: false, soil, joints: vec![] }
             }
-            Recipe::Combo { rule, ref parts } => {
+            Recipe::Combo { rule, parts: ref cparts } => {
                 // Each value of the cases' results, times its factor, combined by the rule.
-                let rs: Vec<(&CaseResult, &Vec<[[f64; 6]; 2]>, f64)> = parts.iter().map(|p| Ok((by_id.get(&p.case).ok_or("A combination uses a case that comes after it.")?, &raw[&p.case], p.factor))).collect::<Result<_, String>>()?;
+                let rs: Vec<(&CaseResult, &Vec<[[f64; 6]; 2]>, f64)> = cparts.iter().map(|p| Ok((by_id.get(&p.case).ok_or("A combination uses a case that comes after it.")?, &raw[&p.case], p.factor))).collect::<Result<_, String>>()?;
                 let comb = |f: &dyn Fn(&CaseResult, &Vec<[[f64; 6]; 2]>) -> f64| -> f64 { let v: Vec<f64> = rs.iter().map(|(r, g, k)| k * f(r, g)).collect(); rule.apply(&v) };
                 let disp: Vec<[f64; 6]> = (0..rs[0].0.disp.len()).map(|i| std::array::from_fn(|d| comb(&|r, _| r.disp[i][d]))).collect();
-                let glob: Vec<[[f64; 6]; 2]> = (0..rs[0].1.len()).map(|i| [0, 1].map(|e| std::array::from_fn(|d| comb(&|_, g| g[i][e][d])))).collect();
+                // The pipe's forces and moments are combined in each segment end's own axes (along the
+                // pipe and across it), then put back in global axes. A rule that drops signs (SRSS,
+                // scalar, max) gave a different torsion and bending in global axes, depending on which way
+                // the pipe ran (0.7.19: up to 16 % at bends and skewed pipe); the algebraic sum is the
+                // same either way.
+                let glob: Vec<[[f64; 6]; 2]> = (0..rs[0].1.len()).map(|i| [0, 1].map(|e| {
+                    let (_, t) = parts[i].el.line.at(if e == 0 { 0.0 } else { parts[i].el.line.length() });
+                    let (x, y, z) = axes(t);
+                    let local = |v: &[f64; 6]| -> [f64; 6] {
+                        let (f, mm) = ([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
+                        [dot(f, x), dot(f, y), dot(f, z), dot(mm, x), dot(mm, y), dot(mm, z)]
+                    };
+                    let l: [f64; 6] = std::array::from_fn(|d| comb(&|_, g| local(&g[i][e])[d]));
+                    let f = add(add(scale(x, l[0]), scale(y, l[1])), scale(z, l[2]));
+                    let mm = add(add(scale(x, l[3]), scale(y, l[4])), scale(z, l[5]));
+                    [f[0], f[1], f[2], mm[0], mm[1], mm[2]]
+                })).collect();
                 let reactions: Vec<Reaction> = rs[0].0.reactions.iter().map(|x| Reaction { support: x.support, node: x.node, f: std::array::from_fn(|d| comb(&|r, _| r.reactions.iter().find(|y| y.support == x.support).map_or(0.0, |y| y.f[d]))) }).collect();
                 let applied: [f64; 6] = std::array::from_fn(|d| comb(&|r, _| r.applied[d]));
                 let soil: Vec<crate::soil::SoilLoad> = rs[0].0.soil.iter().enumerate().map(|(i, x)| crate::soil::SoilLoad { force: std::array::from_fn(|d| comb(&|r, _| r.soil.get(i).map_or(0.0, |y| y.force[d]))), yielded: rs.iter().any(|(r, _, _)| r.soil.get(i).is_some_and(|y| y.yielded)), ..x.clone() }).collect();

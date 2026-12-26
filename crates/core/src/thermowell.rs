@@ -631,9 +631,15 @@ pub fn check_all(m: &crate::model::Model) -> Vec<ThermowellCheck> {
         let Some(e) = el else { return check(w) };
         let p = m.cond(e.cond).map_or(w.pressure, |c| c.p[0]);
         let pipe = m.pipes.iter().find(|x| x.id == e.pipe);
-        let rho = pipe.map_or(w.rho_f, |x| x.fluid_rho);
+        // 0.7.19: a line with no contents density given keeps the well's own (it checked at zero load).
+        let line_rho = pipe.map_or(0.0, |x| x.fluid_rho);
+        let rho = if line_rho > 0.0 { line_rho } else { w.rho_f };
         let mut r = check_with(w, p, rho);
-        r.notes.insert(0, format!("Pressure and fluid density from the line at node {} (case 1).", w.node));
+        r.notes.insert(0, if line_rho > 0.0 {
+            format!("Pressure and fluid density from the line at node {} (case 1).", w.node)
+        } else {
+            format!("Pressure from the line at node {} (case 1); its pipe has no contents density, so the well's own fluid density is used.", w.node)
+        });
         if let Some(pp) = pipe {
             let id = pp.od - 2.0 * pp.wall;
             if w.length - w.shield > id {
@@ -647,6 +653,19 @@ pub fn check_all(m: &crate::model::Model) -> Vec<ThermowellCheck> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_well_on_a_line_with_no_contents_density_keeps_its_own() {
+        let mut m = crate::examples::get("steam").expect("steam");
+        let n = m.thermowells.len();
+        assert!(n > 0);
+        for p in &mut m.pipes { p.fluid_rho = 0.0; }
+        let alone = check(&m.thermowells[0]);
+        let linked = &check_all(&m)[0];
+        assert!(m.thermowells[0].rho_f > 0.0 && linked.rho_f == m.thermowells[0].rho_f, "{}", linked.rho_f);
+        assert!(linked.steady > 0.0 && (linked.steady - alone.steady).abs() / alone.steady < 0.5, "{} {}", linked.steady, alone.steady);
+        assert!(linked.notes[0].contains("no contents density"));
+    }
 
     #[test]
     fn a_straight_cantilever_matches_beam_theory_and_bad_data_is_refused() {

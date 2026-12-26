@@ -150,11 +150,20 @@ impl Geom {
             let mid = add(c, scale(unit(sub(pb, c)), rad));
             arcs.push(Arc { node: b, e: i, n, f, c, mid, normal: unit(cross(u1, u2)), r: rad, angle: theta });
         }
-        // Points, shared where they coincide.
+        // Points, shared where they coincide; but two different nodes at one place stay apart (0.7.19:
+        // they were joined, so two lines that only touch were analysed as one, with no tee).
         let mut key: HashMap<[i64; 3], usize> = HashMap::new();
+        let mut clash: Vec<(u32, u32)> = vec![];
         let mut point = |g: &mut Geom, p: V, label: String, node: Option<u32>| -> usize {
             let k = [(p[0] * 1e7).round() as i64, (p[1] * 1e7).round() as i64, (p[2] * 1e7).round() as i64];
             if let Some(&i) = key.get(&k) {
+                if let (Some(a), Some(b)) = (g.points[i].node, node) {
+                    if a != b {
+                        clash.push((a, b));
+                        g.points.push(Point { p, label, node });
+                        return g.points.len() - 1;
+                    }
+                }
                 if node.is_some() && g.points[i].node.is_none() {
                     g.points[i].node = node;
                     g.points[i].label = label;
@@ -220,6 +229,9 @@ impl Geom {
             let twin = Seg { pipe: j.pipe, pipe_b: j.pipe, material: j.material, cond: j.cond, extra: 0.0, jacket: true, ..s.clone() };
             g.segs.push(twin);
         }
+        for (a, b) in std::mem::take(&mut clash) {
+            g.warnings.push(format!("Nodes {a} and {b} are at the same point but are not the same node: they are analysed apart, not joined. If the lines should meet there, use one node number."));
+        }
         // Tees: at the To node of an element marked with one; three or more elements meet there.
         for e in &m.elements {
             let Comp::Tee { tee, pad } = e.comp else { continue };
@@ -284,6 +296,25 @@ impl Geom {
 mod tests {
     use super::*;
     use crate::model::Comp;
+
+    #[test]
+    fn two_nodes_at_one_place_are_not_joined() {
+        use crate::doc::{Item, Op};
+        use crate::model::Element;
+        // 0.7.19: a second line typed from the origin (node 30 on node 10's place, 40 on 20's) was
+        // joined to the first through the shared points, with no warning.
+        let mut d = crate::examples::table("two", &[(10, 20, 3.0, 0.0, 0.0)]);
+        let e0 = d.m.elements[0].clone();
+        d.apply(Op::Add { item: Item::Element(Element { id: 0, from: 30, to: 40, ..e0 }), after: None }).unwrap();
+        let g = Geom::build(&d.m).unwrap();
+        assert_ne!(g.node_point[&10], g.node_point[&30]);
+        assert_ne!(g.node_point[&20], g.node_point[&40]);
+        assert!(g.warnings.iter().any(|w| w.contains("Nodes 10 and 30")), "{:?}", g.warnings);
+        // The same node reached twice (a loop closing on itself) is still one point.
+        let one = crate::examples::table("L", &[(10, 20, 3.0, 0.0, 0.0), (20, 30, 0.0, 2.0, 0.0)]);
+        let g1 = Geom::build(&one.m).unwrap();
+        assert!(g1.warnings.is_empty() && g1.points.len() == 3);
+    }
 
     #[test]
     fn jacketed_pipe() {

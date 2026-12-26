@@ -1066,6 +1066,26 @@ fn cold_spring_changes_the_reactions_but_not_the_stress_range() {
 }
 
 #[test]
+fn a_cold_spring_next_to_a_bend_pulls_in_its_whole_length() {
+    // 0.7.19: the pipe after a bend is shorter than node to node; the cold spring was spread over the
+    // whole length, so it pulled in short by the part the bend takes. A cantilever from an anchor:
+    // the cold spring moves the free end by all of it, along the pipe, with no stress.
+    let mut d = table("cs bend", &[(10, 20, 4.0, 0.0, 0.0), (20, 30, 0.0, 3.0, 0.0)]);
+    no_g(&mut d);
+    sup(&mut d, 10, SupKind::Anchor);
+    let mut b = d.m.elements[0].clone();
+    b.comp = Comp::Bend { bend: crate::model::BendKind::Long, r: 0.0 };
+    d.apply(Op::Set { item: Item::Element(b) }).unwrap();
+    let mut e = d.m.elements[1].clone();
+    e.cold = 0.003;
+    d.apply(Op::Set { item: Item::Element(e) }).unwrap();
+    let r = analyze(&d.m).unwrap();
+    let cold = r.cases.iter().find(|c| c.name == "COLD").expect("COLD");
+    let tip = cold.disp[r.geom.node_point[&30]];
+    assert!((tip[1] + 0.003).abs() < 1e-9 && tip[0].abs() < 1e-9, "{tip:?}");
+}
+
+#[test]
 fn inserting_a_node_keeps_a_cold_spring_the_same() {
     // A straight pipe between anchors made 3 mm short: splitting it shares the cut in proportion
     // (the 0.6.0 review found both parts kept all of it), so the installed force is unchanged.

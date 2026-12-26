@@ -193,6 +193,19 @@ pub fn cylinder_collapse(e: f64, d: f64, t: f64, l: f64) -> f64 {
     short.max(long)
 }
 
+/// Where the shell runs (the first cylinder or cone's start to the last one's end, 0.7.19): the
+/// length between the heads' tangent lines when the vessel has heads, and the whole shell when an
+/// end is open or the vessel is one course.
+fn shell_run(v: &Vessel, spans: &[[f64; 2]]) -> (f64, f64) {
+    let is_shell = |i: &usize| matches!(v.parts[*i].kind, PartKind::Cylinder | PartKind::Cone { .. });
+    let first = (0..v.parts.len()).find(is_shell);
+    let last = (0..v.parts.len()).rev().find(is_shell);
+    match (first, last) {
+        (Some(a), Some(b)) => (spans[a][0], spans[b][1]),
+        _ => (0.0, 0.0),
+    }
+}
+
 /// External pressure on every part: cylinders over their design length (the course plus a third of
 /// each end head's depth, or the ring spacing), heads as spheres of their crown radius
 /// (0.1875 E (t/R)², the classical result with a knockdown), each capped by yield and divided by the
@@ -210,8 +223,8 @@ fn external(v: &Vessel, spans: &[[f64; 2]]) -> (Vec<ExternalRow>, Option<CheckRo
         match p.kind {
             PartKind::Cylinder | PartKind::Cone { .. } => {
                 // The run of shell between the heads, unless rings break it.
-                let tl = spans[n - 1][0] - spans[0][1];
-                let mut l = tl + head_third(0) + head_third(n - 1);
+                let (z0, z1) = shell_run(v, spans);
+                let mut l = (z1 - z0) + head_third(0) + head_third(n - 1);
                 if v.ring_spacing > 0.0 {
                     l = l.min(v.ring_spacing);
                 }
@@ -1099,7 +1112,6 @@ pub fn compressive_allow(e: f64, t: f64, r: f64, s: f64) -> f64 {
 /// each section by statics, the shell's and the skirt's longitudinal stresses, the anchor bolts,
 /// the foundation bearing and the base ring's thickness.
 fn supports(v: &Vessel, site: &crate::model::Settings, spans: &[[f64; 2]], profiles: &[Vec<[f64; 2]>], empty: f64, operating: f64, warnings: &mut Vec<String>) -> SupportResult {
-    let n = v.parts.len();
     let top = spans.iter().map(|s| s[1]).fold(f64::NEG_INFINITY, f64::max);
     let bottom = spans.iter().map(|s| s[0]).fold(f64::INFINITY, f64::min);
     let skirt_h = v.skirt.as_ref().map_or(0.0, |k| k.h);
@@ -1132,8 +1144,9 @@ fn supports(v: &Vessel, site: &crate::model::Settings, spans: &[[f64; 2]], profi
     if let Some(k) = &v.skirt {
         lumps.push((zb, 0.0, std::f64::consts::PI * (shell_od - k.t) * k.t * k.h * v.rho));
     }
-    let tl = (spans[n - 1][0] - spans[0][1]).max(1e-9);
-    lumps.push((spans[0][1], spans[n - 1][0], v.extra));
+    let (z0, z1) = shell_run(v, spans);
+    let tl = (z1 - z0).max(1e-9);
+    lumps.push((z0, z1, v.extra));
     let steps = 400;
     let dz = (top - zb) / steps as f64;
     let mut wind = vec![0.0; steps];
@@ -1242,8 +1255,11 @@ fn saddle_check(v: &Vessel, s: &Saddles, weight: f64, spans: &[[f64; 2]], warnin
     let ca = v.corrosion;
     let t = shell.t - ca - v.under;
     let r = (shell.d + t) / 2.0 + ca;
-    let l = spans[n - 1][0] - spans[0][1];
-    let h = head_depth(&v.parts[n - 1].kind, v.parts[n - 1].d);
+    let (z0, z1) = shell_run(v, spans);
+    let l = z1 - z0;
+    // A head's depth where the vessel has one (an open end has none).
+    let depth = |i: usize| if matches!(v.parts[i].kind, PartKind::Cylinder | PartKind::Cone { .. }) { 0.0 } else { head_depth(&v.parts[i].kind, v.parts[i].d) };
+    let h = depth(n - 1).max(depth(0));
     let th = v.parts[n - 1].t.min(v.parts[0].t) - ca - v.under;
     let a = s.a;
     if 2.0 * a >= l {
@@ -1655,6 +1671,24 @@ mod tests {
         assert!(check(&v).unwrap().external.iter().all(|x| x.pass));
         v.ring_spacing = 0.0;
         assert!(!check(&v).unwrap().external[1].pass);
+    }
+
+    #[test]
+    fn an_open_ended_shell_is_designed_over_its_own_length() {
+        // 0.7.19: with an end that is not a head, the design length is the shell's own length (it
+        // was measured between the first and last parts' spans: 0.125 m, or negative).
+        let mut v = Vessel { pe: 0.05e6, ..Default::default() };
+        v.parts[1].len = 4.0;
+        let both = check(&v).unwrap();
+        let third = head_depth(&v.parts[0].kind, v.parts[0].d) / 3.0;
+        assert!(close(both.external[1].length, 4.0 + 2.0 * third, 1e-9), "{}", both.external[1].length);
+        v.parts.remove(0);
+        let one = check(&v).unwrap();
+        let row = one.external.iter().find(|r| r.name == v.parts[0].name).unwrap();
+        assert!(close(row.length, 4.0 + third, 1e-9), "{}", row.length);
+        v.parts.truncate(1);
+        let alone = check(&v).unwrap();
+        assert!(close(alone.external[0].length, 4.0, 1e-9) && alone.external[0].elastic.is_finite(), "{}", alone.external[0].length);
     }
 
     #[test]

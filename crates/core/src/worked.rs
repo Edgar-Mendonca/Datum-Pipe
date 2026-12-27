@@ -272,14 +272,15 @@ fn an_occasional_case_is_checked_against_a_third_more() {
 
 #[test]
 fn a_range_takes_sh_at_the_hotter_case() {
-    // Found by review: EXP1–2 took Sh at case 2 even when case 1 was hotter. T1 = 400 °C, T2 = 100 °C.
+    // Found by review: EXP1–2 took Sh at case 2 even when case 1 was hotter. T1 = 300 °C, T2 = 100 °C
+    // (inside the material's allowable table, which ends at 350 °C: past it nothing is checked).
     let mut m = crate::examples::get("zbend").unwrap();
-    m.conds[0].t = crate::model::nine(&[K0 + 400.0, K0 + 100.0], K0 + 21.0);
+    m.conds[0].t = crate::model::nine(&[K0 + 300.0, K0 + 100.0], K0 + 21.0);
     crate::cases::rebuild(&mut m);
     let r = analyze(&m).unwrap();
     let mat = &m.materials[0];
     let f = crate::code::range_factor(m.settings.cycles);
-    let want = crate::code::allowable_range(f, crate::library::interp(&mat.allow, m.settings.ambient), crate::library::interp(&mat.allow, K0 + 400.0), None);
+    let want = crate::code::allowable_range(f, crate::library::interp(&mat.allow, m.settings.ambient), crate::library::interp(&mat.allow, K0 + 300.0), None);
     assert!(close(case(&r, "EXP1–2").stresses[0].allow, want, 1e-12) && close(case(&r, "EXP1").stresses[0].allow, want, 1e-12));
 }
 

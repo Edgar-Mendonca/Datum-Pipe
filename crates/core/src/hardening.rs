@@ -455,3 +455,65 @@ mod friction_settles {
         assert!(unsettled.is_empty(), "{unsettled:?}");
     }
 }
+
+/// 0.7.24: a check that could not be made, or a case whose solve is not valid, is never a pass.
+#[cfg(test)]
+mod honest {
+    use super::*;
+
+    #[test]
+    fn a_case_that_does_not_settle_is_marked_and_its_ranges_too() {
+        // One of the random models whose friction and one-way rests still do not settle.
+        let m = random_model(&mut Rng::new(271), 120);
+        let r = crate::solve::analyze(&m).expect("analyse");
+        let bad: Vec<&str> = r.cases.iter().filter(|c| c.status == "not settled").map(|c| c.name.as_str()).collect();
+        assert!(!bad.is_empty(), "{:?}", r.cases.iter().map(|c| (c.name.clone(), c.status)).collect::<Vec<_>>());
+        assert!(r.warnings.iter().any(|w| w.contains("not valid")));
+        // A range built on a case that did not settle is not valid either.
+        for c in m.cases.iter().filter(|c| matches!(c.recipe, model::Recipe::Range { a, b } if bad.iter().any(|n| m.cases.iter().any(|x| (x.id == a || x.id == b) && &x.name == n)))) {
+            assert_eq!(r.cases.iter().find(|x| x.id == c.id).unwrap().status, "not settled", "{}", c.name);
+        }
+        // Every case of a model that settles is "ok".
+        let ok = crate::solve::analyze(&crate::examples::get("steam").unwrap()).unwrap();
+        assert!(ok.cases.iter().all(|c| c.status == "ok"), "{:?}", ok.cases.iter().map(|c| (c.name.clone(), c.status)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn allowables_past_their_table_and_missing_ones_are_not_checked() {
+        // The carbon steel's allowables end at 350 °C: at 400 °C they were held at the 350 °C value.
+        let mut m = crate::examples::get("zbend").unwrap();
+        m.conds[0].t[0] = model::K0 + 400.0;
+        crate::cases::rebuild(&mut m);
+        let r = crate::solve::analyze(&m).unwrap();
+        let exp = r.cases.iter().find(|c| c.name == "EXP1").unwrap();
+        assert!(exp.stresses.is_empty() && exp.unchecked > 0);
+        assert!(r.unchecked.iter().any(|u| u.reason.contains("end at 350 °C") && u.cases.iter().any(|c| c == "EXP1")), "{:?}", r.unchecked);
+        assert!(r.warnings.iter().any(|w| w.contains("were not checked")), "{:?}", r.warnings);
+        // Past the expansion table too (it ends at 450 °C), the last value is used, with a warning.
+        m.conds[0].t[0] = model::K0 + 500.0;
+        let r = crate::solve::analyze(&m).unwrap();
+        assert!(r.warnings.iter().any(|w| w.contains("expansion table ends at 450 °C")), "{:?}", r.warnings);
+        // SUS takes Sh at the operating temperature too, so it is not checked either.
+        assert!(r.cases.iter().find(|c| c.name == "SUS").unwrap().stresses.is_empty());
+        // A material with no allowables: every element on it, in every checked case.
+        let mut m = crate::examples::get("zbend").unwrap();
+        m.materials[0].allow.clear();
+        let r = crate::solve::analyze(&m).unwrap();
+        assert_eq!(r.unchecked.len(), m.elements.len());
+        assert!(r.cases.iter().all(|c| c.stresses.is_empty()));
+    }
+
+    #[test]
+    fn a_nozzle_with_nothing_holding_it_and_vacuum_are_said() {
+        let mut m = crate::examples::get("pump").unwrap();
+        let z = m.nozzles[0].node;
+        m.supports.retain(|s| s.node != z);
+        m.supports.push(model::Support { id: 9999, node: m.elements.last().unwrap().to, kind: model::SupKind::Anchor, ..Default::default() });
+        m.conds[0].p[1] = -0.5e5;
+        crate::cases::rebuild(&mut m);
+        let r = crate::solve::analyze(&m).unwrap();
+        assert!(r.cases.iter().flat_map(|c| &c.nozzles).all(|n| n.pass.is_none()));
+        assert!(r.warnings.iter().any(|w| w.contains("no anchor or support holds the pipe there")), "{:?}", r.warnings);
+        assert!(r.warnings.iter().any(|w| w.contains("vacuum")), "{:?}", r.warnings);
+    }
+}

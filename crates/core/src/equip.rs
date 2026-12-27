@@ -101,7 +101,11 @@ pub struct EquipCheck {
     pub name: String,
     pub kind: EquipKind,
     pub rows: Vec<Row>,
-    pub pass: bool,
+    /// 0.7.24: None when the check could not be made in full (no nozzle in the model, no
+    /// allowables, an allowable of 0): never a pass for want of criteria.
+    pub pass: Option<bool>,
+    /// What stopped the check being made in full.
+    pub missing: Vec<String>,
 }
 
 /// What the piping puts on a nozzle (global force and moment) and where it is.
@@ -132,6 +136,10 @@ fn row(what: String, unit: &'static str, value: f64, allow: f64) -> Row {
 pub fn check(e: &Equipment, loads: &[NozzleAt]) -> EquipCheck {
     let mine: Vec<&NozzleAt> = e.nozzles.iter().filter_map(|id| loads.iter().find(|n| n.id == *id)).collect();
     let mut rows = vec![];
+    let mut missing: Vec<String> = vec![];
+    if mine.is_empty() {
+        missing.push(format!("{}: none of its nozzles is in the model.", e.name));
+    }
     let (x, y, z) = axes(e.shaft);
     let comps = |v: V| [dot(v, x), dot(v, y), dot(v, z)];
     let k = if e.factor > 0.0 { e.factor } else { 1.0 };
@@ -165,7 +173,10 @@ pub fn check(e: &Equipment, loads: &[NozzleAt]) -> EquipCheck {
         }
         EquipKind::Pump => {
             for n in &mine {
-                let Some(a) = e.pump.iter().find(|p| p.nozzle == n.id) else { continue };
+                let Some(a) = e.pump.iter().find(|p| p.nozzle == n.id).filter(|a| a.f.iter().chain(&a.m).chain([&a.fr, &a.mr]).any(|v| *v > 0.0)) else {
+                    missing.push(format!("{}: no allowable loads for nozzle {}.", e.name, n.name));
+                    continue;
+                };
                 let (cf, cm) = (comps(n.f), comps(n.m));
                 for (i, name) in ["Fx", "Fy", "Fz"].iter().enumerate() {
                     if a.f[i] > 0.0 {
@@ -186,8 +197,14 @@ pub fn check(e: &Equipment, loads: &[NozzleAt]) -> EquipCheck {
             }
         }
     }
-    let pass = rows.iter().all(|r| r.ratio <= 1.0 + 1e-12);
-    EquipCheck { name: e.name.clone(), kind: e.kind, rows, pass }
+    for r in rows.iter().filter(|r| !(r.allow > 0.0 && r.allow.is_finite())) {
+        missing.push(format!("{}: {} has no allowable (0).", e.name, r.what));
+    }
+    let pass = if missing.is_empty() && !rows.is_empty() { Some(rows.iter().all(|r| r.ratio <= 1.0 + 1e-12)) } else { None };
+    if rows.is_empty() && missing.is_empty() {
+        missing.push(format!("{}: nothing to check.", e.name));
+    }
+    EquipCheck { name: e.name.clone(), kind: e.kind, rows, pass, missing }
 }
 
 /// The nominal size of the pipe at a node (inches), from its library size or its diameter.
@@ -207,7 +224,7 @@ mod tests {
         let n = |id, at, size, f: V, m: V| NozzleAt { id, name: format!("N{id}"), at, size, f: scale(f, LBF), m: scale(m, FT_LBF) };
         let e = Equipment { nozzles: vec![1], ..Default::default() };
         let c = check(&e, &[n(1, [0.0; 3], 6.0, [1000.0, 0.0, 0.0], [0.0, 2000.0, 0.0])]);
-        assert!((c.rows[0].value - 5000.0).abs() < 1e-9 && (c.rows[0].allow - 3000.0).abs() < 1e-9 && !c.pass);
+        assert!((c.rows[0].value - 5000.0).abs() < 1e-9 && (c.rows[0].allow - 3000.0).abs() < 1e-9 && c.pass == Some(false));
         // A 12" nozzle: De = (16 + 12) / 3; a compressor's 1.85 on every allowable.
         let e = Equipment { kind: EquipKind::Compressor, factor: 1.85, nozzles: vec![1], ..Default::default() };
         let c = check(&e, &[n(1, [0.0; 3], 12.0, [100.0, 0.0, 0.0], [0.0; 3])]);
@@ -223,6 +240,23 @@ mod tests {
         let e = Equipment { kind: EquipKind::Pump, factor: 2.0, nozzles: vec![1], pump: vec![PumpAllow { nozzle: 1, f: [1000.0, 0.0, 0.0], ..Default::default() }], ..Default::default() };
         let c = check(&e, &[NozzleAt { id: 1, name: "S".into(), at: [0.0; 3], size: 6.0, f: [1500.0, 0.0, 0.0], m: [0.0; 3] }]);
         assert_eq!(c.rows.len(), 1);
-        assert!((c.rows[0].ratio - 0.75).abs() < 1e-12 && c.pass);
+        assert!((c.rows[0].ratio - 0.75).abs() < 1e-12 && c.pass == Some(true));
+    }
+
+    #[test]
+    fn no_criteria_is_not_a_pass() {
+        // 0.7.24: a pump with no table, a turbine whose coefficients are 0, and a machine with no
+        // nozzle in the model were each a pass; they are not checked, and say why.
+        let at = |id| NozzleAt { id, name: "N1".into(), at: [0.0; 3], size: 6.0, f: [1e5, 0.0, 0.0], m: [0.0; 3] };
+        let pump = check(&Equipment { kind: EquipKind::Pump, nozzles: vec![1], ..Default::default() }, &[at(1)]);
+        assert!(pump.pass.is_none() && pump.missing[0].contains("no allowable loads"), "{:?}", pump.missing);
+        let mut zero = Equipment { nozzles: vec![1], ..Default::default() };
+        zero.coef.single = [0.0; 3];
+        zero.coef.combined = [0.0; 3];
+        zero.coef.comp = [0.0; 6];
+        let t = check(&zero, &[at(1)]);
+        assert!(t.pass.is_none() && t.missing.iter().any(|m| m.contains("no allowable")), "{:?}", t.missing);
+        let none = check(&Equipment { kind: EquipKind::Compressor, ..Default::default() }, &[at(1)]);
+        assert!(none.pass.is_none() && none.missing[0].contains("none of its nozzles"));
     }
 }

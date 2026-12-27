@@ -139,6 +139,20 @@ pub struct CaseResult {
     /// Every expansion joint's movement across it (0.7.16), for the maker's limits.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub joints: Vec<JointMove>,
+    /// 0.7.24: "ok"; "stabilized" (open supports kept a light stiffness so the case could be
+    /// solved); "not settled" (one-way supports and friction did not settle: the results are not
+    /// valid and no check of the case is a pass). A range or combination takes its worst part's.
+    pub status: &'static str,
+    /// 0.7.24: points of this case whose code stress could not be checked (see `Results::unchecked`).
+    pub unchecked: usize,
+}
+
+/// 0.7.24: elements whose code stresses were not checked, why, and in which cases.
+#[derive(Clone, Debug, Serialize)]
+pub struct Unchecked {
+    pub element: u32,
+    pub reason: String,
+    pub cases: Vec<String>,
 }
 
 /// An expansion joint's movement in one case (0.7.16): the change of length across it (+ opening),
@@ -157,6 +171,8 @@ pub struct JointMove {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Results {
+    /// 0.7.24: elements whose code stresses were not checked, and why.
+    pub unchecked: Vec<Unchecked>,
     pub geom: Geom,
     pub cases: Vec<CaseResult>,
     pub walls: Vec<code::Wall>,
@@ -1154,6 +1170,35 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     }
     let g = Geom::build(m)?;
     let mut warnings = g.warnings.clone();
+    // 0.7.24: material properties used past the ends of their tables (the end value is held), and
+    // vacuum, whose external pressure on the pipe is not checked.
+    {
+        let c_of = |k: f64| format!("{:.0} °C", k - 273.15);
+        let mut said = std::collections::HashSet::new();
+        for e in &m.elements {
+            let (Some(mat), Some(cond)) = (m.material(e.material), m.cond(e.cond)) else { continue };
+            let temps: Vec<f64> = std::iter::once(m.settings.ambient).chain(cond.t.iter().copied().filter(|t| *t > 0.0)).collect();
+            for (what, t) in [("elastic modulus", &mat.e), ("expansion", &mat.alpha)] {
+                if t.is_empty() {
+                    continue;
+                }
+                let hi = t[t.len() - 1][0];
+                // Below the table (a cold case) the first value is held, as the codes hold the
+                // room-temperature allowable down to the material's lowest temperature; above it
+                // the material is outside its data.
+                if let Some(x) = temps.iter().find(|x| **x > hi + 1e-6) {
+                    if said.insert((mat.id, what)) {
+                        warnings.push(format!("{}: its {what} table ends at {}, but the model reaches {}: the last value is used there. Extend the table.", mat.name, c_of(hi), c_of(*x)));
+                    }
+                }
+            }
+            if cond.p.iter().any(|p| *p < 0.0) && said.insert((cond.id, "vacuum")) {
+                warnings.push(format!("{}: a pressure below atmospheric (vacuum). The pipe's collapse under the outside pressure is not checked, and the pressure's part of the sustained stress is taken as 0.", cond.name));
+            }
+        }
+    }
+    // Each sum case's solve: "ok", "stabilized" or "not settled" (0.7.24).
+    let mut solved_as: HashMap<u32, &'static str> = HashMap::new();
     let amb = m.settings.ambient;
     // ---------------------------------------------------------------- the parts
     let mut parts: Vec<Part> = vec![];
@@ -1668,8 +1713,9 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 warnings.push(format!("In case {}, nothing but open gaps or sliding friction holds the piping in some direction: those supports were given a light stiffness of 1 N/mm so the case could be solved. Their small loads are in the support loads.", sums[k].name));
             }
             if !cs.settled {
-                warnings.push(format!("In case {} the one-way and gapped supports and friction did not settle after {MAX_ITER} solves: its results are not reliable. Check for supports that fight each other.", sums[k].name));
+                warnings.push(format!("In case {} the one-way and gapped supports and friction did not settle after {MAX_ITER} solves: its results are not valid, and none of its checks is a pass. Check for supports that fight each other.", sums[k].name));
             }
+            solved_as.insert(sums[k].id, if !cs.settled { "not settled" } else if cs.soft { "stabilized" } else { "ok" });
             stats.equations = cs.stats.equations;
             stats.nonzeros = cs.stats.nonzeros;
             stats.residual = stats.residual.max(cs.stats.residual);
@@ -1913,7 +1959,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     }
                 }
                 let reacted = add6(sum_reactions(&g, &reactions), soil_sum(&g, &soil));
-                let (mut raw_glob, cr) = (glob.clone(), CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts, iterations: iters[k], friction, equipment: vec![], flanges: vec![], spectrum: false, combined: false, soil, joints: vec![] });
+                let (mut raw_glob, cr) = (glob.clone(), CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts, iterations: iters[k], friction, equipment: vec![], flanges: vec![], spectrum: false, combined: false, soil, joints: vec![], status: "ok", unchecked: 0 });
                 raw.insert(c.id, std::mem::take(&mut raw_glob));
                 cr
             }
@@ -1930,7 +1976,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 let soil: Vec<crate::soil::SoilLoad> = ra.soil.iter().zip(&rb.soil).map(|(x, y)| crate::soil::SoilLoad { force: sub(x.force, y.force), yielded: x.yielded || y.yielded, ..x.clone() }).collect();
                 let reacted = add6(sum_reactions(&g, &reactions), soil_sum(&g, &soil));
                 raw.insert(c.id, glob);
-                CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: false, combined: false, soil, joints: vec![] }
+                CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: false, combined: false, soil, joints: vec![], status: "ok", unchecked: 0 }
             }
             Recipe::Combo { rule, parts: ref cparts } => {
                 // Each value of the cases' results, times its factor, combined by the rule.
@@ -1959,7 +2005,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 let soil: Vec<crate::soil::SoilLoad> = rs[0].0.soil.iter().enumerate().map(|(i, x)| crate::soil::SoilLoad { force: std::array::from_fn(|d| comb(&|r, _| r.soil.get(i).map_or(0.0, |y| y.force[d]))), yielded: rs.iter().any(|(r, _, _)| r.soil.get(i).is_some_and(|y| y.yielded)), ..x.clone() }).collect();
                 let reacted = add6(sum_reactions(&g, &reactions), soil_sum(&g, &soil));
                 raw.insert(c.id, glob);
-                CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: false, combined: rule != ComboRule::Algebraic, soil, joints: vec![] }
+                CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: false, combined: rule != ComboRule::Algebraic, soil, joints: vec![], status: "ok", unchecked: 0 }
             }
         };
         by_id.insert(c.id, r.clone());
@@ -2132,7 +2178,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let spec_id = m.max_id() + 1_000_000;
         cases.push(LoadCase { id: spec_id, name: "OCC SPEC".into(), kind: CaseKind::Occ, recipe: Recipe::Range { a: o1, b: o1 }, states: 0 });
         raw.insert(spec_id, glob);
-        results.push(CaseResult { id: spec_id, name: "OCC SPEC".into(), kind: CaseKind::Occ, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied: [0.0; 6], reacted: [0.0; 6], imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: true, combined: false, soil: vec![], joints: vec![] });
+        results.push(CaseResult { id: spec_id, name: "OCC SPEC".into(), kind: CaseKind::Occ, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied: [0.0; 6], reacted: [0.0; 6], imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: true, combined: false, soil: vec![], joints: vec![], status: "ok", unchecked: 0 });
     }
     // ---------------------------------------------------------------- harmonic response
     // A force at frequency Ω by the modes, with the static part exact (the mode-acceleration form):
@@ -2213,7 +2259,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             let hid = m.max_id() + 1_000_001;
             cases.push(LoadCase { id: hid, name: "HARM".into(), kind: CaseKind::Ope, recipe: Recipe::Range { a: o1, b: o1 }, states: 0 });
             raw.insert(hid, glob);
-            results.push(CaseResult { id: hid, name: "HARM".into(), kind: CaseKind::Ope, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied: [0.0; 6], reacted: [0.0; 6], imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: true, combined: false, soil: vec![], joints: vec![] });
+            results.push(CaseResult { id: hid, name: "HARM".into(), kind: CaseKind::Ope, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied: [0.0; 6], reacted: [0.0; 6], imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: true, combined: false, soil: vec![], joints: vec![], status: "ok", unchecked: 0 });
         } else {
             warnings.push(format!("The harmonic load's node {} is not on the piping.", h.node));
         }
@@ -2252,6 +2298,21 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     };
     // The largest sustained stress at each segment end (for the liberal allowable range).
     let mut sl_max: Vec<[f64; 2]> = vec![[0.0; 2]; parts.len()];
+    // 0.7.24: each case's solve status; a range or combination takes its worst part's.
+    let rank = |s: &str| match s { "not settled" => 2, "stabilized" => 1, _ => 0 };
+    for (ci, c) in cases.iter().enumerate() {
+        let worst = leaves(c).iter().filter_map(|x| solved_as.get(&x.id).copied()).max_by_key(|s| rank(s)).unwrap_or("ok");
+        results[ci].status = worst;
+    }
+    // 0.7.24: the elements whose stresses could not be checked, keyed by element and reason.
+    let mut skipped: Vec<(u32, String, Vec<String>)> = vec![];
+    let mut skip = |el: u32, why: String, case: &str| {
+        match skipped.iter_mut().find(|x| x.0 == el && x.1 == why) {
+            Some(x) => if !x.2.iter().any(|c| c == case) { x.2.push(case.to_string()) },
+            None => skipped.push((el, why, vec![case.to_string()])),
+        }
+    };
+    let c_of = |k: f64| format!("{:.0} °C", k - 273.15);
     for pass in 0..2 {
         for (ci, c) in cases.iter().enumerate() {
             let glob = &raw[&c.id];
@@ -2306,10 +2367,21 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 }
                 let mat = m.material(p.mat).unwrap();
                 if mat.allow.is_empty() {
+                    skip(s.element, format!("{} has no allowable stresses", mat.name), &c.name);
+                    res.unchecked += 2;
                     continue;
                 }
                 let sc = interp(&mat.allow, m.settings.ambient);
                 let hot = if tids.iter().any(|&t| t > 0) { tids.iter().map(|&t| if t > 0 { p.t[t - 1] } else { m.settings.ambient }).fold(m.settings.ambient, f64::max) } else { p.t.iter().cloned().fold(m.settings.ambient, f64::max) };
+                // An allowable is never taken past the ends of its table (0.7.24: the end value was
+                // held, so 600 °C took the 350 °C value).
+                let hi = mat.allow[mat.allow.len() - 1][0];
+                let outside = [m.settings.ambient, hot].into_iter().find(|t| *t > hi + 1e-6);
+                if let Some(t) = outside {
+                    skip(s.element, format!("the allowable stresses of {} end at {}, and this case is at {}", mat.name, c_of(hi), c_of(t)), &c.name);
+                    res.unchecked += 2;
+                    continue;
+                }
                 let sh = interp(&mat.allow, hot);
                 let pressure = if pidx >= 1 { p.p[pidx as usize - 1] } else { pidxs.iter().map(|&k| p.p[k as usize - 1]).fold(0.0, f64::max) };
                 for end in 0..2 {
@@ -2361,6 +2433,10 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             res.stresses = stresses;
         }
     }
+    // 0.7.24: say what the checks above could not cover.
+    for z in m.nozzles.iter().filter(|z| z.allow.iter().any(|v| *v > 0.0) && !m.supports.iter().any(|sp| sp.node == z.node)) {
+        warnings.push(format!("Nozzle {} at node {} has allowable loads, but no anchor or support holds the pipe there: its loads are not checked. Put an anchor (the equipment) at node {}.", z.name, z.node, z.node));
+    }
     // The size of the model's loads, so a case with almost no reactions (a free thermal growth) is
     // judged against the loads of the model and not against its own rounding noise.
     let wscale = parts.iter().map(|p| p.w.abs() * p.el.line.length()).sum::<f64>() + point_loads.iter().chain(&relief_loads).chain(thrust_rhs.iter().flatten()).map(|v| v.abs()).sum::<f64>();
@@ -2385,7 +2461,10 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             let vals = [local[0].abs(), shear, local[3].abs(), bending];
             let ratios: [f64; 4] = std::array::from_fn(|i| if z.allow[i] > 0.0 { vals[i] / z.allow[i] } else { 0.0 });
             // A harmonic case's loads are amplitudes: reported, not judged against the static allowables.
-            let checked = z.allow.iter().any(|v| *v > 0.0) && !(res.spectrum && res.kind == CaseKind::Ope);
+            // 0.7.24: with nothing holding the pipe at the nozzle its loads are 0 by construction,
+            // not a pass: it is not checked.
+            let held_there = m.supports.iter().any(|sp| sp.node == z.node);
+            let checked = z.allow.iter().any(|v| *v > 0.0) && !(res.spectrum && res.kind == CaseKind::Ope) && held_there;
             res.nozzles.push(NozzleLoad { nozzle: zid, node: z.node, local, shear, bending, ratios, pass: checked.then(|| ratios.iter().all(|r| *r <= 1.0)) });
         }
         // A combined spectrum's values have no signs: equilibrium does not apply to it.
@@ -2509,7 +2588,11 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     let sifs = parts.iter().map(|p| p.sif).collect();
     let design_cases = design_cases(m, &results);
     let design = design_loads(&results, &design_cases);
-    Ok(Results { geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
+    let unchecked: Vec<Unchecked> = skipped.into_iter().map(|(element, reason, cases)| Unchecked { element, reason, cases }).collect();
+    if !unchecked.is_empty() {
+        warnings.push(format!("The code stresses of {} {} were not checked (the stress summary lists them): their cases are incomplete, not passes.", unchecked.iter().map(|u| u.element).collect::<std::collections::HashSet<_>>().len(), if unchecked.len() == 1 { "element" } else { "elements" }));
+    }
+    Ok(Results { unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
 }
 
 /// The reactions' total force and moment about the origin.

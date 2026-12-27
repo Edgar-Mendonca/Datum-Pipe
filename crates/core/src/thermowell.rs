@@ -226,7 +226,10 @@ pub struct ThermowellCheck {
     pub scruton: f64,
     pub allow: f64,
     pub fatigue: f64,
-    pub pass: bool,
+    /// 0.7.24: None when not every check could be made (see `missing`).
+    pub pass: Option<bool>,
+    /// What stopped a check being made.
+    pub missing: Vec<String>,
     pub notes: Vec<String>,
     /// Where the well is outside the range of the standard's equations.
     pub scope: Vec<String>,
@@ -589,7 +592,9 @@ pub fn check_with(w: &Thermowell, pressure: f64, rho_f: f64) -> ThermowellCheck 
     let (rule, upper, band, freq_pass) = match w.rule {
         FreqRule::Limit => (format!("f_s / f_n at most {:.2} (your limit).", w.limit), w.limit, false, ratio <= w.limit),
         FreqRule::Ptc if reynolds < 1e5 && scruton > 2.5 => ("Scruton number over 2.5 at a Reynolds number below 10⁵ (a light gas): f_s / f_n below 0.8.".into(), 0.8, false, ratio < 0.8),
-        FreqRule::Ptc if w.fatigue <= 0.0 || cyclic_ir <= fatigue_allow => ("The cyclic stress at the in-line resonance is within the fatigue limit: f_s / f_n below 0.4, or between 0.6 and 0.8.".into(), 0.8, true, ratio < 0.4 || (ratio > 0.6 && ratio < 0.8)),
+        // 0.7.24: with no fatigue limit given, the in-line band cannot be allowed (it was, as if the
+        // cyclic stress were known to be low): the strict rule applies.
+        FreqRule::Ptc if w.fatigue > 0.0 && cyclic_ir <= fatigue_allow => ("The cyclic stress at the in-line resonance is within the fatigue limit: f_s / f_n below 0.4, or between 0.6 and 0.8.".into(), 0.8, true, ratio < 0.4 || (ratio > 0.6 && ratio < 0.8)),
         FreqRule::Ptc => ("The cyclic stress at the in-line resonance is over the fatigue limit, so the well may not pass through it: f_s / f_n below 0.4.".into(), 0.4, true, ratio < 0.4),
     };
     // The thinnest wall: the smallest outside diameter.
@@ -617,13 +622,29 @@ pub fn check_with(w: &Thermowell, pressure: f64, rho_f: f64) -> ThermowellCheck 
     if w.allow > 0.0 && w.tip_t <= 0.0 {
         notes.push("The tip's thickness is not given: its pressure rating is not checked.".into());
     }
-    let pass = freq_pass && (w.allow <= 0.0 || vm <= vm_allow) && (w.fatigue <= 0.0 || cyclic <= fatigue_allow) && press_pass;
+    // 0.7.24: a check that could not be made is not a pass. A check that fails is a fail; otherwise,
+    // with anything missing or outside the equations' range, the well is not checked.
+    let scope_notes = scope(w);
+    let mut missing: Vec<String> = vec![];
+    if w.fatigue <= 0.0 {
+        missing.push("No fatigue limit: the cyclic stress is not checked.".into());
+    }
+    if w.allow <= 0.0 {
+        missing.push("No allowable stress: the steady stress and the pressure rating are not checked.".into());
+    } else if w.tip_t <= 0.0 {
+        missing.push("No tip thickness: the tip's pressure rating is not checked.".into());
+    }
+    if !scope_notes.is_empty() {
+        missing.push("Outside the range the equations cover (see the notes on the range).".into());
+    }
+    let fails = !freq_pass || (w.allow > 0.0 && vm > vm_allow) || (w.fatigue > 0.0 && cyclic > fatigue_allow) || !press_pass;
+    let pass = if fails { Some(false) } else if missing.is_empty() { Some(true) } else { None };
     let vmax = (1.5 * w.velocity).max(1e-6);
     let sweep = (0..=60).map(|k| { let v = vmax * k as f64 / 60.0; [v, shed(w, rho_f, v).0] }).collect();
     ThermowellCheck {
         name: w.name.clone(), node: w.node, pressure, rho_f, reynolds, st, fs, fn_beam, hc, fn_, ratio, rule, upper, band, freq_pass,
         steady, steady_at, steady_root, steady_step, vm, vm_at, vm_allow, cyclic_lift, cyclic_drag, amp_lift, amp_drag, kt_root, kt_step, cyclic, cyclic_at, fatigue_allow,
-        v_ir, cyclic_ir, hoop, p_shank, p_tip, p_rating, scruton, allow: w.allow, fatigue: w.fatigue, pass, notes, scope: scope(w), sweep,
+        v_ir, cyclic_ir, hoop, p_shank, p_tip, p_rating, scruton, allow: w.allow, fatigue: w.fatigue, pass, missing, notes, scope: scope_notes, sweep,
     }
 }
 
@@ -662,6 +683,23 @@ pub fn check_all(m: &crate::model::Model) -> Vec<ThermowellCheck> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_inputs_are_not_a_pass() {
+        // 0.7.24: with no fatigue limit the in-line band was allowed as if the cyclic stress were
+        // known to be low, and no allowable skipped the steady and pressure checks: the well passed.
+        let m = crate::examples::get("twworked").unwrap();
+        let full = check(&m.thermowells[0]);
+        assert_eq!(full.pass, Some(true), "{:?} {:?}", full.missing, full.scope);
+        let no_fatigue = check(&Thermowell { fatigue: 0.0, ..m.thermowells[0].clone() });
+        assert!(no_fatigue.pass.is_none() && no_fatigue.missing.iter().any(|x| x.contains("fatigue")));
+        let no_allow = check(&Thermowell { allow: 0.0, ..m.thermowells[0].clone() });
+        assert!(no_allow.pass.is_none() && no_allow.missing.iter().any(|x| x.contains("allowable")));
+        // Without a fatigue limit the strict rule applies: a ratio in the 0.6–0.8 band is a fail.
+        let w = Thermowell { rule: FreqRule::Ptc, fatigue: 0.0, ..m.thermowells[0].clone() };
+        let r = check(&w);
+        assert_eq!(r.upper, 0.4, "{}", r.rule);
+    }
 
     #[test]
     fn no_damping_is_refused_and_a_stub_threaded_well_is_explained() {

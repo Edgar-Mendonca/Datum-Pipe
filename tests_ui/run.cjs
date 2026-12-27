@@ -50,6 +50,8 @@ const shots = process.env.SHOTS;
             if (a.op.SetJackets) nx.m.jackets = a.op.SetJackets.list;
             if (a.op.Set?.item?.Pipe) nx.m.pipes = nx.m.pipes.map(q => q.id === a.op.Set.item.Pipe.id ? a.op.Set.item.Pipe : q);
             if (a.op.SetCases) nx.m.cases = a.op.SetCases.cases.map((c, i) => ({ ...c, id: c.id || 8000 + i }));
+            // 0.7.25: what an edit changed besides itself, as the engine says it.
+            if (window.__applyNotes) { nx.warnings = window.__applyNotes; window.__applyNotes = null; }
             window.__cur = nx; return nx;
           }
           if (c === "history") return window.__cur;
@@ -890,7 +892,8 @@ const shots = process.env.SHOTS;
     await p.keyboard.press("Escape"); await p.waitForTimeout(150);
     await p.click('.ribbon button[title="Load Cases"]'); await p.waitForTimeout(300);
     const names = await p.$$eval(".dlg .tbl.cases tbody tr td:first-child input", els => els.map(e => e.value));
-    check("four cases make OPE1–4, EXP1–4 and the hottest to the coldest, EXP3–4", ["OPE4", "EXP4", "EXP3–4"].every(n => names.includes(n)) && !names.includes("EXP1–2"), JSON.stringify(names));
+    // 0.7.25: every pair of operating cases (it was the hottest to the coldest alone).
+    check("four cases make OPE1–4, EXP1–4 and the range between every pair", ["OPE4", "EXP4", "EXP1–2", "EXP1–3", "EXP1–4", "EXP2–3", "EXP2–4", "EXP3–4"].every(n => names.includes(n)), JSON.stringify(names));
     const popts = await p.$$eval(".dlg .tbl.cases tbody tr:first-child td:nth-child(6) select option", os => os.map(o => [o.value, o.textContent]));
     check("a case's pressure is one of the four, or the hydrotest", popts.map(o => o[0]).join(",") === "0,1,2,3,4,10" && popts.at(-1)[1] === "Hydrotest", JSON.stringify(popts));
     await p.keyboard.press("Escape"); await p.waitForTimeout(150);
@@ -1322,7 +1325,7 @@ const shots = process.env.SHOTS;
       check("… and adds its full tables: a movement at every point, every support, every stress point", (await heads()).some(h => /^\d+\. Results for the chosen load cases$/.test(h)) && d === sus.disp.length && s === sus.reactions.length && st === sus.stresses.length && d > 0, `${d}/${sus.disp.length} ${s}/${sus.reactions.length} ${st}/${sus.stresses.length}`); }
     // What was checked: only what ran (the pump has a nozzle with allowables and its equipment checks).
     { const ran = (await p.textContent(".rsheet .rchecked .ran")) ?? "", not = (await p.textContent(".rsheet .rchecked .notran")) ?? "";
-      check("what was checked lists the equilibrium, the code stresses and the pump's nozzle", ran.includes("Equilibrium") && ran.includes("Code stresses") && ran.includes("SUS (44 points") && ran.includes("Nozzle loads") && not.includes("OPE1, HYD: loads only") && not.includes("your inputs"), ran + " | " + not); }
+      check("what was checked lists the equilibrium, the code stresses and the pump's nozzle", ran.includes("Equilibrium") && ran.includes("Code stresses") && ran.includes(`SUS (${fix.results.pump.cases.find(c => c.name === "SUS").stresses.length} points`) && ran.includes("Nozzle loads") && not.includes("OPE1, HYD: loads only") && not.includes("your inputs"), ran + " | " + not); }
     // The printout: the same sections, in the same order; the builder under "The report's sections".
     await p.keyboard.press("Control+p"); await p.waitForTimeout(400);
     await p.waitForFunction(() => document.querySelectorAll(".pprev .ppage").length > 1, null, { timeout: 30000 }); await p.waitForTimeout(1500);
@@ -1457,6 +1460,30 @@ const shots = process.env.SHOTS;
       check("… and the report lists it as not checked, not a pass", not.includes("not checked: No fatigue limit") && rep.includes("NOT CHECKED"), not); }
     await p.evaluate(() => { window.__patchTw = null; });
     await p.click('.side button[title="Route"]'); await p.waitForTimeout(150); }
+
+  // 0.7.25: a stress found inside a straight pipe (a span's own peak) is named by where it is, not
+  // by a node; and a note from an edit (a combination that lost a part) is said as itself.
+  { const pr = fix.results.pump, sus = pr.cases.find(c => c.kind === "sus");
+    await p.evaluate(([sid]) => {
+      window.__patchResults = r => {
+        const c = r.cases.find(x => x.id === sid), s0 = c.stresses[0];
+        c.stresses.push({ ...s0, end: 2, at: 2.5, stress: s0.allow * 0.99, ratio: 0.99, pass: true });
+        c.worst = c.stresses.length - 1;
+        return r;
+      };
+    }, [sus.id]);
+    await open("pump"); await p.waitForTimeout(700);
+    const seg = pr.geom.segs[sus.stresses[0].seg], la = pr.geom.points[seg.a].label, lb = pr.geom.points[seg.b].label;
+    await p.click('.tabs > button:text-is("Results")'); await p.waitForTimeout(150);
+    await p.click('.side button[title="Results"]'); await p.waitForTimeout(300);
+    await p.click('.page button:text-is("Summary")').catch(() => {}); await p.waitForTimeout(200);
+    const txt = (await p.textContent(".page")) ?? "";
+    check("a stress inside a straight pipe is named by where it is", txt.includes(`${la}–${lb} at 2500`), `${la}–${lb} | ` + txt.slice(250, 1400));
+    await p.evaluate(() => { window.__patchResults = null; window.__applyNotes = ["The combination SUS+WIN mine lost OCC WIN (no longer made): it now combines the rest. Check it in Load Cases."]; });
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(200);
+    const cell = await p.$('.egrid tbody tr:first-child td:nth-child(4) input'); await cell.fill("3100"); await cell.press("Tab"); await p.waitForTimeout(400);
+    const toast = (await p.textContent("#toast").catch(() => "")) ?? "";
+    check("a note from an edit is said as itself, not as a repair", toast.includes("lost OCC WIN") && !toast.includes("Opened with repairs"), toast); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

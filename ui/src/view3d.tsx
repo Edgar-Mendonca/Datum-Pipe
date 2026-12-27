@@ -14,7 +14,7 @@ import { out, model, sel, setSel, opts, themeTick, openMenu, act, Item, note } f
 import { cardOpen } from "./tree";
 import { C, setFit, setStdView, SUPPORTS } from "./cmds";
 import { COMPS, compFrom, compKey } from "./table";
-import { results, stale, show, curCase, segRatios, setShowPart, modeNo, setModeNo, colourBy, setColourBy, drawMode, setDrawMode, setCaseId, ColourBy, speed, setSpeed } from "./rstate";
+import { stressAt, results, stale, show, curCase, segRatios, setShowPart, modeNo, setModeNo, colourBy, setColourBy, drawMode, setDrawMode, setCaseId, ColourBy, speed, setSpeed } from "./rstate";
 import { fmt } from "./units";
 
 type Vec = [number, number, number];
@@ -1094,7 +1094,7 @@ const Legend = () => {
     <div class="lbar"><For each={[0, 0.2, 0.4, 0.6, 0.8]}>{v => <i style={{ background: ratioColour(v + 0.1) }}><small>{num(v, 2)}</small></i>}</For><i style={{ background: ratioColour(1.5) }}><small>1.0</small></i><em>over 1</em></div>
     <span class="catrow lgrey"><i style={{ background: ratioColour(-1) }} />grey: not checked{(results()?.unchecked ?? []).length ? ` (${new Set(results()!.unchecked!.map(u => u.element)).size} not checked: see the summary)` : ""}</span>
     <Show when={c() && c()!.status === "not settled"}><span class="nvalid">NOT VALID: the supports did not settle in {c()!.name}</span></Show>
-    <Show when={worst()}>{w => <span class="mono">Worst {num(w().ratio, 3)} at {results()!.geom.points[w().point]?.label}: {fmt("stress", w().stress)} / {fmt("stress", w().allow)}</span>}</Show>
+    <Show when={worst()}>{w => <span class="mono">Worst {num(w().ratio, 3)} at {stressAt(results()!, w())}: {fmt("stress", w().stress)} / {fmt("stress", w().allow)}</span>}</Show>
     </Show>
     <Show when={show().deformed && c() && !md()}><span class="muted">Deformed × <input type="range" min="0" max="3" step="0.05" value={show().scale ? Math.log10(show().scale) / 3 + 0.5 : 0.5} onInput={e => setShowPart({ scale: Math.pow(10, (+e.currentTarget.value - 0.5) * 3) })} /> largest move {fmt("disp", Math.max(...c()!.disp.map(d => Math.hypot(d[0], d[1], d[2]))))}</span></Show>
   </div>;

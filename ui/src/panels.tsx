@@ -113,7 +113,7 @@ const NodeResults = (p: { num: number }) => {
   const c = () => curCase();
   const pt = () => r()?.geom.node_point[p.num];
   const d = () => { const x = c(), i = pt(); return x && i !== undefined ? x.disp[i] : null; };
-  const st = () => { const x = c(), i = pt(); return x && i !== undefined ? x.stresses.filter(s => s.point === i).sort((a, b) => b.ratio - a.ratio) : []; };
+  const st = () => { const x = c(), i = pt(); return x && i !== undefined ? x.stresses.filter(s => s.point === i && s.end !== 2).sort((a, b) => b.ratio - a.ratio) : []; };
   const re = () => c()?.reactions.filter(x => x.node === p.num) ?? [];
   return <Show when={r() && c() && pt() !== undefined}>
     <Sec t={`Results here · ${c()!.name}`} h="results">

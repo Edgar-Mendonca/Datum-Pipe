@@ -2,7 +2,7 @@
 // Excel and every spreadsheet) in the units shown. Each report is a block with its own heading row.
 import { For, createSignal } from "solid-js";
 import { model, openDialog, call, toast, closeDialog } from "./store";
-import { results, stale, notValid, nozzleNotChecked } from "./rstate";
+import { results, stale, notValid, nozzleNotChecked, stressAt } from "./rstate";
 import { CaseResult } from "./api";
 import { Dialog } from "./ui";
 import { toU, unit } from "./units";
@@ -23,7 +23,6 @@ const row = (xs: (string | number)[]) => xs.map(cell).join(",");
 /** The CSV for the cases and reports chosen. */
 export const toCsv = (cases: number[], reports: string[]): string => {
   const r = results(), m = model(); if (!r || !m) return "";
-  const lab = (pt: number) => r.geom.points[pt]?.label ?? "";
   const tag = (id: number) => m.supports.find(s => s.id === id)?.tag ?? "";
   const zname = (id: number) => m.nozzles.find(z => z.id === id)?.name ?? "";
   const lines: string[] = [row([`Datum Pipe ${r.version}`, m.name, m.project?.line ?? "", new Date().toISOString().slice(0, 16).replace("T", " ")])];
@@ -37,7 +36,7 @@ export const toCsv = (cases: number[], reports: string[]): string => {
     lines.push("", row(["Code stresses"]), row(["Case", "Point", `Stress (${unit("stress")})`, `Allowable (${unit("stress")})`, "Ratio", "Result", "SIF in-plane", "SIF out-of-plane"]));
     const names = new Set(chosen.map(c => c.name));
     for (const u of (r.unchecked ?? []).filter(x => x.cases.some(n => names.has(n)))) { const e = m.elements.find(x => x.id === u.element); lines.push(row([`NOT CHECKED: element ${e ? `${e.from}-${e.to}` : u.element}: ${u.reason} (${u.cases.filter(n => names.has(n)).join(", ")})`])); }
-    for (const c of chosen) for (const s of c.stresses) lines.push(row([cn(c), lab(s.point), toU("stress", s.stress), toU("stress", s.allow), s.ratio, verdict(c, s.pass), s.ii, s.io]));
+    for (const c of chosen) for (const s of c.stresses) lines.push(row([cn(c), stressAt(r, s), toU("stress", s.stress), toU("stress", s.allow), s.ratio, verdict(c, s.pass), s.ii, s.io]));
   }
   if (reports.includes("disp")) {
     lines.push("", row(["Movements"]), row(["Case", "Node", `X (${unit("disp")})`, "Y", "Z", `RX (${unit("rot")})`, "RY", "RZ"]));

@@ -649,7 +649,7 @@
     {
       "v": "0.7.25",
       "title": "Stress at every point, every case",
-      "when": "Next",
+      "when": "Done",
       "items": [
         "Stresses inside long spans; every pair of operating cases; sustained at the hottest allowable",
         "Pressure growth on its own; wind on tall members exact; conflicting imposed movements refused"

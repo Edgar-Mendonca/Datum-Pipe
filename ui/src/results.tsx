@@ -7,7 +7,7 @@ import { model, setSel, setView, openMenu, toast } from "./store";
 import { C } from "./cmds";
 import { G, S, B } from "./ribbon";
 import { Help } from "./help";
-import { results, stale, solving, show, setShowPart, curCase, setCaseId, setModeNo, Verdict, caseVerdict, notValid, rowVerdict, nozzleNotChecked, statusText } from "./rstate";
+import { results, stale, solving, show, setShowPart, curCase, setCaseId, setModeNo, Verdict, caseVerdict, notValid, rowVerdict, nozzleNotChecked, statusText, stressAt } from "./rstate";
 import { unit, toU } from "./units";
 import { supName } from "./panels";
 import { Icon } from "./ui";
@@ -70,7 +70,7 @@ export const ResultsRibbon = () => {
 /** Every failing point, worst first. */
 const over = () => {
   const r = results(); if (!r) return [];
-  return r.cases.flatMap(c => c.stresses.filter(s => !s.pass).map(s => ({ case: c.name, ratio: s.ratio, label: r.geom.points[s.point]?.label ?? "", node: nodeOf(r, s.point) }))).sort((a, b) => b.ratio - a.ratio);
+  return r.cases.flatMap(c => c.stresses.filter(s => !s.pass).map(s => ({ case: c.name, ratio: s.ratio, label: stressAt(r, s), node: nodeOf(r, s.point) }))).sort((a, b) => b.ratio - a.ratio);
 };
 /** The model node nearest a point (bends' near and far points belong to the bend's node). */
 const nodeOf = (r: Results, pt: number) => r.geom.points[pt]?.node ?? (parseInt(r.geom.points[pt]?.label ?? "") || null);
@@ -131,7 +131,7 @@ export const Summary = (p: { r: Results }) => (<>
   <table class="tbl sumtable"><thead><tr><Th>Case</Th><Th>Kind</Th><Th>Check</Th><Th r>Highest ratio</Th><Th>At</Th><Th r>Stress {u("stress")}</Th><Th r>Allowable</Th><Th>Result</Th><Th r>Equilibrium</Th></tr></thead><tbody>
     <For each={p.r.cases}>{c => { const w = c.worst !== null ? c.stresses[c.worst] : null; return <tr class="f" data-case={c.id} onClick={() => { setCaseId(c.id); setTableKind(c.stresses.length ? "stress" : "supports"); }}>
       <td><b>{c.name}</b></td><td>{KIND[c.kind]}</td><td>{c.spectrum && c.kind === "ope" ? "Amplitudes, not checked" : checkText(c.kind)}</td>
-      <td class="r">{w ? num(w.ratio, 3) : "—"}</td><td>{w ? p.r.geom.points[w.point]?.label : ""}</td><td class="r">{w ? v("stress", w.stress) : ""}</td><td class="r">{w ? v("stress", w.allow) : ""}</td>
+      <td class="r">{w ? num(w.ratio, 3) : "—"}</td><td>{w ? stressAt(p.r, w) : ""}</td><td class="r">{w ? v("stress", w.stress) : ""}</td><td class="r">{w ? v("stress", w.allow) : ""}</td>
       <td><Badge pass={casePass(c)} why={(c.unchecked ?? 0) > 0 ? `${c.unchecked} ${c.unchecked === 1 ? "point" : "points"} of this case could not be checked: see Not checked below.` : undefined} /> <Caution c={c} /></td><td class="r" classList={{ bad: c.imbalance > 1e-6 }}>{c.spectrum || c.combined ? "not applicable" : c.imbalance < 1e-12 ? "< 1e-12" : c.imbalance.toExponential(1)}</td></tr>; }}</For>
     <Show when={p.r.walls.length}><tr class="f" onClick={() => setTableKind("wall")}><td><b>Pressure</b></td><td>Minimum wall</td><td>Nominal wall ≥ needed</td><td class="r">{num(Math.max(...p.r.walls.map(w => w.ratio)), 3)}</td><td /><td /><td /><td><Badge pass={p.r.walls.every(w => w.pass)} /></td><td /></tr></Show>
   </tbody></table>
@@ -173,7 +173,7 @@ export const Stresses = (p: { r: Results; c: CaseResult; print?: boolean }) => {
     <Show when={(p.c.unchecked ?? 0) > 0}><p class="warnline">{p.c.unchecked} {p.c.unchecked === 1 ? "point" : "points"} of this case could not be checked and {p.c.unchecked === 1 ? "is" : "are"} not listed: see Not checked in the summary. The case is incomplete, not a pass.</p></Show>
     <p class="ibtns"><Show when={!p.print}><label class="chk"><input type="checkbox" checked={worst()} onChange={e => setWorst(e.currentTarget.checked)} />Worst first</label></Show><span class="muted small">{p.c.kind === "sus" ? "Sustained longitudinal stress SL (pressure and weight, wall less corrosion) against the hot allowable Sh." : p.c.kind === "exp" ? "Displacement stress range SE (nominal wall, in- and out-of-plane SIFs) against the allowable range SA." : `Sustained plus occasional stress against ${model()?.settings.occ_k ?? 1.33} Sh.`}</span></p>
     <table class="tbl"><thead><tr><Th>Point</Th><Th>Element</Th><Th r>Stress {u("stress")}</Th><Th r>Allowable</Th><Th r>Ratio</Th><Th r>SIF in / out</Th><Th>Result</Th></tr></thead><tbody>
-      <For each={rows()}>{s => <tr class="f" onClick={() => jump(nodeOf(p.r, s.point))}><td>{p.r.geom.points[s.point]?.label}</td><td>{el(s.seg)}</td><td class="r">{v("stress", s.stress)}</td><td class="r">{v("stress", s.allow)}</td><td class="r"><b>{num(s.ratio, 3)}</b></td><td class="r">{num(s.ii, 3)} / {num(s.io, 3)}</td><td><Badge pass={rowVerdict(p.c, s.pass)} /></td></tr>}</For></tbody></table>
+      <For each={rows()}>{s => <tr class="f" onClick={() => jump(nodeOf(p.r, s.point))}><td>{stressAt(p.r, s)}</td><td>{el(s.seg)}</td><td class="r">{v("stress", s.stress)}</td><td class="r">{v("stress", s.allow)}</td><td class="r"><b>{num(s.ratio, 3)}</b></td><td class="r">{num(s.ii, 3)} / {num(s.io, 3)}</td><td><Badge pass={rowVerdict(p.c, s.pass)} /></td></tr>}</For></tbody></table>
   </Show>;
 };
 
@@ -400,5 +400,5 @@ setResultBlocks(m => {
 const TopStresses = (p: { r: Results; c: CaseResult }) => {
   const top = [...p.c.stresses].sort((a, b) => b.ratio - a.ratio).slice(0, 10);
   return <table class="tbl"><thead><tr><Th>Point</Th><Th r>Stress {u("stress")}</Th><Th r>Allowable</Th><Th r>Ratio</Th><Th r>SIF in / out</Th><Th>Result</Th></tr></thead><tbody>
-    <For each={top}>{s => <tr><td>{p.r.geom.points[s.point]?.label}</td><td class="r">{v("stress", s.stress)}</td><td class="r">{v("stress", s.allow)}</td><td class="r">{num(s.ratio, 3)}</td><td class="r">{num(s.ii, 3)} / {num(s.io, 3)}</td><td><Badge pass={rowVerdict(p.c, s.pass)} /></td></tr>}</For></tbody></table>;
+    <For each={top}>{s => <tr><td>{stressAt(p.r, s)}</td><td class="r">{v("stress", s.stress)}</td><td class="r">{v("stress", s.allow)}</td><td class="r">{num(s.ratio, 3)}</td><td class="r">{num(s.ii, 3)} / {num(s.io, 3)}</td><td><Badge pass={rowVerdict(p.c, s.pass)} /></td></tr>}</For></tbody></table>;
 };

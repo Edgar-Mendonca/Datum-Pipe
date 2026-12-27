@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.25 — 2026-12-27
+
+Stress at every point, every case: the second of three releases that make every result say what it really is.
+
+**A span's own peak.** Code stresses were found at the ends of each element only, so a simply supported span modelled as one element showed nothing at mid-span, where its weight's moment is greatest. The forces inside every straight pipe are now found at seven points along it and carried through every range and combination; the highest sustained or occasional stress inside is reported, as "10–20 at 7500 mm", when it is above both ends'. Help › Verification: a 15 m span under 1000 N/m gives w L²/8 ÷ Z exactly, as one element or as ten.
+
+**Every pair of operating cases.** With four or more operating cases only the hottest-to-coldest range was made; with imposed movements, several lines or one-way supports the largest range can lie between two others. The range between every pair is now made (up to 36).
+
+**The sustained check at the hottest allowable.** SUS took Sh at case 1's temperature, so a hotter case at the same pressure was never checked against its own Sh. It now takes Sh at the hottest operating case at its pressure.
+
+**Pressure elongation follows the pressure.** It was added to the thermal strain of the same case number, so a case with T1 and P2 took P1's growth and a pressure-only case none. It now follows each operating case's own pressure (and never enters a sustained check).
+
+**Wind that changes with height.** Each element took its average pressure: the base force was right but the base moment of a tall vertical pipe came out up to a quarter low. Along a straight pipe the wind is now a load that changes with height, with the profile's own total and moment; Help › Verification now checks the exact statics, also with the whole height in one element (it had checked the averaging).
+
+**Conflicting supports and combinations.** Two rigid supports holding one direction but asking for different imposed movements are refused (the last in the table won, silently). A combination's pressure takes its factors and rule (0.5 × SUS took the whole pressure), and a combination that loses a part when the load cases are built again says so.
+
 ## 0.7.24 — 2026-12-27
 
 An honest PASS: the first of three releases that make every result say what it really is.

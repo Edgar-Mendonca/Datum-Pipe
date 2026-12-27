@@ -4,6 +4,15 @@ import { createSignal, batch } from "solid-js";
 import { Results, CaseResult, invoke, num } from "./api";
 import { model, toast, onEditHook, onLoadHook, setTab, opts, setSel, setView, note } from "./store";
 import { setSolve } from "./cmds";
+import { fmt } from "./units";
+
+/** Where a stress was found (0.7.25): a point's label, or inside a straight pipe ("10–20 at
+ *  7.5 m"), where its peak is above both ends'. */
+export const stressAt = (r: Results, s: { seg: number; end: number; point: number; at?: number }): string => {
+  if (s.end !== 2) return r.geom.points[s.point]?.label ?? "";
+  const sg = r.geom.segs[s.seg];
+  return sg ? `${r.geom.points[sg.a]?.label ?? ""}–${r.geom.points[sg.b]?.label ?? ""} at ${fmt("coord", s.at ?? 0)}` : "";
+};
 
 export const [results, setResults] = createSignal<Results | null>(null);
 export const [stale, setStale] = createSignal(false);

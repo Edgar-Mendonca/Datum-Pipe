@@ -41,7 +41,9 @@ const inflight = new Set<Promise<Out | null>>();
 export const act = (op: object | string, quiet = false): Promise<Out | null> => {
   const p = (async () => {
     // 0.7.23: the report builder's choices change no result: the results stay up to date.
-    try { const o = await invoke<Out>("apply", { op }); setOut(o); note(describeOp(op), "edit"); if (!(typeof op === "object" && "SetReport" in op)) onEdit(); return o; }
+    // 0.7.25: what an edit changed besides itself (a combination that lost a part when the cases
+    // were built again) is said as itself, not as a repair on opening.
+    try { const o0 = await invoke<Out>("apply", { op }); const said = o0.warnings ?? []; const o = { ...o0, warnings: [] }; setOut(o); note(describeOp(op), "edit"); if (said.length) toast(said.join(" ")); if (!(typeof op === "object" && "SetReport" in op)) onEdit(); return o; }
     catch (e) { if (!quiet) toast(String(e)); return null; }
   })();
   inflight.add(p); p.finally(() => inflight.delete(p));

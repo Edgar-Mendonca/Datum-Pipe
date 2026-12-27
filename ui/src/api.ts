@@ -73,7 +73,7 @@ export interface Geom { points: GPoint[]; segs: Seg[]; tees: GTee[]; node_point:
 export type Six = [number, number, number, number, number, number];
 export interface Reaction { support: number; node: number; f: Six }
 export interface NozzleLoad { nozzle: number; node: number; local: Six; shear: number; bending: number; ratios: [number, number, number, number]; pass: boolean | null }
-export interface Stress { seg: number; end: number; point: number; stress: number; allow: number; ratio: number; pass: boolean; ii: number; io: number }
+export interface Stress { seg: number; end: number; point: number; stress: number; allow: number; ratio: number; pass: boolean; ii: number; io: number; at?: number }
 export interface CaseResult { id: number; name: string; kind: CaseKind; disp: Six[]; forces: [Six, Six][]; reactions: Reaction[]; nozzles: NozzleLoad[]; stresses: Stress[]; applied: Six; reacted: Six; imbalance: number; worst: number | null; contacts: Contact[]; iterations: number; friction: Friction[]; equipment?: EquipCheck[]; flanges?: FlangeCheck[]; spectrum?: boolean; combined?: boolean; soil?: SoilLoad[]; joints?: JointMove[];
   /** How the case was solved (0.7.24): "stabilized" (open supports kept a light stiffness: valid, with a caution) or "not settled" (not valid). */
   status?: CaseStatus;

@@ -176,6 +176,8 @@ pub struct JointMove {
 pub struct Results {
     /// 0.7.24: elements whose code stresses were not checked, and why.
     pub unchecked: Vec<Unchecked>,
+    /// 0.7.26: the allowable range's factor f the checks used (the window shows this one).
+    pub range_factor: f64,
     pub geom: Geom,
     pub cases: Vec<CaseResult>,
     pub walls: Vec<code::Wall>,
@@ -757,6 +759,19 @@ fn combo_pressure(m: &Model, c: &LoadCase, pp: &[f64; N_OPE + 1], depth: u32) ->
             if v.is_empty() { 0.0 } else { rule.apply(&v) }
         }
     }
+}
+
+/// Forces and moments (global) into the axes of a direction t (x along t), and back (0.7.26).
+fn to_axes(t: V, v: &[f64; 6]) -> [f64; 6] {
+    let (x, y, z) = axes(t);
+    let (f, m) = ([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
+    [dot(f, x), dot(f, y), dot(f, z), dot(m, x), dot(m, y), dot(m, z)]
+}
+fn from_axes(t: V, l: &[f64; 6]) -> [f64; 6] {
+    let (x, y, z) = axes(t);
+    let f = add(add(scale(x, l[0]), scale(y, l[1])), scale(z, l[2]));
+    let m = add(add(scale(x, l[3]), scale(y, l[4])), scale(z, l[5]));
+    [f[0], f[1], f[2], m[0], m[1], m[2]]
 }
 
 /// The fixed points inside a straight pipe where its forces are found (0.7.25): every eighth.
@@ -1874,6 +1889,38 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             let frac = std::array::from_fn(|d| if mass_tot[d] > 0.0 { part[d] * part[d] / mass_tot[d] } else { 0.0 });
             modes.push(Mode { n: k + 1, freq, period: if freq > 0.0 { 1.0 / freq } else { f64::INFINITY }, shape: (0..np).map(|p| std::array::from_fn(|d| phi[6 * p + d])).collect(), participation: part, mass_frac: frac });
         }
+        // 0.7.26: the masses are lumped at the points, so a straight span between two points
+        // cannot bend in a mode faster than its own lowest bending frequency (pinned at both ends,
+        // π/2 √(EI/m)/L²). Where that is below the highest frequency the analysis needs, the span
+        // is too coarse: its own bending is missing from the modes.
+        let spec_top = if m.settings.spectrum.is_empty() { 0.0 } else { m.settings.spectrum.iter().map(|r| r[0]).fold(0.0, f64::max) };
+        let harm = m.settings.harmonic.as_ref().map_or(0.0, |h| h.freq);
+        // The frequencies that matter: the spectrum's up to 33 Hz (above it the missing-mass
+        // correction takes the rigid response), the harmonic's, and at least the first mode's.
+        let need = modes.first().map_or(0.0, |x| x.freq).max(spec_top.min(33.0)).max(harm);
+        if need > 0.0 {
+            let mut coarse: Vec<String> = vec![];
+            for (i, sg) in g.segs.iter().enumerate() {
+                let l = parts[i].el.line.length();
+                if !matches!(sg.shape, Shape::Straight) || sg.rigid.is_some() || parts[i].mass_len <= 0.0 || l <= 0.0 {
+                    continue;
+                }
+                let own = std::f64::consts::PI / 2.0 * (parts[i].e_cold * parts[i].sec.0.i / parts[i].mass_len).sqrt() / (l * l);
+                if own < need {
+                    let parts_n = ((need / own).sqrt()).ceil() as usize;
+                    if let Some(e) = m.elements.iter().find(|e| e.id == sg.element) {
+                        let s = format!("{}–{} (into {parts_n})", e.from, e.to);
+                        if !coarse.contains(&s) {
+                            coarse.push(s);
+                        }
+                    }
+                }
+            }
+            if !coarse.is_empty() {
+                let more = if coarse.len() > 6 { format!(" and {} more", coarse.len() - 6) } else { String::new() };
+                warnings.push(format!("The dynamic analysis needs frequencies up to {need:.1} Hz, but some spans bend more slowly than that between their ends, where their masses are lumped, so their own modes are missing: divide {}{more} (Insert Node), or the modes, the spectrum and the harmonic response are not reliable there.", coarse.iter().take(6).cloned().collect::<Vec<_>>().join(", ")));
+            }
+        }
     }
     // ---------------------------------------------------------------- results per case
     let mut by_id: HashMap<u32, CaseResult> = HashMap::new();
@@ -2158,16 +2205,22 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             8.0 * zeta * zeta * (1.0 + r) * r.powf(1.5) / ((1.0 - r * r).powi(2) + 4.0 * zeta * zeta * r * (1.0 + r).powi(2))
         };
         let sup_ids: Vec<u32> = m.supports.iter().map(|s| s.id).collect();
+        // Supports at a nozzle: their loads are combined in the nozzle's axes (0.7.26).
+        let nozzle_sup: HashMap<u32, V> = m.supports.iter().filter_map(|sp| { let pt = *g.node_point.get(&sp.node)?; nozzle_axes.iter().find(|x| x.1 == pt).map(|x| (sp.id, x.2)) }).collect();
         // One mode's response to a unit of displacement shape u: section forces and support loads.
         let respond = |u: &[f64]| -> (Vec<[[f64; 6]; 2]>, HashMap<u32, [f64; 6]>) {
             let disp: Vec<[f64; 6]> = (0..np).map(|p| std::array::from_fn(|d| u[6 * p + d])).collect();
+            // 0.7.26: each mode's forces in the pipe's own axes at each end (and a support's load at
+            // a nozzle in the nozzle's axes), so the combination keeps axial force, torsion and
+            // bending apart; combined in global axes, unsigned values were turned into the pipe's
+            // axes afterwards and could cancel.
             let mut glob = vec![[[0.0; 6]; 2]; parts.len()];
             for (i, s) in g.segs.iter().enumerate() {
                 let pe = parts[i].el.end_force(&disp[s.a], &disp[s.b], 0.0, &[0.0; 6]);
                 let l = parts[i].el.line.length();
                 for (end, at) in [(0usize, 0.0), (1, l)] {
-                    let (ff, mm, _) = parts[i].el.section(at, &pe, [0.0; 3]);
-                    glob[i][end] = [ff[0], ff[1], ff[2], mm[0], mm[1], mm[2]];
+                    let (ff, mm, t) = parts[i].el.section(at, &pe, [0.0; 3]);
+                    glob[i][end] = to_axes(t, &[ff[0], ff[1], ff[2], mm[0], mm[1], mm[2]]);
                 }
             }
             let ku = dyn_sys.mul(u);
@@ -2192,6 +2245,11 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 let e = reac.entry(cd.support).or_insert([0.0; 6]);
                 for i in 0..3 {
                     e[i] += -kk * ud * cd.dir[i];
+                }
+            }
+            for (sid, a) in &nozzle_sup {
+                if let Some(r) = reac.get_mut(sid) {
+                    *r = to_axes(*a, r);
                 }
             }
             (glob, reac)
@@ -2284,8 +2342,15 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
         }
         let disp: Vec<[f64; 6]> = d2.iter().map(|x| x.map(f64::sqrt)).collect();
-        let glob: Vec<[[f64; 6]; 2]> = f2.iter().map(|x| x.map(|y| y.map(f64::sqrt))).collect();
-        let reactions: Vec<Reaction> = m.supports.iter().filter_map(|sp| r2.get(&sp.id).map(|f| Reaction { support: sp.id, node: sp.node, f: f.map(f64::sqrt) })).filter(|r| r.f.iter().any(|v| *v > 0.0)).collect();
+        // Back from each end's own axes (the checks turn them into those axes again).
+        let glob: Vec<[[f64; 6]; 2]> = f2.iter().enumerate().map(|(i, x)| {
+            let l = parts[i].el.line.length();
+            [0, 1].map(|e| from_axes(parts[i].el.line.at(if e == 0 { 0.0 } else { l }).1, &x[e].map(f64::sqrt)))
+        }).collect();
+        let reactions: Vec<Reaction> = m.supports.iter().filter_map(|sp| r2.get(&sp.id).map(|f| {
+            let v = f.map(f64::sqrt);
+            Reaction { support: sp.id, node: sp.node, f: nozzle_sup.get(&sp.id).map_or(v, |a| from_axes(*a, &v)) }
+        })).filter(|r| r.f.iter().any(|v| *v != 0.0)).collect();
         let spec_id = m.max_id() + 1_000_000;
         cases.push(LoadCase { id: spec_id, name: "OCC SPEC".into(), kind: CaseKind::Occ, recipe: Recipe::Range { a: o1, b: o1 }, states: 0 });
         raw.insert(spec_id, glob);
@@ -2324,10 +2389,12 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
             let resp = |u: &[f64]| -> (Vec<[[f64; 6]; 2]>, Vec<f64>) {
                 let disp: Vec<[f64; 6]> = (0..np).map(|p| std::array::from_fn(|d| u[6 * p + d])).collect();
+                // In each end's own axes, so the amplitudes are of the axial force, torsion and
+                // bending themselves (0.7.26).
                 let glob = g.segs.iter().enumerate().map(|(i, s)| {
                     let pe = parts[i].el.end_force(&disp[s.a], &disp[s.b], 0.0, &[0.0; 6]);
                     let l = parts[i].el.line.length();
-                    [(0.0), l].map(|at| { let (ff, mm, _) = parts[i].el.section(at, &pe, [0.0; 3]); [ff[0], ff[1], ff[2], mm[0], mm[1], mm[2]] })
+                    [(0.0), l].map(|at| { let (ff, mm, t) = parts[i].el.section(at, &pe, [0.0; 3]); to_axes(t, &[ff[0], ff[1], ff[2], mm[0], mm[1], mm[2]]) })
                 }).collect();
                 (glob, dyn_sys.mul(u))
             };
@@ -2335,7 +2402,10 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             let (gi, ki) = resp(&im);
             let amp = |a: f64, b: f64| a.hypot(b);
             let disp: Vec<[f64; 6]> = (0..np).map(|p| std::array::from_fn(|d| amp(re[6 * p + d], im[6 * p + d]))).collect();
-            let glob: Vec<[[f64; 6]; 2]> = gr.iter().zip(&gi).map(|(a, b)| [0, 1].map(|e| std::array::from_fn(|c| amp(a[e][c], b[e][c])))).collect();
+            let glob: Vec<[[f64; 6]; 2]> = gr.iter().zip(&gi).enumerate().map(|(i, (a, b))| {
+                let l = parts[i].el.line.length();
+                [0, 1].map(|e| from_axes(parts[i].el.line.at(if e == 0 { 0.0 } else { l }).1, &std::array::from_fn(|c| amp(a[e][c], b[e][c]))))
+            }).collect();
             // Support loads: K u − F at held unknowns (the load is at a free one), springs and contacts.
             let mut rr: HashMap<u32, [f64; 6]> = HashMap::new();
             let mut ri: HashMap<u32, [f64; 6]> = HashMap::new();
@@ -2363,9 +2433,17 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     }
                 }
             }
+            // A support at a nozzle: its amplitudes in the nozzle's axes (0.7.26).
+            let nz_axis = |sid: u32| m.supports.iter().find(|x| x.id == sid).and_then(|sp| g.node_point.get(&sp.node)).and_then(|pt| nozzle_axes.iter().find(|x| x.1 == *pt)).map(|x| x.2);
             let reactions: Vec<Reaction> = m.supports.iter().filter_map(|sp| {
-                let (a, b) = (rr.get(&sp.id)?, ri.get(&sp.id).copied().unwrap_or([0.0; 6]));
-                Some(Reaction { support: sp.id, node: sp.node, f: std::array::from_fn(|c| amp(a[c], b[c])) })
+                let (mut a, mut b) = (*rr.get(&sp.id)?, ri.get(&sp.id).copied().unwrap_or([0.0; 6]));
+                let ax = nz_axis(sp.id);
+                if let Some(t) = ax {
+                    a = to_axes(t, &a);
+                    b = to_axes(t, &b);
+                }
+                let v: [f64; 6] = std::array::from_fn(|c| amp(a[c], b[c]));
+                Some(Reaction { support: sp.id, node: sp.node, f: ax.map_or(v, |t| from_axes(t, &v)) })
             }).collect();
             let hid = m.max_id() + 1_000_001;
             cases.push(LoadCase { id: hid, name: "HARM".into(), kind: CaseKind::Ope, recipe: Recipe::Range { a: o1, b: o1 }, states: 0 });
@@ -2759,7 +2837,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     if !unchecked.is_empty() {
         warnings.push(format!("The code stresses of {} {} were not checked (the stress summary lists them): their cases are incomplete, not passes.", unchecked.iter().map(|u| u.element).collect::<std::collections::HashSet<_>>().len(), if unchecked.len() == 1 { "element" } else { "elements" }));
     }
-    Ok(Results { unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
+    Ok(Results { range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
 }
 
 /// The reactions' total force and moment about the origin.

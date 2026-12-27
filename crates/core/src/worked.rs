@@ -1318,3 +1318,52 @@ fn a_combination_s_pressure_takes_its_factors_and_a_lost_part_is_said() {
     let kept = d.m.cases.iter().find(|c| c.name == "SUS+WIN mine").unwrap();
     assert!(matches!(&kept.recipe, crate::model::Recipe::Combo { parts, .. } if parts.len() == 1));
 }
+
+#[test]
+fn harmonic_forces_are_taken_in_the_pipe_s_own_axes() {
+    // 0.7.26: a harmonic case's amplitudes were taken component by component in global axes and
+    // then turned into the pipe's axes: for a pipe at 45° pushed along itself (+707 N in X, −707 N
+    // in Z) the axial force came out 0. Slowly (0.001 Hz), its amplitude is the force, 1000 N.
+    let k = std::f64::consts::FRAC_1_SQRT_2;
+    let mut d = table("skew", &[(10, 20, 3.0 * k, 0.0, -3.0 * k)]);
+    no_g(&mut d);
+    sup(&mut d, 10, SupKind::Anchor);
+    let mut s = d.m.settings.clone();
+    s.modes = 4;
+    s.harmonic = Some(crate::model::Harmonic { node: 20, f: [1000.0 * k, 0.0, -1000.0 * k], m: [0.0; 3], freq: 0.001 });
+    d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+    let r = analyze(&d.m).unwrap();
+    let h = case(&r, "HARM");
+    let axial = h.forces[0][0][0].abs();
+    assert!(close(axial, 1000.0, 1e-3), "axial amplitude {axial}");
+    // The anchor's load along the pipe is the same 1000 N in total.
+    let f = h.reactions.iter().find(|x| x.node == 10).unwrap().f;
+    assert!(close((f[0] * f[0] + f[2] * f[2]).sqrt(), 1000.0, 1e-3), "{f:?}");
+}
+
+#[test]
+fn a_span_too_long_for_the_dynamics_is_named() {
+    // 0.7.26: masses are lumped at the points, so a span with no point inside has no bending modes
+    // of its own. 12 m of the steam example's 8" between anchors, with its spectrum (to 50 Hz, so
+    // 33 Hz matters): its own lowest bending is ~3 Hz, so divide it into 4; once divided, no word.
+    let steam = crate::examples::get("steam").unwrap();
+    let build = |n: usize| {
+        let rows: Vec<(u32, u32, f64, f64, f64)> = (0..n).map(|k| (10 * (k as u32 + 1), 10 * (k as u32 + 2), 12.0 / n as f64, 0.0, 0.0)).collect();
+        let mut d = table("span", &rows);
+        let p = steam.pipes[0].clone();
+        d.apply(Op::Set { item: Item::Pipe(crate::model::Pipe { id: d.m.pipes[0].id, ..p }) }).unwrap();
+        sup(&mut d, 10, SupKind::Anchor);
+        sup(&mut d, 10 * (n as u32 + 1), SupKind::Anchor);
+        let mut s = steam.settings.clone();
+        s.wind_q = 0.0;
+        s.wind_profile.clear();
+        s.seis = [0.0; 3];
+        s.harmonic = None;
+        d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+        analyze(&d.m).unwrap()
+    };
+    let one = build(1);
+    assert!(one.warnings.iter().any(|w| w.contains("divide 10–20 (into 4)")), "{:?}", one.warnings);
+    let four = build(4);
+    assert!(!four.warnings.iter().any(|w| w.contains("Insert Node")), "{:?}", four.warnings);
+}

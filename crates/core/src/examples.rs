@@ -631,6 +631,13 @@ fn steam() -> Model {
     nozzle(&mut d, 70, "T-301 inlet", [0.0, 0.0, -1.0], [12000.0, 9000.0, 12000.0, 12000.0]);
     machine(&mut d, "T-301", crate::equip::EquipKind::Turbine, 1.0, [1.0, 0.0, 0.0]);
     meta(&mut d, "Steam line on a pipe rack", "8\"-ST-301", "8\" Sch 40 carbon steel, steam at 250 °C and 15 bar, 75 mm of insulation with aluminium cladding. 24 m along a pipe rack on one-way rests with friction (μ 0.3), with guides (3 mm gaps) at 10 and 30 and a line stop at 20 that holds the line along its axis, then 6 m down and 6 m north (on a rest at 65) to a turbine inlet that grows 2 mm up when hot. The turbine's nozzle fails the turbine criteria (Results › Equipment): the line is too stiff near it, so try a loop or a spring near the turbine. Wind (0.8 kPa from the south) and 0.15 g of static seismic are checked as occasional cases, in both directions, and a response spectrum (OCC SPEC) across and along the rack with about two thirds of it up and down, with the missing-mass correction for the mass the ten modes leave out. Instruments has the thermowell TW-301 at node 40 in 30 m/s of steam.");
+    // 0.7.26: the rack's 6 m spans divided in two for the dynamics (each span's own lowest bending,
+    // about 13 Hz, was below the spectrum's range): the masses are lumped at the points, so a span
+    // needs a point inside it for its own modes. The static results do not change.
+    for (a, b) in [(10, 20), (20, 30), (30, 40), (40, 50), (50, 60)] {
+        let id = d.m.elements.iter().find(|e| e.from == a && e.to == b).expect("span").id;
+        d.apply(Op::Split { id, at: 0.5 }).expect("divide");
+    }
     d.m
 }
 

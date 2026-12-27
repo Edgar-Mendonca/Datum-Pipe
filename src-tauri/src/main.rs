@@ -202,6 +202,14 @@ async fn open(app: AppHandle, st: State<'_, St>, path: Option<String>) -> R<Opti
     leave(&app, &a);
     a.doc = Doc::new(m);
     a.doc.path = Some(path.display().to_string());
+    // 0.7.26: a file mended on opening is not the file on disk: it opens unsaved and without its
+    // name, so a save asks for a new one and the original stays as it was.
+    let mut warnings = warnings;
+    if !warnings.is_empty() {
+        a.doc.path = None;
+        a.doc.mark_unsaved();
+        warnings.push("Save it under a new name: the original file is kept as it was.".into());
+    }
     let mut o = out(&a);
     o.warnings = warnings;
     Ok(Some(o))

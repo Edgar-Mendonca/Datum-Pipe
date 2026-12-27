@@ -966,6 +966,10 @@ impl Model {
             if !(p.corrosion >= 0.0 && p.corrosion < p.wall && (0.0..0.5).contains(&p.mill)) {
                 return Err(format!("{}: the corrosion allowance must be less than the wall, and the mill tolerance under 50 %.", p.name));
             }
+            // 0.7.26: the wall that is left after the mill tolerance must outlast the corrosion.
+            if p.wall * (1.0 - p.mill) <= p.corrosion {
+                return Err(format!("{}: the wall less its mill tolerance ({:.2} mm) must be more than the corrosion allowance ({:.2} mm).", p.name, p.wall * (1.0 - p.mill) * 1e3, p.corrosion * 1e3));
+            }
             for v in [p.ins_t, p.ins_rho, p.clad_t, p.clad_rho, p.fluid_rho] {
                 if !(v >= 0.0 && fin(v)) {
                     return Err(format!("{}: insulation, cladding and contents must be 0 or more.", p.name));
@@ -1111,7 +1115,11 @@ impl Model {
                 return Err(format!("The equipment {} needs nozzles of the model, a factor above 0 and numbers in its criteria.", e.name));
             }
         }
+        let mut nz_seen = HashSet::new();
         for z in &self.nozzles {
+            if !nz_seen.insert(z.node) {
+                return Err(format!("Two nozzles are at node {}: a node has one nozzle.", z.node));
+            }
             if !nodes.contains(&z.node) || z.axis.iter().chain(z.allow.iter()).chain(z.stiff.iter()).chain(z.vessel.iter()).any(|v| !fin(*v)) || z.allow.iter().chain(z.stiff.iter()).any(|v| *v < 0.0) {
                 return Err(format!("The nozzle {} must be on a node of the model, with allowables and stiffnesses of 0 or more.", z.name));
             }
@@ -1374,7 +1382,7 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
     let n0 = m.pipes.len();
     m.pipes.retain(|p| p.od > 0.0 && fin(p.od) && p.wall > 0.0 && p.wall < p.od / 2.0);
     for p in &mut m.pipes {
-        if !(p.corrosion >= 0.0 && p.corrosion < p.wall) {
+        if !(p.corrosion >= 0.0 && p.corrosion < p.wall * (1.0 - p.mill.clamp(0.0, 0.49))) {
             p.corrosion = 0.0;
         }
         if !(0.0..0.5).contains(&p.mill) {
@@ -1567,6 +1575,9 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         _ => true,
     };
     m.supports.retain(|s| nodes.contains(&s.node) && kind_ok(&s.kind));
+    // One nozzle per node (0.7.26: a file could hold two, and each took the node's whole load).
+    let mut nz_nodes = HashSet::new();
+    m.nozzles.retain(|z| nz_nodes.insert(z.node));
     m.nozzles.retain(|z| nodes.contains(&z.node) && z.axis.iter().chain(z.allow.iter()).chain(z.stiff.iter()).chain(z.vessel.iter()).all(|v| fin(*v)) && z.allow.iter().chain(z.stiff.iter()).all(|v| *v >= 0.0));
     let els: HashSet<u32> = m.elements.iter().map(|e| e.id).collect();
     let nf = m.flanges.len();

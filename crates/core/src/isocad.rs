@@ -595,7 +595,7 @@ mod tests {
         assert!(d.prims.iter().all(|p| match p { Prim::Poly { pts, .. } => pts.iter().all(inside), Prim::Circle { c, .. } | Prim::Text { p: c, .. } => inside(c) }));
         // A node number, a dimension, a support tag, a ratio, a load and the title block.
         let texts: Vec<(&str, &str)> = d.prims.iter().filter_map(|p| match p { Prim::Text { s, layer, .. } => Some((s.as_str(), *layer)), _ => None }).collect();
-        assert!(texts.iter().any(|t| t == &("10", "NODE")) && texts.iter().any(|t| t.1 == "DIMENSION" && t.0 == "6000"), "{:?}", texts.iter().filter(|t| t.1 == "DIMENSION" || t.1 == "NODE").collect::<Vec<_>>());
+        assert!(texts.iter().any(|t| t == &("10", "NODE")) && texts.iter().any(|t| t.1 == "DIMENSION" && t.0 == "3000"), "{:?}", texts.iter().filter(|t| t.1 == "DIMENSION" || t.1 == "NODE").collect::<Vec<_>>());
         assert!(texts.iter().any(|t| t.1 == "RATIO") && texts.iter().any(|t| t.1 == "TAG" && t.0.starts_with("F")) && texts.iter().any(|t| t.0 == format!("Isometric, sheet 1 of {sheets}")));
         // Off: no dimensions, node numbers, ratios or loads.
         let bare = drawing(&m, &Opts { dims: false, labels: false, ..Default::default() }, "").unwrap();

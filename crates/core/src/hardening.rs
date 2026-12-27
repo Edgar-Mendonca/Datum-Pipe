@@ -516,4 +516,22 @@ mod honest {
         assert!(r.warnings.iter().any(|w| w.contains("no anchor or support holds the pipe there")), "{:?}", r.warnings);
         assert!(r.warnings.iter().any(|w| w.contains("vacuum")), "{:?}", r.warnings);
     }
+
+    #[test]
+    fn a_wall_used_up_and_two_nozzles_at_a_node_are_refused() {
+        // 0.7.26: a wall whose mill tolerance and corrosion leave nothing was accepted, and a file
+        // could hold two nozzles at one node, each taking the node's whole load.
+        let mut m = crate::examples::get("pump").unwrap();
+        m.pipes[0].corrosion = m.pipes[0].wall * 0.9;
+        assert!(m.check().unwrap_err().contains("mill tolerance"));
+        let mut m = crate::examples::get("pump").unwrap();
+        let mut z = m.nozzles[0].clone();
+        z.id = m.next;
+        m.next += 1;
+        m.nozzles.push(z);
+        assert!(m.check().unwrap_err().contains("Two nozzles are at node"));
+        // A file with two keeps the first.
+        let (back, _) = crate::model::from_json(&crate::model::to_json(&m)).unwrap();
+        assert_eq!(back.nozzles.len(), 1);
+    }
 }

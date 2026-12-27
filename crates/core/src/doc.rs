@@ -72,6 +72,9 @@ pub struct Doc {
     pub m: Model,
     pub path: Option<String>,
     pub dirty: bool,
+    /// What the last edit changed besides itself (0.7.25: a combination that lost a part when the
+    /// load cases were built again), for the window to say.
+    pub notes: Vec<String>,
     undo: Vec<Model>,
     redo: Vec<Model>,
     /// Each state's number, the states' on the undo and redo lists, and the one last saved or
@@ -111,7 +114,7 @@ impl Doc {
         let mut m = self.m.clone();
         let mut created = vec![];
         exec(&mut m, op, &mut created)?;
-        finish(&mut m)?;
+        self.notes = finish(&mut m)?;
         if m == self.m {
             return Ok(created);
         }
@@ -159,7 +162,8 @@ impl Doc {
 
 /// After every edit: lay the nodes out, drop what hangs on vanished nodes, rebuild automatic cases,
 /// and check every rule.
-fn finish(m: &mut Model) -> Result<(), String> {
+fn finish(m: &mut Model) -> Result<Vec<String>, String> {
+    let mut notes = vec![];
     m.layout()?;
     let nodes: HashSet<u32> = m.nodes.iter().map(|n| n.num).collect();
     m.supports.retain(|s| nodes.contains(&s.node));
@@ -191,13 +195,14 @@ fn finish(m: &mut Model) -> Result<(), String> {
     let els: HashSet<u32> = m.elements.iter().map(|e| e.id).collect();
     m.flanges.retain(|f| els.contains(&f.element));
     if m.settings.auto_cases {
-        crate::cases::rebuild(m);
+        notes = crate::cases::rebuild(m);
     }
     // The report keeps only load cases that are still there.
     let cs: HashSet<u32> = m.cases.iter().map(|c| c.id).collect();
     m.report.cases.retain(|id| cs.contains(id));
     m.next = m.next.max(m.max_id() + 1);
-    m.check()
+    m.check()?;
+    Ok(notes)
 }
 
 /// Renames nodes everywhere something sits on one (0.7.20: Renumber and a rename in the table moved

@@ -218,9 +218,18 @@ impl Elem {
 
     /// The resultant at s from a uniform load q (N/m) on the part of the element beyond s:
     /// force q (L − s), moment ∫ (p(s') − p(s)) × q ds'.
-    fn load_beyond(&self, s: f64, q: V) -> [f64; 6] {
+    fn load_beyond(&self, s: f64, q: V, dq: V) -> [f64; 6] {
         let l = self.line.length();
-        let (ps, _) = self.line.at(s);
+        let (ps, t) = self.line.at(s);
+        // 0.7.25: on a straight pipe the load may change linearly along it, q + dq τ/L (a wind
+        // pressure that rises with height); on an arc it is taken as its average.
+        if let (Line::Straight { .. }, true) = (&self.line, dq != [0.0; 3]) {
+            let f = add(scale(q, l - s), scale(dq, (l * l - s * s) / (2.0 * l)));
+            let lever = add(scale(q, (l - s).powi(2) / 2.0), scale(dq, (l.powi(3) / 3.0 - s * l * l / 2.0 + s.powi(3) / 6.0) / l));
+            let m = cross(t, lever);
+            return [f[0], f[1], f[2], m[0], m[1], m[2]];
+        }
+        let q = add(q, scale(dq, 0.5));
         let arm = sub(self.line.pint(s, l), scale(ps, l - s));
         let m = cross(arm, q);
         let f = scale(q, l - s);
@@ -228,21 +237,21 @@ impl Elem {
     }
 
     /// The end's movement with the start held, from a uniform load q.
-    fn delta_q(&self, q: V, p: &Props) -> [f64; 6] {
+    fn delta_q(&self, q: V, dq: V, p: &Props) -> [f64; 6] {
         let l = self.line.length();
         let pe = self.line.end();
         let mut d = [0.0; 6];
         if let Some(jt) = p.joint {
             let (ps, t) = self.line.at(jt.at * l);
             let b = shift(sub(pe, ps));
-            d = mv6(&t6(&b), &jt.comply(t, &self.load_beyond(jt.at * l, q)));
+            d = mv6(&t6(&b), &jt.comply(t, &self.load_beyond(jt.at * l, q, dq)));
         }
         for k in 0..self.subs {
             for (x, w) in GAUSS4 {
                 let s = (k as f64 + x) / self.subs as f64 * l;
                 let (ps, t) = self.line.at(s);
                 let b = shift(sub(pe, ps));
-                let c = comply(p, s / l, t, &self.load_beyond(s, q));
+                let c = comply(p, s / l, t, &self.load_beyond(s, q, dq));
                 let bt = mv6(&t6(&b), &c);
                 for i in 0..6 {
                     d[i] += bt[i] * w * l / self.subs as f64;
@@ -256,9 +265,14 @@ impl Elem {
     /// loads they put on the nodes: (at start, at end). Also returns the end's fixed reaction, which
     /// the end forces add back.
     pub fn loads(&self, q: V, strain: f64, p: &Props) -> ([f64; 6], [f64; 6], [f64; 6]) {
+        self.loads_varying(q, [0.0; 3], strain, p)
+    }
+
+    /// The same for a load that changes linearly along a straight pipe, q + dq τ/L (0.7.25).
+    pub fn loads_varying(&self, q: V, dq: V, strain: f64, p: &Props) -> ([f64; 6], [f64; 6], [f64; 6]) {
         let mut dfix = [0.0; 6];
-        if q != [0.0; 3] {
-            dfix = self.delta_q(q, p);
+        if q != [0.0; 3] || dq != [0.0; 3] {
+            dfix = self.delta_q(q, dq, p);
         }
         let chord = sub(self.line.end(), self.line.start());
         let dt = scale(chord, strain);
@@ -268,10 +282,9 @@ impl Elem {
         // The reaction at the end that keeps it from moving: −K δ.
         let rb = mv6(&self.k, &dfix).map(|v| -v);
         // The start's reaction by equilibrium of the whole element.
-        let l = self.line.length();
-        let tot = scale(q, l);
-        let ps = self.line.start();
-        let mq = cross(sub(self.line.pint(0.0, l), scale(ps, l)), q);
+        // The whole load and its moment about the start.
+        let whole = self.load_beyond(0.0, q, dq);
+        let (tot, mq) = ([whole[0], whole[1], whole[2]], [whole[3], whole[4], whole[5]]);
         let rbs = mv6(&self.ht, &rb);
         let ra = [-(tot[0] + rbs[0]), -(tot[1] + rbs[1]), -(tot[2] + rbs[2]), -(mq[0] + rbs[3]), -(mq[1] + rbs[4]), -(mq[2] + rbs[5])];
         (ra.map(|v| -v), rb.map(|v| -v), rb)
@@ -301,9 +314,14 @@ impl Elem {
     /// The internal resultant at arc length s: the force and moment (about the section) that the
     /// part towards the start exerts on the part towards the end.
     pub fn section(&self, s: f64, end_force: &[f64; 6], q: V) -> ([f64; 3], [f64; 3], V) {
+        self.section_varying(s, end_force, q, [0.0; 3])
+    }
+
+    /// The same with a load that changes linearly along a straight pipe (0.7.25).
+    pub fn section_varying(&self, s: f64, end_force: &[f64; 6], q: V, dq: V) -> ([f64; 3], [f64; 3], V) {
         let (ps, t) = self.line.at(s);
         let pe = self.line.end();
-        let lb = self.load_beyond(s, q);
+        let lb = self.load_beyond(s, q, dq);
         let f = [end_force[0] + lb[0], end_force[1] + lb[1], end_force[2] + lb[2]];
         let r = sub(pe, ps);
         let rf = cross(r, [end_force[0], end_force[1], end_force[2]]);

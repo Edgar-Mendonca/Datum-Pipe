@@ -1146,3 +1146,175 @@ fn a_geometry_error_with_hangers_is_not_called_a_hanger_error() {
     let err = analyze(&d.m).unwrap_err();
     assert!(err.contains("bends need") && !err.contains("hangers"), "{err}");
 }
+
+#[test]
+fn a_span_s_own_peak_is_checked_inside_one_element() {
+    // 0.7.25: stresses were found at element ends only, so a simply supported span of one element
+    // under a uniform load showed 0 at its pinned ends and nothing at mid-span. 15 m of 6" Sch 40
+    // (no corrosion, no weight), 1000 N/m: M = w L² / 8 = 28 125 N·m at mid-span, σ = M / Z.
+    let span = |n: usize| {
+        let rows: Vec<(u32, u32, f64, f64, f64)> = (0..n).map(|k| (10 * (k as u32 + 1), 10 * (k as u32 + 2), 15.0 / n as f64, 0.0, 0.0)).collect();
+        let mut d = table("span", &rows);
+        no_g(&mut d);
+        let last = 10 * (n as u32 + 1);
+        for dir in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+            sup(&mut d, 10, SupKind::Restraint { dir });
+        }
+        for dir in [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+            sup(&mut d, last, SupKind::Restraint { dir });
+        }
+        sup(&mut d, 10, SupKind::Rotspring { dir: [1.0, 0.0, 0.0], k: 1e6 });
+        let mut p = d.m.pipes[0].clone();
+        p.corrosion = 0.0;
+        d.apply(Op::Set { item: Item::Pipe(p) }).unwrap();
+        for e in d.m.elements.clone() {
+            d.apply(Op::Set { item: Item::Element(crate::model::Element { extra: 1000.0, ..e }) }).unwrap();
+        }
+        let r = analyze(&d.m).unwrap();
+        let sus = case(&r, "SUS");
+        let top = sus.stresses.iter().cloned().max_by(|a, b| a.stress.total_cmp(&b.stress)).unwrap();
+        (top, d.m.pipes[0].clone())
+    };
+    let (one, pipe) = span(1);
+    let z = crate::code::z(pipe.od, pipe.wall);
+    let want = 1000.0 * 15.0f64.powi(2) / 8.0 / z;
+    assert!(close(one.stress, want, 1e-6), "one element: {} vs {want}", one.stress);
+    // Reported inside the element, at mid-span.
+    assert_eq!(one.end, 2);
+    assert!(close(one.at, 7.5, 1e-12), "{}", one.at);
+    // The same with the span cut in ten (the peak then falls on a node).
+    let (ten, _) = span(10);
+    assert!(close(ten.stress, want, 1e-6), "ten elements: {} vs {want}", ten.stress);
+}
+
+#[test]
+fn every_pair_of_operating_cases_and_the_hottest_allowable() {
+    // 0.7.25: with four operating cases only the hottest and the coldest range was made; an anchor
+    // that moves 0, +20, −20 and 0 mm in cases 1–4 (temperatures rising) has its largest range
+    // between cases 2 and 3.
+    let mut d = table("pairs", &[(10, 20, 4.0, 0.0, 0.0), (20, 30, 0.0, 0.0, 3.0)]);
+    sup(&mut d, 10, SupKind::Anchor);
+    sup(&mut d, 30, SupKind::Anchor);
+    let mut c = d.m.conds[0].clone();
+    for (i, t) in [60.0, 80.0, 100.0, 120.0].iter().enumerate() {
+        c.t[i] = K0 + t;
+    }
+    d.apply(Op::Set { item: Item::Cond(c) }).unwrap();
+    let mut a = d.m.supports.iter().find(|s| s.node == 30).unwrap().clone();
+    a.disp[1][0] = 0.020;
+    a.disp[2][0] = -0.020;
+    d.apply(Op::Set { item: Item::Support(a) }).unwrap();
+    let r = analyze(&d.m).unwrap();
+    let worst = |n: &str| case(&r, n).stresses.iter().map(|s| s.stress).fold(0.0, f64::max);
+    let pairs: Vec<&str> = r.cases.iter().filter(|c| c.name.contains('–')).map(|c| c.name.as_str()).collect();
+    assert_eq!(pairs.len(), 6, "{pairs:?}");
+    let all_exp = r.cases.iter().filter(|c| c.kind == crate::model::CaseKind::Exp).map(|c| worst(&c.name)).fold(0.0, f64::max);
+    assert!(close(worst("EXP2–3"), all_exp, 1e-12) && worst("EXP2–3") > 1.5 * worst("EXP1–4"), "{} {} {}", worst("EXP2–3"), worst("EXP1–4"), all_exp);
+
+    // At one pressure, the sustained check takes Sh at the hottest operating case, whichever is case 1.
+    let sus_allow = |t1: f64, t2: f64| {
+        let mut m = crate::examples::get("zbend").unwrap();
+        m.conds[0].t = crate::model::nine(&[K0 + t1, K0 + t2], K0 + 21.0);
+        m.conds[0].p = crate::model::nine(&[10e5, 10e5], 0.0);
+        crate::cases::rebuild(&mut m);
+        let r = analyze(&m).unwrap();
+        (case(&r, "SUS").stresses[0].allow, crate::library::interp(&m.materials[0].allow, K0 + 350.0))
+    };
+    let (a, want) = sus_allow(100.0, 350.0);
+    let (b, _) = sus_allow(350.0, 100.0);
+    assert!(close(a, want, 1e-12) && close(b, want, 1e-12), "{a} {b} {want}");
+}
+
+#[test]
+fn pressure_growth_follows_the_case_s_pressure() {
+    // 0.7.25: pressure elongation was added to the thermal strain of the same case number, so a
+    // custom case with T1 and P2 took P1's growth and a pressure-only case none. 10 m of 6" Sch 40
+    // between anchors, P1 = 10 MPa, P2 = 0, no weight, room temperature: the blocked force is
+    // E A ε_p. A sustained case never takes it (primary stress only).
+    let mut d = table("pressure", &[(10, 20, 10.0, 0.0, 0.0)]);
+    no_g(&mut d);
+    sup(&mut d, 10, SupKind::Anchor);
+    sup(&mut d, 20, SupKind::Anchor);
+    let mut s = d.m.settings.clone();
+    s.pressure_elongation = true;
+    d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+    let mut c = d.m.conds[0].clone();
+    c.t = crate::model::nine(&[K0 + 21.0, K0 + 21.0], K0 + 21.0);
+    c.p = crate::model::nine(&[10e6, 0.0], 0.0);
+    d.apply(Op::Set { item: Item::Cond(c) }).unwrap();
+    let mut cases = d.m.cases.clone();
+    let sum = |name: &str, t: u8, p: u8| crate::model::LoadCase { id: 0, name: name.into(), kind: crate::model::CaseKind::Ope, recipe: crate::model::Recipe::Sum { w: false, water: false, t, d: 0, p, wind: false, seis: false, relief: false, neg: false, cs: false }, states: 0 };
+    cases.extend([sum("P1 only", 0, 1), sum("T1 P2", 1, 2), sum("T2 P1", 2, 1)]);
+    d.apply(Op::SetCases { cases }).unwrap();
+    let r = analyze(&d.m).unwrap();
+    let (pipe, mat) = (&d.m.pipes[0], &d.m.materials[0]);
+    let e = crate::library::interp(&mat.e, d.m.settings.ambient);
+    let a = std::f64::consts::PI / 4.0 * (pipe.od.powi(2) - (pipe.od - 2.0 * pipe.wall).powi(2));
+    let want = e * a * crate::code::pressure_strain(10e6, pipe.od, pipe.wall, e, mat.nu);
+    let fx = |n: &str| case(&r, n).reactions.iter().find(|x| x.node == 10).unwrap().f[0].abs();
+    assert!(close(fx("OPE1"), want, 1e-9), "{} {want}", fx("OPE1"));
+    assert!(close(fx("P1 only"), want, 1e-9) && close(fx("T2 P1"), want, 1e-9), "{} {}", fx("P1 only"), fx("T2 P1"));
+    assert!(fx("T1 P2") < 1e-6 * want, "{}", fx("T1 P2"));
+    assert!(fx("SUS") < 1e-6 * want, "{}", fx("SUS"));
+}
+
+#[test]
+fn two_supports_asking_for_different_movements_are_refused() {
+    // 0.7.25: two restraints along Y at one node, imposing +5 and −5 mm in case 1: the last in the
+    // table won, and both reported the same load. Now refused, in either order; the same movement
+    // twice is still fine.
+    for order in [[0.005, -0.005], [-0.005, 0.005]] {
+        let mut d = table("two", &[(10, 20, 3.0, 0.0, 0.0)]);
+        sup(&mut d, 10, SupKind::Anchor);
+        for v in order {
+            let mut s = Support { node: 20, kind: SupKind::Restraint { dir: [0.0, 1.0, 0.0] }, ..Default::default() };
+            s.disp[0][1] = v;
+            d.apply(Op::Add { item: Item::Support(s), after: None }).unwrap();
+        }
+        let e = analyze(&d.m).unwrap_err();
+        assert!(e.contains("Two supports at node 20") && e.contains("different imposed movements"), "{e}");
+    }
+    let mut d = table("same", &[(10, 20, 3.0, 0.0, 0.0)]);
+    sup(&mut d, 10, SupKind::Anchor);
+    for _ in 0..2 {
+        let mut s = Support { node: 20, kind: SupKind::Restraint { dir: [0.0, 1.0, 0.0] }, ..Default::default() };
+        s.disp[0][1] = 0.005;
+        d.apply(Op::Add { item: Item::Support(s), after: None }).unwrap();
+    }
+    assert!(analyze(&d.m).is_ok());
+}
+
+#[test]
+fn a_combination_s_pressure_takes_its_factors_and_a_lost_part_is_said() {
+    // 0.7.25: a combination took the highest pressure of its cases whatever the factors, so
+    // 0.5 × SUS was checked with the whole pressure. Weight off, so its stress is the pressure's.
+    let mut m = crate::examples::get("zbend").unwrap();
+    m.settings.g = 0.0;
+    m.conds[0].p[0] = 20e5;
+    crate::cases::rebuild(&mut m);
+    let sus = m.cases.iter().find(|c| c.name == "SUS").unwrap().id;
+    let mut d = Doc::new(m);
+    let mut cases = d.m.cases.clone();
+    for (name, f) in [("HALF", 0.5), ("WHOLE", 1.0)] {
+        cases.push(crate::model::LoadCase { id: 0, name: name.into(), kind: crate::model::CaseKind::Sus, recipe: crate::model::Recipe::Combo { rule: crate::model::ComboRule::Algebraic, parts: vec![crate::model::ComboPart { case: sus, factor: f }] }, states: 0 });
+    }
+    d.apply(Op::SetCases { cases }).unwrap();
+    let r = analyze(&d.m).unwrap();
+    let s = |n: &str| case(&r, n).stresses[0].stress;
+    assert!(close(s("WHOLE"), s("SUS"), 1e-12) && close(s("HALF"), 0.5 * s("SUS"), 1e-12), "{} {} {}", s("HALF"), s("WHOLE"), s("SUS"));
+
+    // A combination of SUS and OCC WIN loses OCC WIN when the wind is taken off: it keeps SUS, and
+    // the edit says so.
+    let mut d = Doc::new(crate::examples::get("steam").unwrap());
+    let (sus, win) = (d.m.cases.iter().find(|c| c.name == "SUS").unwrap().id, d.m.cases.iter().find(|c| c.name == "OCC WIN").unwrap().id);
+    let mut cases = d.m.cases.clone();
+    cases.push(crate::model::LoadCase { id: 0, name: "SUS+WIN mine".into(), kind: crate::model::CaseKind::Occ, recipe: crate::model::Recipe::Combo { rule: crate::model::ComboRule::Scalar, parts: vec![crate::model::ComboPart { case: sus, factor: 1.0 }, crate::model::ComboPart { case: win, factor: 1.0 }] }, states: 0 });
+    d.apply(Op::SetCases { cases }).unwrap();
+    let mut st = d.m.settings.clone();
+    st.wind_q = 0.0;
+    st.wind_profile.clear();
+    d.apply(Op::SetSettings { s: st, units: d.m.units.clone() }).unwrap();
+    assert!(d.notes.iter().any(|n| n.contains("SUS+WIN mine") && n.contains("OCC WIN")), "{:?}", d.notes);
+    let kept = d.m.cases.iter().find(|c| c.name == "SUS+WIN mine").unwrap();
+    assert!(matches!(&kept.recipe, crate::model::Recipe::Combo { parts, .. } if parts.len() == 1));
+}

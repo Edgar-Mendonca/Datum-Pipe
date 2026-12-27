@@ -1,11 +1,11 @@
 //! The load cases: built automatically from the model (and editable), and what each one is made of.
 //!
-//! - SUS: weight and pressure (W + P1), checked against the hot allowable.
+//! - SUS: weight and pressure (W + P1), checked against Sh at the hottest operating case at that
+//!   pressure (0.7.25); SUSn for each other pressure.
 //! - OPE1–9: weight, temperature, pressure and imposed displacements of each operating case used.
 //! - EXP1–9: the range between each operating case and the installed state (OPE − SUS), checked
-//!   against the allowable stress range; with two or three operating cases, also the range between
-//!   each pair; with four or more (0.7.10), the range between the hottest and the coldest of them
-//!   (the pairs would be up to 36 ranges).
+//!   against the allowable stress range; and the range between every pair of operating cases
+//!   (0.7.25; up to 36).
 //! - With a cold spring: COLD (W + P1 with the cold spring pulled in, the installed state's loads);
 //!   the operating, occasional and hydrotest cases have it too, SUS does not, and EXP is OPE − COLD.
 //! - HYD: weight full of water and the hydrotest pressure, when the settings ask for it.
@@ -71,25 +71,14 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
             push(&mut out, format!("EXP{}", i + 1), CaseKind::Exp, Recipe::Range { a: ope[i], b: base });
         }
     }
-    let n_used = u.iter().filter(|x| **x).count();
-    if n_used <= 3 {
-        for i in 0..N_OPE {
-            for j in i + 1..N_OPE {
-                if u[i] && u[j] {
-                    push(&mut out, format!("EXP{}–{}", i + 1, j + 1), CaseKind::Exp, Recipe::Range { a: ope[i], b: ope[j] });
-                }
+    // The range between every pair of operating cases (0.7.25: with four or more only the hottest
+    // and the coldest were taken, but with imposed movements, several lines or one-way supports the
+    // largest range can lie between two others; each range is a subtraction, up to 36 of them).
+    for i in 0..N_OPE {
+        for j in i + 1..N_OPE {
+            if u[i] && u[j] {
+                push(&mut out, format!("EXP{}–{}", i + 1, j + 1), CaseKind::Exp, Recipe::Range { a: ope[i], b: ope[j] });
             }
-        }
-    } else {
-        // The range between the hottest and the coldest operating case (by the highest metal
-        // temperature of any line in each), the largest of the ranges between them.
-        let hot = |i: usize| m.conds.iter().map(|c| c.t[i]).fold(f64::NEG_INFINITY, f64::max);
-        let cases: Vec<usize> = (0..N_OPE).filter(|&i| u[i]).collect();
-        let hi = *cases.iter().max_by(|&&a, &&b| hot(a).total_cmp(&hot(b))).unwrap_or(&0);
-        let lo = *cases.iter().min_by(|&&a, &&b| hot(a).total_cmp(&hot(b))).unwrap_or(&0);
-        if hi != lo {
-            let (a, b) = (hi.min(lo), hi.max(lo));
-            push(&mut out, format!("EXP{}–{}", a + 1, b + 1), CaseKind::Exp, Recipe::Range { a: ope[hi], b: ope[lo] });
         }
     }
     // Occasional loads act with operating case 1: the case with them, and the range they add.
@@ -113,7 +102,10 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
 
 /// Replaces the model's load cases with the recommended ones, keeping the ids of cases with the
 /// same name so results and selections stay put.
-pub fn rebuild(m: &mut Model) {
+/// Returns what changed in your combinations (0.7.25: a part whose case is no longer made was
+/// dropped without a word).
+pub fn rebuild(m: &mut Model) -> Vec<String> {
+    let mut notes = vec![];
     let mut new = recommend(m);
     let old: std::collections::HashMap<String, u32> = m.cases.iter().map(|c| (c.name.clone(), c.id)).collect();
     let mut map = std::collections::HashMap::new();
@@ -146,12 +138,24 @@ pub fn rebuild(m: &mut Model) {
     let mut kept: Vec<LoadCase> = vec![];
     for c in m.cases.iter().filter(|c| matches!(c.recipe, Recipe::Combo { .. })) {
         let Recipe::Combo { rule, parts } = &c.recipe else { continue };
+        let mut lost = vec![];
         let parts: Vec<_> = parts.iter().filter_map(|p| {
             let name = old_names.get(&p.case)?;
-            by_name.get(name).copied().or_else(|| kept.iter().find(|k| &k.name == name).map(|k| k.id)).map(|case| crate::model::ComboPart { case, factor: p.factor })
+            let found = by_name.get(name).copied().or_else(|| kept.iter().find(|k| &k.name == name).map(|k| k.id)).map(|case| crate::model::ComboPart { case, factor: p.factor });
+            if found.is_none() {
+                lost.push(name.clone());
+            }
+            found
         }).collect();
-        if parts.is_empty() || by_name.contains_key(&c.name) {
+        if by_name.contains_key(&c.name) {
             continue;
+        }
+        if parts.is_empty() {
+            notes.push(format!("The combination {} was removed: none of its cases ({}) is made any more.", c.name, lost.join(", ")));
+            continue;
+        }
+        if !lost.is_empty() {
+            notes.push(format!("The combination {} lost {} (no longer made): it now combines the rest. Check it in Load Cases.", c.name, lost.join(", ")));
         }
         let id = if taken.contains(&c.id) || new.iter().any(|x| x.id == c.id) {
             next += 1;
@@ -164,6 +168,7 @@ pub fn rebuild(m: &mut Model) {
     new.extend(kept);
     m.cases = new;
     m.next = next.max(m.max_id() + 1);
+    notes
 }
 
 #[cfg(test)]

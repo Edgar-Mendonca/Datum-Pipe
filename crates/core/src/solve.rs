@@ -96,6 +96,9 @@ pub struct Stress {
     pub pass: bool,
     pub ii: f64,
     pub io: f64,
+    /// 0.7.25: where along the segment (m from its start): 0 or its length at an end (`end` 0 or 1);
+    /// inside a straight pipe (`end` 2), the point whose stress is the highest and above both ends'.
+    pub at: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -403,6 +406,8 @@ struct Part {
     w_water: f64,
     /// Thermal strain in cases 1–9.
     strain: [f64; N_OPE],
+    /// Pressure elongation's strain at pressures 1–9 (0 when not chosen).
+    pstrain: [f64; N_OPE],
     /// The cold spring's strain (negative: the pipe is made short), in the cases that pull it in.
     cs: f64,
     e_cold: f64,
@@ -736,6 +741,26 @@ const FAST_ITER: u32 = 40;
 
 /// The most solves of one case while one-way and gapped supports and friction settle.
 const MAX_ITER: u32 = 200;
+
+/// The pressure a case puts on a segment whose pressures in cases 1–9 (and the hydrotest) are `pp`:
+/// a sum case's own, a range's none (it cancels), a combination's its parts' with their factors by
+/// its rule (0.7.25).
+fn combo_pressure(m: &Model, c: &LoadCase, pp: &[f64; N_OPE + 1], depth: u32) -> f64 {
+    if depth > 32 {
+        return 0.0;
+    }
+    match &c.recipe {
+        Recipe::Sum { p, .. } if (1..=HYDRO_P).contains(p) => pp[*p as usize - 1],
+        Recipe::Sum { .. } | Recipe::Range { .. } => 0.0,
+        Recipe::Combo { rule, parts } => {
+            let v: Vec<f64> = parts.iter().filter_map(|x| m.cases.iter().find(|y| y.id == x.case).map(|y| x.factor * combo_pressure(m, y, pp, depth + 1))).collect();
+            if v.is_empty() { 0.0 } else { rule.apply(&v) }
+        }
+    }
+}
+
+/// The fixed points inside a straight pipe where its forces are found (0.7.25): every eighth.
+const NI: usize = 7;
 
 /// The light stiffness an open support keeps when nothing else holds the piping in its direction
 /// (1 N/mm): only used when the case could not be solved without it.
@@ -1315,14 +1340,12 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         }
         w += s.extra;
         ww += s.extra;
-        let mut strain3: [f64; N_OPE] = std::array::from_fn(|i| strain(&mat.alpha, cond.t[i], amb));
-        // Pressure elongation of straight pipe (not bends, rigid parts or reducers), when chosen.
+        let strain3: [f64; N_OPE] = std::array::from_fn(|i| strain(&mat.alpha, cond.t[i], amb));
+        // Pressure elongation of straight pipe (not bends, rigid parts or reducers), when chosen. It
+        // follows a case's pressure, not its temperature (0.7.25: it was added to the thermal strain,
+        // so a case with T1 and P2 took P1's growth, and a pressure-only case none).
         let is_reducer = s.pipe_b != s.pipe;
-        if m.settings.pressure_elongation && matches!(s.shape, Shape::Straight) && !rigid && !is_reducer && !s.jacket {
-            for i in 0..N_OPE {
-                strain3[i] += code::pressure_strain(cond.p[i], pipe.od, pipe.wall, e_cold, mat.nu);
-            }
-        }
+        let pstrain: [f64; N_OPE] = std::array::from_fn(|i| if m.settings.pressure_elongation && matches!(s.shape, Shape::Straight) && !rigid && !is_reducer && !s.jacket { code::pressure_strain(cond.p[i], pipe.od, pipe.wall, e_cold, mat.nu) } else { 0.0 });
         let _ = si;
         // The cold spring is pulled in over the element's straight pipe as it is drawn: next to a bend
         // that is shorter than node to node (0.7.19: it was spread over the whole length, so the pull-in
@@ -1331,7 +1354,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             let run: f64 = g.segs.iter().filter(|x| x.element == e.id && matches!(x.shape, Shape::Straight)).map(|x| norm(sub(g.points[x.b].p, g.points[x.a].p))).sum();
             -e.cold / run.max(1e-9)
         });
-        parts.push(Part { el, sec: (secf(0.0), secf(1.0)), w, w_water: ww, strain: strain3, cs, e_cold, mat: mat.id, corrosion: [pipe.corrosion, m.pipe(s.pipe_b).map_or(pipe.corrosion, |q| q.corrosion)], p: std::array::from_fn(|i| if i < N_OPE { cond.p[i] } else { cond.hydro }), t: cond.t, sif, plane, ze: [None; 2], over, joint, mass_len, core_od });
+        parts.push(Part { el, sec: (secf(0.0), secf(1.0)), w, w_water: ww, strain: strain3, pstrain, cs, e_cold, mat: mat.id, corrosion: [pipe.corrosion, m.pipe(s.pipe_b).map_or(pipe.corrosion, |q| q.corrosion)], p: std::array::from_fn(|i| if i < N_OPE { cond.p[i] } else { cond.hydro }), t: cond.t, sif, plane, ze: [None; 2], over, joint, mass_len, core_od });
     }
     // Tees: their SIF at every segment end on the tee's point.
     for t in &g.tees {
@@ -1421,8 +1444,16 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     if owners.len() > 1 && !shared.contains(&sp.node) {
                         shared.push(sp.node);
                     }
+                    // 0.7.25: two rigid supports holding one direction must not ask for different
+                    // movements there (the last one in the table won, silently).
+                    let first = owners.len() == 1;
                     for c in 0..N_OPE {
-                        prescribed[c][dof] = u0[c] * dir[ax];
+                        let want = u0[c] * dir[ax];
+                        if !first && (prescribed[c][dof] - want).abs() > 1e-9 {
+                            let what = if rot { "rotation" } else { "movement" };
+                            return Err(format!("Two supports at node {} hold the same direction ({}) but ask for different imposed {what}s in operating case {}: {:.3} and {:.3} {}. Give them the same, or keep one.", sp.node, ["X", "Y", "Z"][ax], c + 1, prescribed[c][dof] * if rot { 180.0 / std::f64::consts::PI } else { 1000.0 }, want * if rot { 180.0 / std::f64::consts::PI } else { 1000.0 }, if rot { "°" } else { "mm" }));
+                        }
+                        prescribed[c][dof] = want;
                     }
                 }
                 _ => {
@@ -1464,24 +1495,46 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     let mut q_occ: [Vec<V>; 2] = [vec![[0.0; 3]; parts.len()], vec![[0.0; 3]; parts.len()]];
     let mut occ_rhs = [vec![0.0; n], vec![0.0; n]];
     let mut rb_occ: [Vec<[f64; 6]>; 2] = [vec![[0.0; 6]; parts.len()], vec![[0.0; 6]; parts.len()]];
+    // The wind's change along each straight segment (end minus start): 0 for seismic and on arcs.
+    let mut dq_wind: Vec<V> = vec![[0.0; 3]; parts.len()];
     for (i, s) in g.segs.iter().enumerate() {
         let chord = unit(sub(parts[i].el.line.end(), parts[i].el.line.start()));
         let dia = m.pipe(s.pipe).map_or(0.0, |p| p.od + 2.0 * (p.ins_t + p.clad_t));
-        // The design pressure averaged along the segment (it changes with elevation with a profile).
-        let qw = (0..9).map(|k| m.settings.wind_at(parts[i].el.line.at(parts[i].el.line.length() * (k as f64 + 0.5) / 9.0).0[1])).sum::<f64>() / 9.0;
+        // The design pressure along the segment (it changes with elevation with a profile): on a
+        // straight segment as a load that changes linearly from end to end, with the profile's own
+        // total and moment about the start (0.7.25: it was averaged into a uniform load, so a tall
+        // vertical pipe's base moment came out a quarter low); on an arc its average.
+        let len = parts[i].el.line.length();
+        // Simpson's rule over 64 intervals: exact for a profile that is straight over the segment.
+        let nsamp = 64;
+        let (mut i0, mut i1) = (0.0, 0.0);
+        for k in 0..=nsamp {
+            let tau = len * k as f64 / nsamp as f64;
+            let w = m.settings.wind_at(parts[i].el.line.at(tau).0[1]);
+            let c = if k == 0 || k == nsamp { 1.0 } else if k % 2 == 1 { 4.0 } else { 2.0 };
+            let h = len / nsamp as f64 / 3.0;
+            i0 += c * h * w;
+            i1 += c * h * w * tau;
+        }
+        let straight = matches!(s.shape, Shape::Straight) && len > 0.0;
+        let (w0, w1) = if straight { let w1 = 6.0 * i1 / (len * len) - 2.0 * i0 / len; (2.0 * i0 / len - w1, w1) } else { (i0 / len.max(1e-12), i0 / len.max(1e-12)) };
+        let qw = w0;
         // Buried pipe has no wind, nor has the core of jacketed pipe (its jacket takes it).
         let buried = m.elements.iter().any(|e| e.id == s.element && (e.soil != 0 || (e.jacket != 0 && !s.jacket)));
-        q_occ[0][i] = if buried { [0.0; 3] } else { scale(sub(wd, scale(chord, dot(wd, chord))), qw * m.settings.wind_cd * dia) };
+        let across = sub(wd, scale(chord, dot(wd, chord)));
+        q_occ[0][i] = if buried { [0.0; 3] } else { scale(across, qw * m.settings.wind_cd * dia) };
+        dq_wind[i] = if buried { [0.0; 3] } else { scale(across, (w1 - w0) * m.settings.wind_cd * dia) };
         q_occ[1][i] = scale(m.settings.seis, parts[i].w);
         let (pa, pb, k, rigid) = props_of(i);
         let secf = |x: f64| sec_at(m, pa, pb, x);
         let mat = m.material(s.material).unwrap();
         let pr = Props { sec: &secf, e: parts[i].e_cold, g: parts[i].e_cold / (2.0 * (1.0 + mat.nu)), k: if matches!(s.shape, Shape::Arc { .. }) { k } else { 1.0 }, rigid, over: over_of(i), joint: parts[i].joint };
         for o in 0..2 {
-            if norm(q_occ[o][i]) == 0.0 {
+            let dq = if o == 0 { dq_wind[i] } else { [0.0; 3] };
+            if norm(q_occ[o][i]) == 0.0 && norm(dq) == 0.0 {
                 continue;
             }
-            let (la, lb, rb) = parts[i].el.loads(q_occ[o][i], 0.0, &pr);
+            let (la, lb, rb) = parts[i].el.loads_varying(q_occ[o][i], dq, 0.0, &pr);
             for d in 0..6 {
                 occ_rhs[o][6 * s.a + d] += la[d];
                 occ_rhs[o][6 * s.b + d] += lb[d];
@@ -1551,23 +1604,28 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         }
     }
     let mut t_rhs = vec![vec![0.0; n]; N_OPE];
+    let mut p_rhs = vec![vec![0.0; n]; N_OPE];
     for (i, s) in g.segs.iter().enumerate() {
         for c in 0..N_OPE {
-            let st = parts[i].strain[c];
-            if st == 0.0 {
-                continue;
-            }
-            // K [0; δ] with δ the free elongation: start −Hᵀ K δ, end K δ.
-            let chord = sub(parts[i].el.line.end(), parts[i].el.line.start());
-            let d = [chord[0] * st, chord[1] * st, chord[2] * st, 0.0, 0.0, 0.0];
-            let kd = mv6(&parts[i].el.k, &d);
-            let hkd = mv6(&parts[i].el.ht, &kd);
-            for k in 0..6 {
-                t_rhs[c][6 * s.a + k] -= hkd[k];
-                t_rhs[c][6 * s.b + k] += kd[k];
+            for (st, out) in [(parts[i].strain[c], &mut t_rhs[c]), (parts[i].pstrain[c], &mut p_rhs[c])] {
+                if st == 0.0 {
+                    continue;
+                }
+                // K [0; δ] with δ the free elongation: start −Hᵀ K δ, end K δ.
+                let chord = sub(parts[i].el.line.end(), parts[i].el.line.start());
+                let d = [chord[0] * st, chord[1] * st, chord[2] * st, 0.0, 0.0, 0.0];
+                let kd = mv6(&parts[i].el.k, &d);
+                let hkd = mv6(&parts[i].el.ht, &kd);
+                for k in 0..6 {
+                    out[6 * s.a + k] -= hkd[k];
+                    out[6 * s.b + k] += kd[k];
+                }
             }
         }
     }
+    // The pressure elongation acts in the operating cases (a displacement load, like temperature),
+    // not in a sustained, occasional or hydrotest check of primary stress.
+    let p_grows = |c: &LoadCase| -> Option<usize> { match c.recipe { Recipe::Sum { p, .. } if c.kind == CaseKind::Ope && (1..=N_OPE as u8).contains(&p) => Some(p as usize - 1), _ => None } };
     // The cold spring: as a thermal strain, pulled in by the cases that have it.
     let mut cs_rhs = vec![0.0; n];
     for (i, s) in g.segs.iter().enumerate() {
@@ -1654,6 +1712,11 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         if t > 0 {
             for i in 0..n {
                 f[i] += t_rhs[t as usize - 1][i];
+            }
+        }
+        if let Some(pi) = p_grows(c) {
+            for i in 0..n {
+                f[i] += p_rhs[pi][i];
             }
         }
         if cs {
@@ -1815,6 +1878,11 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     // ---------------------------------------------------------------- results per case
     let mut by_id: HashMap<u32, CaseResult> = HashMap::new();
     let mut raw: HashMap<u32, Vec<[[f64; 6]; 2]>> = HashMap::new();
+    // 0.7.25: the forces inside each straight pipe at fixed points (every eighth of its length), so a
+    // span's own peak (a weight's at mid-span) is checked, not only its ends. Kept for the static
+    // cases, their ranges and combinations; a spectrum or harmonic case is checked at the ends.
+    let mut raw_mid: HashMap<u32, Vec<[[f64; 6]; NI]>> = HashMap::new();
+    let inner = |i: usize| -> bool { let s = &g.segs[i]; matches!(s.shape, Shape::Straight) && s.rigid.is_none() && s.bellows.is_none() && s.pipe == s.pipe_b && parts[i].over.is_none() };
     let mut results: Vec<CaseResult> = vec![];
     for c in &m.cases {
         let r = match c.recipe {
@@ -1822,32 +1890,44 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 let sg = if neg { -1.0 } else { 1.0 };
                 let k = sums.iter().position(|x| x.id == c.id).unwrap();
                 // The distributed load on each segment in this case, and its fixed-end part.
-                let q_of = |i: usize| -> (V, [f64; 6]) {
+                let q_of = |i: usize| -> (V, V, [f64; 6]) {
                     let (mut q, mut rb) = if w { ([0.0, -(if water { parts[i].w_water } else { parts[i].w }), 0.0], rb_w[water as usize][i]) } else { ([0.0; 3], [0.0; 6]) };
+                    let mut dq = [0.0; 3];
                     for (o, on) in [wind, seis].into_iter().enumerate() {
                         if on {
                             q = add(q, scale(q_occ[o][i], sg));
+                            if o == 0 {
+                                dq = scale(dq_wind[i], sg);
+                            }
                             for d in 0..6 {
                                 rb[d] += sg * rb_occ[o][i][d];
                             }
                         }
                     }
-                    (q, rb)
+                    (q, dq, rb)
                 };
                 let (u, f) = (&sols[k], &rhs_f[k]);
                 let disp: Vec<[f64; 6]> = (0..np).map(|p| std::array::from_fn(|d| u[6 * p + d])).collect();
                 // Forces in the pipe: global resultants at each segment's ends.
                 let mut glob = vec![[[0.0; 6]; 2]; parts.len()];
+                let mut mid = vec![[[0.0; 6]; NI]; parts.len()];
                 for (i, s) in g.segs.iter().enumerate() {
-                    let (q, rbq) = q_of(i);
-                    let st = if t > 0 { parts[i].strain[t as usize - 1] } else { 0.0 } + if cs { parts[i].cs } else { 0.0 };
+                    let (q, dq, rbq) = q_of(i);
+                    let st = if t > 0 { parts[i].strain[t as usize - 1] } else { 0.0 } + p_grows(c).map_or(0.0, |pi| parts[i].pstrain[pi]) + if cs { parts[i].cs } else { 0.0 };
                     let pe = parts[i].el.end_force(&disp[s.a], &disp[s.b], st, &rbq);
                     let l = parts[i].el.line.length();
                     for (end, at) in [(0usize, 0.0), (1, l)] {
-                        let (ff, mm, _) = parts[i].el.section(at, &pe, q);
+                        let (ff, mm, _) = parts[i].el.section_varying(at, &pe, q, dq);
                         glob[i][end] = [ff[0], ff[1], ff[2], mm[0], mm[1], mm[2]];
                     }
+                    if inner(i) {
+                        for (k, x) in mid[i].iter_mut().enumerate() {
+                            let (ff, mm, _) = parts[i].el.section_varying(l * (k + 1) as f64 / (NI + 1) as f64, &pe, q, dq);
+                            *x = [ff[0], ff[1], ff[2], mm[0], mm[1], mm[2]];
+                        }
+                    }
                 }
+                raw_mid.insert(c.id, mid);
                 // Reactions: held degrees of freedom (K u − f), and springs (−k (u − u0)).
                 let mut reac: HashMap<u32, [f64; 6]> = HashMap::new();
                 for (&dof, owners) in &hold_owner {
@@ -1907,11 +1987,24 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 // segment, point loads and constant supports.
                 let mut applied = [0.0; 6];
                 for (i, p) in parts.iter().enumerate() {
-                    let q = q_of(i).0;
+                    let (q, dq, _) = q_of(i);
                     let l = p.el.line.length();
-                    let mq = cross(p.el.line.pint(0.0, l), q);
+                    let mut mq = cross(p.el.line.pint(0.0, l), q);
+                    let mut fq = scale(q, l);
+                    // A load changing along a straight pipe (wind with height): its own resultant,
+                    // ∫ dq τ/L dτ = dq L/2, and moment ∫ (a + t τ) × dq τ/L dτ = (a L/2 + t L²/3) × dq.
+                    if dq != [0.0; 3] {
+                        let (a, t) = (p.el.line.start(), unit(sub(p.el.line.end(), p.el.line.start())));
+                        if matches!(p.el.line, crate::elements::Line::Straight { .. }) {
+                            fq = add(fq, scale(dq, l / 2.0));
+                            mq = add(mq, cross(add(scale(a, l / 2.0), scale(t, l * l / 3.0)), dq));
+                        } else {
+                            fq = add(fq, scale(dq, l / 2.0));
+                            mq = add(mq, cross(p.el.line.pint(0.0, l), scale(dq, 0.5)));
+                        }
+                    }
                     for d in 0..3 {
-                        applied[d] += q[d] * l;
+                        applied[d] += fq[d];
                         applied[3 + d] += mq[d];
                     }
                 }
@@ -1968,6 +2061,10 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 let disp = ra.disp.iter().zip(&rb.disp).map(|(x, y)| std::array::from_fn(|d| x[d] - y[d])).collect();
                 let (ga, gb) = (&raw[&a], &raw[&b]);
                 let glob: Vec<[[f64; 6]; 2]> = ga.iter().zip(gb).map(|(x, y)| [0, 1].map(|e| std::array::from_fn(|d| x[e][d] - y[e][d]))).collect();
+                if let (Some(ma), Some(mb)) = (raw_mid.get(&a), raw_mid.get(&b)) {
+                    let m: Vec<[[f64; 6]; NI]> = ma.iter().zip(mb).map(|(x, y)| std::array::from_fn(|k| std::array::from_fn(|d| x[k][d] - y[k][d]))).collect();
+                    raw_mid.insert(c.id, m);
+                }
                 let reactions: Vec<Reaction> = ra.reactions.iter().map(|x| {
                     let y = rb.reactions.iter().find(|y| y.support == x.support).map(|y| y.f).unwrap_or([0.0; 6]);
                     Reaction { support: x.support, node: x.node, f: std::array::from_fn(|d| x.f[d] - y[d]) }
@@ -2000,6 +2097,20 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     let mm = add(add(scale(x, l[3]), scale(y, l[4])), scale(z, l[5]));
                     [f[0], f[1], f[2], mm[0], mm[1], mm[2]]
                 })).collect();
+                // Inside a straight pipe the axes are those of its ends.
+                let mids: Option<Vec<&Vec<[[f64; 6]; NI]>>> = cparts.iter().map(|p| raw_mid.get(&p.case)).collect();
+                if let Some(ms) = mids {
+                    let mv: Vec<[[f64; 6]; NI]> = (0..rs[0].1.len()).map(|i| std::array::from_fn(|k| {
+                        let (_, t) = parts[i].el.line.at(0.0);
+                        let (x, y, z) = axes(t);
+                        let local = |v: &[f64; 6]| -> [f64; 6] { let (f, mm) = ([v[0], v[1], v[2]], [v[3], v[4], v[5]]); [dot(f, x), dot(f, y), dot(f, z), dot(mm, x), dot(mm, y), dot(mm, z)] };
+                        let l: [f64; 6] = std::array::from_fn(|d| { let v: Vec<f64> = ms.iter().zip(&rs).map(|(m, (_, _, f))| f * local(&m[i][k])[d]).collect(); rule.apply(&v) });
+                        let f = add(add(scale(x, l[0]), scale(y, l[1])), scale(z, l[2]));
+                        let mm = add(add(scale(x, l[3]), scale(y, l[4])), scale(z, l[5]));
+                        [f[0], f[1], f[2], mm[0], mm[1], mm[2]]
+                    })).collect();
+                    raw_mid.insert(c.id, mv);
+                }
                 let reactions: Vec<Reaction> = rs[0].0.reactions.iter().map(|x| Reaction { support: x.support, node: x.node, f: std::array::from_fn(|d| comb(&|r, _| r.reactions.iter().find(|y| y.support == x.support).map_or(0.0, |y| y.f[d]))) }).collect();
                 let applied: [f64; 6] = std::array::from_fn(|d| comb(&|r, _| r.applied[d]));
                 let soil: Vec<crate::soil::SoilLoad> = rs[0].0.soil.iter().enumerate().map(|(i, x)| crate::soil::SoilLoad { force: std::array::from_fn(|d| comb(&|r, _| r.soil.get(i).map_or(0.0, |y| y.force[d]))), yielded: rs.iter().any(|(r, _, _)| r.soil.get(i).is_some_and(|y| y.yielded)), ..x.clone() }).collect();
@@ -2268,6 +2379,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     }
     // ---------------------------------------------------------------- forces, stresses, nozzles
     let f_range = code::range_factor(m.settings.cycles);
+    let used_ope = crate::cases::used(m);
     let temp_of = |c: &LoadCase| -> f64 {
         match c.recipe {
             Recipe::Sum { t, p, .. } => {
@@ -2298,6 +2410,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     };
     // The largest sustained stress at each segment end (for the liberal allowable range).
     let mut sl_max: Vec<[f64; 2]> = vec![[0.0; 2]; parts.len()];
+    let mut sl_mid: Vec<[f64; NI]> = vec![[0.0; NI]; parts.len()];
     // 0.7.24: each case's solve status; a range or combination takes its worst part's.
     let rank = |s: &str| match s { "not settled" => 2, "stabilized" => 1, _ => 0 };
     for (ci, c) in cases.iter().enumerate() {
@@ -2373,6 +2486,16 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 }
                 let sc = interp(&mat.allow, m.settings.ambient);
                 let hot = if tids.iter().any(|&t| t > 0) { tids.iter().map(|&t| if t > 0 { p.t[t - 1] } else { m.settings.ambient }).fold(m.settings.ambient, f64::max) } else { p.t.iter().cloned().fold(m.settings.ambient, f64::max) };
+                // 0.7.25: a sustained case (weight and pressure Pn, no temperature) stands for every
+                // operating case at that pressure: its Sh is at the hottest of them (it was case n's
+                // alone, so a hotter case at the same pressure was never checked against its Sh).
+                let hot = match (c.kind, &c.recipe) {
+                    (CaseKind::Sus, Recipe::Sum { t: 0, p: pn, .. }) if (1..=N_OPE as u8).contains(pn) => {
+                        let pv = p.p[*pn as usize - 1];
+                        (0..N_OPE).filter(|&j| used_ope[j] && (p.p[j] - pv).abs() <= 1e-9 * pv.abs().max(1.0)).map(|j| p.t[j]).fold(p.t[*pn as usize - 1].max(m.settings.ambient), f64::max)
+                    }
+                    _ => hot,
+                };
                 // An allowable is never taken past the ends of its table (0.7.24: the end value was
                 // held, so 600 °C took the 350 °C value).
                 let hi = mat.allow[mat.allow.len() - 1][0];
@@ -2383,7 +2506,10 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     continue;
                 }
                 let sh = interp(&mat.allow, hot);
-                let pressure = if pidx >= 1 { p.p[pidx as usize - 1] } else { pidxs.iter().map(|&k| p.p[k as usize - 1]).fold(0.0, f64::max) };
+                // A combination's pressure is its parts' pressures, each times its factor, put
+                // together by its rule (0.7.25: the highest of its cases', whatever the factors, so
+                // 0.5 × SUS took the whole pressure); a range's pressure cancels.
+                let pressure = if pidx >= 1 { p.p[pidx as usize - 1] } else if matches!(c.recipe, Recipe::Combo { .. }) { combo_pressure(m, c, &p.p, 0).abs() } else { pidxs.iter().map(|&k| p.p[k as usize - 1]).fold(0.0, f64::max) };
                 for end in 0..2 {
                     let e = glob[i][end];
                     let (_, t) = p.el.line.at(if end == 0 { 0.0 } else { p.el.line.length() });
@@ -2426,7 +2552,48 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                         (se, m.settings.code.range_allow(f_range, sc, sh, m.settings.liberal.then_some(sl_max[i][end])))
                     };
                     let ratio = if allow > 0.0 { stress / allow } else { f64::INFINITY };
-                    stresses.push(Stress { seg: i, end: end as u8, point: if end == 0 { s.a } else { s.b }, stress, allow, ratio, pass: ratio <= 1.0, ii: sif.ii, io: sif.io });
+                    stresses.push(Stress { seg: i, end: end as u8, point: if end == 0 { s.a } else { s.b }, stress, allow, ratio, pass: ratio <= 1.0, ii: sif.ii, io: sif.io, at: if end == 0 { 0.0 } else { p.el.line.length() } });
+                }
+                // 0.7.25: inside a straight pipe, the sustained and occasional stresses at the fixed
+                // points; the highest is reported when it is above both ends' (a span's own peak).
+                // A thermal range has no load along the pipe, so its ends govern.
+                if is_sus && inner(i) {
+                    if let Some(mids) = raw_mid.get(&c.id) {
+                        let sec = p.sec.0;
+                        let tw = sec.wall - p.corrosion[0];
+                        let (_, t) = p.el.line.at(0.0);
+                        let annulus = if p.core_od > 0.0 { let di = sec.od - 2.0 * tw; (1.0 - (p.core_od / di).powi(2)).max(0.0) } else { 1.0 };
+                        let ends_worst = stresses.iter().rev().take(2).filter(|x| x.seg == i).map(|x| x.ratio).fold(0.0, f64::max);
+                        let mut best: Option<(usize, f64, f64)> = None;
+                        for (k, e) in mids[i].iter().enumerate() {
+                            let (f, mm) = ([e[0], e[1], e[2]], [e[3], e[4], e[5]]);
+                            let mt = dot(mm, t);
+                            let loads = Loads { fa: dot(f, t), mt, mi: norm(sub(mm, scale(t, mt))), mo: 0.0 };
+                            let sus = |pr: f64| match m.settings.code {
+                                code::PipingCode::Process => code::sustained(loads, Sif::ONE, pr * annulus, sec.od, tw, None),
+                                code::PipingCode::Power | code::PipingCode::European => code::sustained_power(loads, Sif::ONE, pr * annulus, sec.od, tw, None),
+                            };
+                            let occ_allow = m.settings.occ_k * sh;
+                            let (stress, allow) = if occ_range {
+                                (sl_mid[i][k] + sus(0.0), occ_allow)
+                            } else {
+                                let sl = sus(pressure);
+                                if c.kind == CaseKind::Sus {
+                                    sl_mid[i][k] = sl_mid[i][k].max(sl);
+                                }
+                                (sl, if c.kind == CaseKind::Occ { occ_allow } else { sh })
+                            };
+                            let ratio = if allow > 0.0 { stress / allow } else { f64::INFINITY };
+                            if best.is_none_or(|b| ratio > b.1) {
+                                best = Some((k, ratio, stress));
+                            }
+                        }
+                        if let Some((k, ratio, stress)) = best.filter(|b| b.1 > ends_worst * (1.0 + 1e-9)) {
+                            let allow = stress / ratio;
+                            let at = p.el.line.length() * (k + 1) as f64 / (NI + 1) as f64;
+                            stresses.push(Stress { seg: i, end: 2, point: s.a, stress, allow, ratio, pass: ratio <= 1.0, ii: 1.0, io: 1.0, at });
+                        }
+                    }
                 }
             }
             res.worst = stresses.iter().enumerate().max_by(|a, b| a.1.ratio.total_cmp(&b.1.ratio)).map(|x| x.0);

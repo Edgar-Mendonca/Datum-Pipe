@@ -107,8 +107,10 @@ fn state(st: State<St>) -> Out {
 fn apply(st: State<St>, op: Op) -> R<Out> {
     let mut a = st.lock();
     let created = a.doc.apply(op)?;
+    let notes = std::mem::take(&mut a.doc.notes);
     let mut o = out(&a);
     o.created = created;
+    o.warnings = notes;
     Ok(o)
 }
 

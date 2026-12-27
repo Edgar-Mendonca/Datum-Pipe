@@ -598,10 +598,12 @@ pub fn run() -> Vec<Check> {
     }
     // 24. Wind that changes with height: a 10 m vertical cantilever of 6" Sch 40 in 1 m elements,
     //     anchored at the ground, wind along X from a profile rising from 0 at 0 m to 1 kPa at 10 m,
-    //     Cd 0.7, no weight. Each element carries its average pressure (exact for a straight-line
-    //     profile), so the base shear is the area under the profile, 0.7 D × 5000 N/m, and the base
-    //     moment the sum of each element's load times its mid-height. In both directions, the
-    //     reversed case gives the same shear the other way.
+    //     Cd 0.7, no weight. The base shear is the area under the profile, 0.7 D × 5000 N/m, and the
+    //     base moment its moment about the base, 0.7 D × 100 Pa/m × 10³/3 m³ (0.7.25: the reference
+    //     was the sum of each element's average load times its mid-height, the same approximation
+    //     the solver then made, 0.25 % low with ten elements and a quarter low with one). The same
+    //     with the 10 m in one element. In both directions, the reversed case gives the same shear
+    //     the other way.
     {
         let rows: Vec<(u32, u32, f64, f64, f64)> = (0..10).map(|i| (10 * (i + 1), 10 * (i + 2), 0.0, 1.0, 0.0)).collect();
         let mut d = table("Wind profile", &rows);
@@ -616,12 +618,18 @@ pub fn run() -> Vec<Check> {
         let r = analyze(&d.m).unwrap();
         let cd_d = 0.7 * d.m.pipes[0].od;
         let shear = cd_d * 1000.0 * 10.0 / 2.0;
-        let moment: f64 = (0..10).map(|i| cd_d * 100.0 * (i as f64 + 0.5) * (i as f64 + 0.5)).sum();
+        let moment = cd_d * 100.0 * 1000.0 / 3.0;
         let name = "Wind that changes with height, both ways";
-        let src = "Statics: the area under the profile and its moment, element by element";
+        let src = "Statics: the area under the profile and its moment about the base";
         out.push(row(24, name, "Base shear (OCC WIN)", "force", shear, -reaction(&r, "OCC WIN", 10)[0], TOL, src));
         out.push(row(24, name, "Base moment (OCC WIN)", "moment", moment, reaction(&r, "OCC WIN", 10)[5], TOL, src));
         out.push(row(24, name, "Base shear the other way (OCC −WIN)", "force", -shear, -reaction(&r, "OCC −WIN", 10)[0], TOL, src));
+        let mut one = table("Wind profile, one element", &[(10, 20, 0.0, 10.0, 0.0)]);
+        let st = d.m.settings.clone();
+        one.apply(Op::SetSettings { s: st, units: "SI".into() }).unwrap();
+        anchor(&mut one, 10);
+        let r1 = analyze(&one.m).unwrap();
+        out.push(row(24, name, "Base moment with the 10 m in one element (OCC WIN)", "moment", moment, reaction(&r1, "OCC WIN", 10)[5], TOL, src));
     }
     // 25. The vessel example V-101 by hand: 1.8 m inside diameter, 16 bar, S 138 MPa, 3 mm corrosion.
     //     The shell (E 0.85) at the bottom tangent line carries 16 bar plus 850 kg/m³ × g × 1.8 m:
@@ -1177,9 +1185,12 @@ pub fn run() -> Vec<Check> {
         out.push(row(45, name, "OPE9 at 200 °C: end force along X", "force", frame(STRAIN_200)[0], reaction(&r, "OPE9", 30)[0], TOL, src));
         out.push(row(45, name, "OPE5 at 120 °C: end force along X", "force", frame(st(120.0))[0], reaction(&r, "OPE5", 30)[0], TOL, src));
         out.push(row(45, name, "OPE4 at −20 °C: end moment", "moment", frame(st(-20.0))[2], reaction(&r, "OPE4", 30)[5], TOL, src));
-        out.push(row(45, name, "EXP4–9, the hottest to the coldest: end force along X", "force", frame(STRAIN_200 - st(-20.0))[0], reaction(&r, "EXP4–9", 30)[0], TOL, "The hand method for the difference of the two strains"));
+        out.push(row(45, name, "EXP4–9, from the coldest to the hottest: end force along X", "force", frame(st(-20.0) - STRAIN_200)[0], reaction(&r, "EXP4–9", 30)[0], TOL, "The hand method for the difference of the two strains"));
         let exps: Vec<&str> = r.cases.iter().filter(|c| c.kind == crate::model::CaseKind::Exp).map(|c| c.name.as_str()).collect();
-        out.push(row(45, name, "The ranges: EXP1, EXP4, EXP5, EXP9 and EXP4–9", "ratio", 1.0, if exps == ["EXP1", "EXP4", "EXP5", "EXP9", "EXP4–9"] { 1.0 } else { 0.0 }, 0.0, "Each case's own range, and the hottest to the coldest"));
+        // 0.7.25: every pair of operating cases (with four or more only the hottest and the coldest
+        // were taken).
+        let want = ["EXP1", "EXP4", "EXP5", "EXP9", "EXP1–4", "EXP1–5", "EXP1–9", "EXP4–5", "EXP4–9", "EXP5–9"];
+        out.push(row(45, name, "The ranges: each case's own, and every pair of cases (10)", "ratio", 1.0, if exps == want { 1.0 } else { 0.0 }, 0.0, "Each case's own range, and the range between every two operating cases"));
     }
     // 46. A spring hanger over two operating cases (0.7.11): benchmark 18's riser and run with case
     // 2 at 100 °C. Its travel is the riser's free growth at 100 °C; the spring chosen must fit both

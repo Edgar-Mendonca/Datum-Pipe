@@ -638,6 +638,33 @@
       ]
     },
     {
+      "v": "0.7.24",
+      "title": "An honest PASS",
+      "when": "Done",
+      "items": [
+        "Every check is pass, fail or not checked, with the reason; a case that did not settle is not valid",
+        "Allowables never taken past their table; missing criteria never a pass; every warning in the report"
+      ]
+    },
+    {
+      "v": "0.7.25",
+      "title": "Stress at every point, every case",
+      "when": "Next",
+      "items": [
+        "Stresses inside long spans; every pair of operating cases; sustained at the hottest allowable",
+        "Pressure growth on its own; wind on tall members exact; conflicting imposed movements refused"
+      ]
+    },
+    {
+      "v": "0.7.26",
+      "title": "Dynamics and safety",
+      "when": "Next",
+      "items": [
+        "Spectrum and harmonic results in the pipe's own axes; spans divided for the natural modes",
+        "A safer updater; full-precision spreadsheets; repaired files saved under a new name"
+      ]
+    },
+    {
       "v": "0.8",
       "title": "More options",
       "when": "Next",

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.24 — 2026-12-27
+
+An honest PASS: the first of three releases that make every result say what it really is.
+
+**Pass, fail, or not checked.** Every check now shows one of three results, and "not checked" (in grey, with the reason) is never shown or counted as a pass. A case partly checked shows INCOMPLETE. A FAIL anywhere still shows FAIL.
+
+**Cases that are not valid.** When the one-way supports and friction of a case do not settle, the case and every range or combination built on it show NOT VALID, in amber, instead of PASS; the window no longer says its supports settled. A case solved with a light stiffness on open supports keeps its result with a "stabilized" mark.
+
+**Allowables never past their table.** An allowable stress is no longer taken beyond the last temperature of its table (the last value was held, so 600 °C took the 350 °C value). Those points are not checked: the stress summary and the report list each element, why, and in which cases, and the 3D view draws them grey. A material with no allowables is listed the same way. A modulus or expansion table that ends below the model's temperature is warned about.
+
+**Missing criteria are not passes.** Rotating equipment with no allowables, an allowable of 0, or none of its nozzles in the model; a thermowell with no fatigue limit, allowable or tip thickness, or outside its equations' range; and a nozzle with allowables but nothing holding the pipe there: each is NOT CHECKED, with the reason. A thermowell with no fatigue limit takes the strict frequency rule. Vacuum is warned about: the pipe's collapse under outside pressure is not checked.
+
+**The message, the report and the spreadsheet.** The analysis message counts nozzle, equipment, flange, wall and vessel-nozzle failures each on its own, says what was not checked and which cases are not valid, and says "every check passes" only when that is so. The printed report gains a section with every warning from the analysis, and "What was checked, and what was not" counts only checks that ran in valid cases. The spreadsheet cannot be saved from out-of-date results, and labels a case that is not valid.
+
 ## 0.7.23 — 2026-12-26
 
 The report builder.

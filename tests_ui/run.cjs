@@ -59,7 +59,7 @@ const shots = process.env.SHOTS;
           const curKey = () => Object.keys(f.models).find(k => f.models[k].m.name === window.__cur.m.name) ?? "";
           // 0.7.19: the engine's answer can be made to come later (`__analyzeDelay` ms), for the model
           // as it was when the solve was asked for, as over the real bridge.
-          if (c === "analyze") { const k = curKey(); if (window.__analyzeDelay) await new Promise(ok => setTimeout(ok, window.__analyzeDelay)); const r = f.results?.[k]; if (r) return r; throw "The piping can move without resistance: add supports."; }
+          if (c === "analyze") { const k = curKey(); if (window.__analyzeDelay) await new Promise(ok => setTimeout(ok, window.__analyzeDelay)); const r = f.results?.[k]; if (r) return window.__patchResults ? window.__patchResults(JSON.parse(JSON.stringify(r))) : r; throw "The piping can move without resistance: add supports."; }
           // File › Open: the model named in `__openNext` (none: the dialog was cancelled).
           if (c === "open" && window.__openModel) { window.__cur = window.__openModel; window.__openModel = null; return window.__cur; }
           if (c === "open") { const k = window.__openNext; if (!k) return null; window.__cur = f.models[k]; return window.__cur; }
@@ -68,7 +68,7 @@ const shots = process.env.SHOTS;
           // A thermowell's check, from the engine's fixture for the example, or worked out from the
           // well's frequency ratio as the engine would (the mock has no engine) for ones added here.
           // 0.7.17: answered a little later, as over the real bridge (a badge drawn before the answer must follow it).
-          if (c === "thermowell_check") { const r = (window.__cur.m.thermowells ?? []).map((w, i) => f.thermowells?.[curKey()]?.[i] ?? { name: w.name, node: w.node, pressure: w.pressure, rho_f: w.rho_f, reynolds: 0, st: w.st, fs: w.st * w.velocity / w.tip, fn_beam: 1000, hc: 1, fn_: 1000, ratio: w.st * w.velocity / w.tip / 1000, rule: "your limit", upper: w.limit, band: false, freq_pass: w.st * w.velocity / w.tip / 1000 <= w.limit, steady: 1e6, steady_at: 0, steady_root: 1e6, steady_step: 0, vm: 1e6, vm_at: 0, vm_allow: 1.5 * w.allow, cyclic_lift: 1e5, cyclic_drag: 1e4, amp_lift: 1, amp_drag: 1, kt_root: 2.2, kt_step: 0, cyclic: 2e5, cyclic_at: 0, fatigue_allow: w.fatigue, v_ir: 10, cyclic_ir: 1e6, hoop: 1e6, p_shank: 5e7, p_tip: 0, p_rating: 5e7, scruton: 1, allow: w.allow, fatigue: w.fatigue, pass: true, notes: [], scope: [], sweep: [[0, 0], [w.velocity * 1.5, w.st * w.velocity * 1.5 / w.tip]] }); return new Promise(ok => setTimeout(() => ok(r), 40)); }
+          if (c === "thermowell_check") { const r = (window.__cur.m.thermowells ?? []).map((w, i) => f.thermowells?.[curKey()]?.[i] ?? { name: w.name, node: w.node, pressure: w.pressure, rho_f: w.rho_f, reynolds: 0, st: w.st, fs: w.st * w.velocity / w.tip, fn_beam: 1000, hc: 1, fn_: 1000, ratio: w.st * w.velocity / w.tip / 1000, rule: "your limit", upper: w.limit, band: false, freq_pass: w.st * w.velocity / w.tip / 1000 <= w.limit, steady: 1e6, steady_at: 0, steady_root: 1e6, steady_step: 0, vm: 1e6, vm_at: 0, vm_allow: 1.5 * w.allow, cyclic_lift: 1e5, cyclic_drag: 1e4, amp_lift: 1, amp_drag: 1, kt_root: 2.2, kt_step: 0, cyclic: 2e5, cyclic_at: 0, fatigue_allow: w.fatigue, v_ir: 10, cyclic_ir: 1e6, hoop: 1e6, p_shank: 5e7, p_tip: 0, p_rating: 5e7, scruton: 1, allow: w.allow, fatigue: w.fatigue, pass: true, notes: [], scope: [], sweep: [[0, 0], [w.velocity * 1.5, w.st * w.velocity * 1.5 / w.tip]] }); const out = window.__patchTw ? window.__patchTw(JSON.parse(JSON.stringify(r))) : r; return new Promise(ok => setTimeout(() => ok(out), 40)); }
           if (c in m) return m[c];
           return null;
         },
@@ -701,9 +701,9 @@ const shots = process.env.SHOTS;
     const px = await corner();
     check("an analysed model is drawn on the light ground", !!px && px[0] > 230 && px[1] > 230 && px[2] > 230, JSON.stringify(px));
     const t = (await p.textContent("#toast")) ?? "";
-    check("the analysis message tells nozzle loads apart from code stresses", t.includes("every code stress passes; 6 nozzle load checks fail."), t);
+    check("the analysis message tells equipment checks apart from code stresses", t.includes("every code stress passes; 6 equipment checks fail."), t);
     await open("power"); await p.waitForTimeout(200);
-    check("the message goes when another model opens", !((await p.$("#toast")) && ((await p.textContent("#toast")) ?? "").includes("nozzle load")));
+    check("the message goes when another model opens", !((await p.$("#toast")) && ((await p.textContent("#toast")) ?? "").includes("equipment checks")));
     await p.click('.ctxbar button:text-is("Fit")'); await p.waitForTimeout(200);
     const clear = await p.evaluate(() => { const card = document.querySelector(".ipop > *")?.getBoundingClientRect(); const ls = [...document.querySelectorAll(".v3d .nlabel")].filter(e => e.style.display !== "none").map(e => e.getBoundingClientRect()); return { cardL: card?.left ?? 1e9, maxR: Math.max(...ls.map(r => r.left)), n: ls.length }; });
     check("Fit keeps every node clear of the Inspector card", clear.n > 0 && clear.maxR < clear.cardL, JSON.stringify(clear));
@@ -1296,13 +1296,13 @@ const shots = process.env.SHOTS;
     const heads = () => p.$$eval(".rsheet .preport h3", els => els.map(e => e.textContent));
     await p.click(".rbdet summary"); await p.waitForTimeout(150);
     const keys = await p.$$eval(".rbdet .rbrow", els => els.map(e => e.dataset.k));
-    check("the report builder lists the sections, the title first", keys.length === 23 && keys[0] === "cover" && ["contents", "input", "cases", "summary", "stresses", "supports", "nozzles", "walls", "equilibrium", "tables", "vessels", "instruments", "checked", "notes"].every(k => keys.includes(k)), JSON.stringify(keys));
+    check("the report builder lists the sections, the title first", keys.length === 24 && keys[0] === "cover" && ["contents", "input", "cases", "summary", "stresses", "supports", "nozzles", "walls", "equilibrium", "tables", "vessels", "instruments", "warnings", "checked", "notes"].every(k => keys.includes(k)), JSON.stringify(keys));
     check("… the title cannot be left out, the contents are out at first", await p.isDisabled('.rbdet .rbrow[data-k="cover"] input') && !(await p.isChecked('.rbdet .rbrow[data-k="contents"] input')) && !(await heads()).includes("Contents"));
     const h0 = await heads();
     check("… and the usual report has what was checked", h0.some(h => /^\d+\. What was checked, and what was not$/.test(h)) && h0.some(h => /^\d+\. Nozzle loads$/.test(h)), JSON.stringify(h0));
     await p.click('.rbdet .rbrow[data-k="nozzles"] input'); await p.waitForTimeout(300);
     { const o = await lastOp(), r = o?.SetReport?.report;
-      check("unticking a section sends SetReport with it left out (and the whole order)", !!r && r.off.includes("nozzles") && r.off.includes("contents") && r.order[0] === "cover" && r.order.length === 23, JSON.stringify(o)); }
+      check("unticking a section sends SetReport with it left out (and the whole order)", !!r && r.off.includes("nozzles") && r.off.includes("contents") && r.order[0] === "cover" && r.order.length === 24, JSON.stringify(o)); }
     { const hs = await heads();
       check("… and the Report page leaves it out, the rest numbered again", !hs.some(h => h.includes("Nozzle loads")) && hs.filter(h => /^\d+\. /.test(h)).every((h, i) => h.startsWith(`${i + 1}. `)), JSON.stringify(hs)); }
     check("… a report choice leaves the results up to date", !((await p.textContent(".rsheet")) ?? "").includes("Analyze the model (F5)"));
@@ -1329,7 +1329,7 @@ const shots = process.env.SHOTS;
     { const t = await p.$$eval(".pprev .ppage", ps => ps.map(x => x.textContent).join(" "));
       const rows = await p.$$eval('.pprev .ppage .rfull[data-t="stress"] tbody tr', els => els.length);
       if (shots) await p.screenshot({ path: `${shots}/report-builder.png` });
-      check("the Print page has the builder under the report's sections", (await p.textContent(".pset")).includes("The report's sections") && (await p.$$(".pset .rbuild .rbrow")).length === 23);
+      check("the Print page has the builder under the report's sections", (await p.textContent(".pset")).includes("The report's sections") && (await p.$$(".pset .rbuild .rbrow")).length === 24);
       check("… and the printout follows it: no nozzle loads, the cases before the input, the notes, every stress row", !/\d+\. Nozzle loads/.test(t) && t.indexOf("1. Load cases") >= 0 && t.indexOf("1. Load cases") < t.indexOf("2. Input") && t.includes("2027 turnaround") && rows === sus.stresses.length, `${t.indexOf("1. Load cases")} ${t.indexOf("2. Input")} ${rows}`); }
     await p.click('.pset .rbrow[data-k="checked"] input'); await p.waitForTimeout(1500);
     check("unticking a section on the Print page takes it out of the printout", !(await p.$$eval(".pprev .ppage", ps => ps.map(x => x.textContent).join(" "))).includes("What was checked, and what was not") && (await lastOp())?.SetReport?.report?.off.includes("checked"));
@@ -1359,6 +1359,104 @@ const shots = process.env.SHOTS;
     await p.click('.dlg button:has-text("Recover")'); await p.waitForTimeout(1200);
     const calls = await p.evaluate(() => window.__calls.map(c => c[0]));
     check("recovered work is solved and shown as a model opened is", calls.lastIndexOf("analyze") > calls.lastIndexOf("recover") && !!(await p.$(".legend3d")), calls.slice(-5).join(" ")); }
+
+
+  // 0.7.24, an honest pass: a check that could not be made shows NOT CHECKED, a case whose solve did
+  // not settle NOT VALID, never PASS. The engine's answer is changed in the page for this: the pump's
+  // SUS does not settle, two points of EXP1 are not checked (an element past its allowables' table),
+  // its nozzle is not held (not checked) and a machine on it has no allowables.
+  { const pr = fix.results.pump, pm = fix.models.pump.m;
+    const sus = pr.cases.find(c => c.kind === "sus"), exp = pr.cases.find(c => c.kind === "exp"), ope = pr.cases.find(c => c.kind === "ope");
+    const el = pm.elements[0];
+    await p.evaluate(([sid, eid, oid, elid]) => {
+      window.__patchResults = r => {
+        r.cases.find(c => c.id === sid).status = "not settled";
+        r.cases.find(c => c.kind === "hyd").status = "stabilized";
+        const e = r.cases.find(c => c.id === eid); e.unchecked = 2;
+        r.unchecked = [{ element: elid, reason: "the allowable stresses of Test steel end at 350 °C, and this case is at 600 °C", cases: [e.name] }];
+        const o = r.cases.find(c => c.id === oid);
+        o.nozzles.forEach(z => { z.pass = null; });
+        o.equipment = [{ name: "P-TEST", kind: "pump", rows: [], pass: null, missing: ["P-TEST: no allowable loads for nozzle P-101 discharge."] }];
+        r.warnings = [...r.warnings, "In case SUS the supports did not settle (test warning).", "The code stresses of 1 element were not checked (test warning)."];
+        return r;
+      };
+    }, [sus.id, exp.id, ope.id, el.id]);
+    await open("pump"); await p.keyboard.press("F5"); await p.waitForTimeout(600);
+    const msg = (await p.textContent("#toast")) ?? "";
+    check("0.7.24: the solve message never says every check passes when something is not checked or not valid", !msg.includes("every check passes") && msg.includes("not checked: the code stresses of 1 element") && msg.includes("1 nozzle load") && msg.includes("equipment P-TEST") && msg.includes("not valid (the supports did not settle): SUS"), msg);
+    await p.click('.side button[title="Results"]'); await p.waitForTimeout(200);
+    await p.click('.rtabs button:text-is("Summary")'); await p.waitForTimeout(150);
+    const cell = id => p.$eval(`.sumtable tr[data-case="${id}"] td:nth-child(8)`, e => e.textContent);
+    const [bs, be, bo] = [await cell(sus.id), await cell(exp.id), await cell(ope.id)];
+    // OPE1's flange passes, but its nozzle and machine could not be checked: incomplete, not a pass.
+    check("… the summary: a case not settled is NOT VALID, one with checks not made INCOMPLETE, none PASS", bs.includes("NOT VALID") && be.includes("INCOMPLETE") && bo.includes("INCOMPLETE") && ![bs, be, bo].some(x => x.includes("PASS")), `${bs} | ${be} | ${bo}`);
+    const hyd = pr.cases.find(c => c.kind === "hyd"), bh = await cell(hyd.id);
+    check("… a stabilized case keeps its result, with a caution mark", bh.includes("stabilized") && !bh.includes("NOT VALID") && !!(await p.$(`.sumtable tr[data-case="${hyd.id}"] .caution[title*="light stiffness"]`)), bh);
+    const unc = (await p.textContent(".rtable .uncheck")) ?? "";
+    check("… the summary lists the element not checked (From–To), why, in which case, and the case not valid", unc.includes(`${el.from}–${el.to}`) && unc.includes("end at 350 °C") && unc.includes(exp.name) && unc.includes("SUS: the one-way and gapped supports and friction did not settle") && unc.includes("HYD: stabilized"), unc);
+    await p.click('.rtabs button:text-is("Code stresses")'); await p.waitForTimeout(150);
+    const tabs = await p.$$eval(".ctabs button", bs => bs.map(b => b.textContent));
+    check("… the case tabs carry the same badges", tabs.some(t => t.startsWith("SUS") && t.includes("NOT VALID")) && tabs.some(t => t.startsWith(exp.name) && t.includes("INCOMPLETE")) && !tabs.some(t => (t.startsWith("SUS") || t.startsWith(exp.name) || t.startsWith(ope.name)) && t.includes("PASS")), JSON.stringify(tabs));
+    await p.click(`.ctabs button:has-text("SUS")`); await p.waitForTimeout(150);
+    { const t = (await p.textContent(".rtable")) ?? "";
+      check("… a not-valid case's stress rows say NOT VALID, never PASS", t.includes("did not settle") && (await p.$$(".rtable tbody .nvalid")).length === sus.stresses.length && !(await p.$(".rtable tbody .pass")), t.slice(0, 200)); }
+    await p.click('.rtabs button:text-is("Support loads")'); await p.waitForTimeout(150);
+    check("… its support loads do not say the supports settled", !((await p.textContent(".rtable")) ?? "").includes("the supports settled after"));
+    await p.click('.rtabs button:text-is("Nozzle loads")'); await p.waitForTimeout(150);
+    await p.click(`.ctabs button:has-text("${ope.name}")`); await p.waitForTimeout(150);
+    check("… a nozzle with allowables that could not be checked is NOT CHECKED", !!(await p.$(".rtable tbody .nchk")) && !(await p.$(".rtable tbody .pass")));
+    await p.click('.rtabs button:text-is("Equipment")'); await p.waitForTimeout(150);
+    { const t = (await p.textContent(".rtable")) ?? "";
+      check("… equipment that could not be checked is NOT CHECKED, with what is missing", t.includes("P-TEST") && t.includes("NOT CHECKED") && t.includes("no allowable loads for nozzle") && !t.includes("PASS"), t.slice(0, 300)); }
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(300);
+    await p.click('.tree .ttabs button:has-text("Results")'); await p.waitForTimeout(150);
+    { const t = (await p.textContent(".tree")) ?? "";
+      check("… the tree's Results tab names the case not valid and the element not checked", t.includes("Not valid") && t.includes("Not checked") && t.includes("1 element") && t.includes("not valid"), t); }
+    await p.click('.tree .ttabs button:has-text("Model")'); await p.waitForTimeout(100);
+    check("… the 3D legend says grey is not checked", ((await p.textContent(".legend3d")) ?? "").includes("grey: not checked"));
+    // The report: the warnings, and what was not checked, by name; the not-valid case's tables say so.
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(400);
+    { const t = (await p.textContent(".rsheet")) ?? "", not = (await p.textContent(".rsheet .rchecked .notran")) ?? "", ran = (await p.textContent(".rsheet .rchecked .ran")) ?? "";
+      const hs = await p.$$eval(".rsheet .preport h3", els => els.map(e => e.textContent));
+      check("… the report prints the engine's warnings in their own section", hs.some(h => /^\d+\. Warnings from the analysis$/.test(h)) && ((await p.textContent(".rsheet .rwarn")) ?? "").includes("did not settle (test warning)"), JSON.stringify(hs));
+      check("… what was not checked: the case not valid, the element, the nozzle, the machine", not.includes("Not valid: SUS") && not.includes(`element ${el.from}–${el.to} not checked`) && not.includes("Nozzle loads of") && not.includes("Rotating equipment P-TEST not checked") && !ran.includes("Rotating equipment") && !ran.includes("SUS (") && ran.includes("2 not checked"), not + " | " + ran);
+      check("… the not-valid case's tables carry it in their heading", t.includes("Highest sustained stresses (SUS (not valid))") && ((await p.textContent(".rsheet .uncheck")) ?? "").includes(`${el.from}–${el.to}`)); }
+    // The spreadsheet: a not-valid case says so on every row; out-of-date results cannot be saved.
+    await p.click('.tabs > button:text-is("Results")'); await p.waitForTimeout(150);
+    await p.click('.ribbon button[title^="Chosen cases and reports"]'); await p.waitForTimeout(250);
+    await p.click('.dlg button:has-text("All")'); await p.waitForTimeout(80);
+    await p.click('.dlg button:has-text("Save as a spreadsheet")'); await p.waitForTimeout(250);
+    { const csv = (await p.evaluate(() => window.__calls.filter(c => c[0] === "save_file").map(c => c[1]).pop()))?.data ?? "";
+      const susRows = csv.split("\r\n").filter(l => l.startsWith("SUS"));
+      check("… the spreadsheet marks every row of the not-valid case and lists what was not checked", csv.includes("NOT VALID: SUS") && susRows.length > 0 && susRows.every(l => l.startsWith("SUS (NOT VALID)")) && !susRows.some(l => l.includes("PASS")) && csv.includes("NOT CHECKED: element"), susRows.slice(0, 2).join(" / ")); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(200);
+    // The edit's own solve is held back, so the results stay out of date while the dialog is open.
+    await p.evaluate(() => { window.__patchResults = null; window.__analyzeDelay = 4000; });
+    await p.click('.side button[title="Vessels"]'); await p.waitForTimeout(200);
+    await p.click('.vpage h1 button:has-text("Add a vertical vessel")'); await p.waitForTimeout(150);
+    await p.evaluate(() => window.__calls.push(["mark"]));
+    await p.click('.tabs > button:text-is("Results")'); await p.waitForTimeout(150);
+    await p.click('.ribbon button[title^="Chosen cases and reports"]'); await p.waitForTimeout(250);
+    { const btn = await p.$('.dlg footer .btn.pri');
+      const off = btn ? await btn.isDisabled() : false, why = btn ? await btn.getAttribute("title") : "", said = (await p.textContent(".dlg")) ?? "";
+      await p.$eval(".dlg footer .btn.pri", b => b.click()); await p.waitForTimeout(200);
+      const saved = await p.evaluate(() => { const i = window.__calls.findIndex(c => c[0] === "mark"); return window.__calls.slice(i).some(c => c[0] === "save_file"); });
+      check("… results out of date cannot be saved as a spreadsheet: the button is off, with the reason", off && (why ?? "").includes("out of date") && said.includes("cannot be saved") && !saved, `${off} ${why} ${saved}`); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    check("… and Escape still closes the dialog", !(await p.$(".dlg .outgrid")));
+    await p.evaluate(() => { window.__analyzeDelay = 0; }); await p.waitForTimeout(4200);
+    // A thermowell whose check could not be made in full (no fatigue limit): NOT CHECKED, with why.
+    await p.evaluate(() => { window.__patchTw = l => { if (l[0]) { l[0].pass = null; l[0].missing = ["No fatigue limit: the cyclic stress is not checked."]; } return l; }; });
+    await open("thermowells"); await p.waitForTimeout(300);
+    await p.click('.side button[title="Instruments"]'); await p.waitForTimeout(400);
+    { const tabs = await p.$$eval(".ipage .ctabs button", bs => bs.map(b => b.textContent)), t = (await p.textContent(".ipage .vright")) ?? "";
+      check("… a thermowell not checked shows NOT CHECKED on its tab and its result, with what is missing", (tabs[0] ?? "").includes("NOT CHECKED") && !(tabs[0] ?? "").includes("PASS") && t.includes("No fatigue limit") && /Result.*NOT CHECKED/.test(t), JSON.stringify(tabs)); }
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(400);
+    { const not = (await p.textContent(".rsheet .rchecked .notran")) ?? "", rep = (await p.textContent(".rsheet .twrep")) ?? "";
+      check("… and the report lists it as not checked, not a pass", not.includes("not checked: No fatigue limit") && rep.includes("NOT CHECKED"), not); }
+    await p.evaluate(() => { window.__patchTw = null; });
+    await p.click('.side button[title="Route"]'); await p.waitForTimeout(150); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

@@ -43,10 +43,10 @@ export const SECTIONS: [string, string][] = [
   ["hangers", "Spring hangers"], ["equipment", "Rotating equipment"], ["flanges", "Flange leakage"], ["reliefs", "Relief valve thrust"],
   ["soil", "Soil loads on buried pipe"], ["joints", "Expansion joint movements"], ["modes", "Natural modes"], ["nozzles", "Nozzle loads"],
   ["walls", "Minimum wall"], ["equilibrium", "Equilibrium checks"], ["tables", "Results for the chosen load cases"],
-  ["vessels", "Vessels"], ["instruments", "Thermowells"], ["checked", "What was checked, and what was not"], ["notes", "Your notes"],
+  ["vessels", "Vessels"], ["instruments", "Thermowells"], ["warnings", "Warnings from the analysis"], ["checked", "What was checked, and what was not"], ["notes", "Your notes"],
 ];
 const KEYS = SECTIONS.map(x => x[0]);
-const RESULT_KEYS = new Set(["summary", "stresses", "supports", "design", "hangers", "equipment", "flanges", "reliefs", "soil", "joints", "modes", "nozzles", "walls", "equilibrium", "tables"]);
+const RESULT_KEYS = new Set(["summary", "stresses", "supports", "design", "hangers", "equipment", "flanges", "reliefs", "soil", "joints", "modes", "nozzles", "walls", "equilibrium", "tables", "warnings"]);
 export const sectionName = (k: string) => SECTIONS.find(x => x[0] === k)?.[1] ?? k;
 const setup = (m: Model | undefined): ReportSetup => ({ order: m?.report?.order ?? [], off: m?.report?.off ?? [], notes: m?.report?.notes ?? "", cases: m?.report?.cases ?? [] });
 /** The sections in print order: those listed in the model's order (unknown keys skipped), and each

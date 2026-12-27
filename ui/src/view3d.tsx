@@ -39,7 +39,8 @@ export const segAt = (g: Geom, s: Seg, f: number): [Vec, Vec] => {
 
 /** Stress ratio colours: blue (low) to red (1.0), magenta above; or viridis. */
 export const ratioColour = (r: number, scheme = opts().contours) => {
-  if (r < 0) return "#9AA5B1";
+  // No check (−1) or not checked (NaN, 0.7.24): grey, never a colour of the scale.
+  if (!(r >= 0)) return "#9AA5B1";
   if (r > 1) return "#B0127A";
   const stops = scheme === "viridis" ? ["#440154", "#3B528B", "#21918C", "#5DC863", "#FDE725"] : ["#2B6FD6", "#2BB3D6", "#3BB273", "#E3B505", "#D64545"];
   const k = Math.min(stops.length - 1, Math.floor(r * stops.length));
@@ -1091,6 +1092,8 @@ const Legend = () => {
     <Show when={!md()}>
     <b>{c()?.stresses.length ? `Stress ratio · ${c()!.name}` : "Highest stress ratio of any case"}</b>
     <div class="lbar"><For each={[0, 0.2, 0.4, 0.6, 0.8]}>{v => <i style={{ background: ratioColour(v + 0.1) }}><small>{num(v, 2)}</small></i>}</For><i style={{ background: ratioColour(1.5) }}><small>1.0</small></i><em>over 1</em></div>
+    <span class="catrow lgrey"><i style={{ background: ratioColour(-1) }} />grey: not checked{(results()?.unchecked ?? []).length ? ` (${new Set(results()!.unchecked!.map(u => u.element)).size} not checked: see the summary)` : ""}</span>
+    <Show when={c() && c()!.status === "not settled"}><span class="nvalid">NOT VALID: the supports did not settle in {c()!.name}</span></Show>
     <Show when={worst()}>{w => <span class="mono">Worst {num(w().ratio, 3)} at {results()!.geom.points[w().point]?.label}: {fmt("stress", w().stress)} / {fmt("stress", w().allow)}</span>}</Show>
     </Show>
     <Show when={show().deformed && c() && !md()}><span class="muted">Deformed × <input type="range" min="0" max="3" step="0.05" value={show().scale ? Math.log10(show().scale) / 3 + 0.5 : 0.5} onInput={e => setShowPart({ scale: Math.pow(10, (+e.currentTarget.value - 0.5) * 3) })} /> largest move {fmt("disp", Math.max(...c()!.disp.map(d => Math.hypot(d[0], d[1], d[2]))))}</span></Show>

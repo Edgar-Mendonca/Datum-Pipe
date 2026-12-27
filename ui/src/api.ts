@@ -61,7 +61,7 @@ export interface Model {
 export interface ReportSetup { order: string[]; off: string[]; notes: string; cases: number[] }
 /** A thermowell (0.7.9): shape, material, flow, and the check's coefficients and limits (SI). */
 export interface Thermowell { name: string; node: number; shape: "straight" | "tapered" | "stepped"; length: number; root: number; tip: number; bore: number; step: number; shield: number; tip_t: number; fillet: number; fillet_step: number; e: number; rho_m: number; allow: number; fatigue: number; e_ref: number; fe: number; sensor: number; rho_s: number; mount: "stiffness" | "threaded" | "welded"; mount_k: number; velocity: number; rho_f: number; visc: number; pressure: number; st: number; st_auto: boolean; cd: number; cl: number; cdi: number; ca: number; damping: number; rule: "limit" | "ptc"; limit: number }
-export interface ThermowellCheck { name: string; node: number; pressure: number; rho_f: number; reynolds: number; st: number; fs: number; fn_beam: number; hc: number; fn_: number; ratio: number; rule: string; upper: number; band: boolean; freq_pass: boolean; steady: number; steady_at: number; steady_root: number; steady_step: number; vm: number; vm_at: number; vm_allow: number; cyclic_lift: number; cyclic_drag: number; amp_lift: number; amp_drag: number; kt_root: number; kt_step: number; cyclic: number; cyclic_at: number; fatigue_allow: number; v_ir: number; cyclic_ir: number; hoop: number; p_shank: number; p_tip: number; p_rating: number; scruton: number; allow: number; fatigue: number; pass: boolean; notes: string[]; scope: string[]; sweep: [number, number][] }
+export interface ThermowellCheck { name: string; node: number; pressure: number; rho_f: number; reynolds: number; st: number; fs: number; fn_beam: number; hc: number; fn_: number; ratio: number; rule: string; upper: number; band: boolean; freq_pass: boolean; steady: number; steady_at: number; steady_root: number; steady_step: number; vm: number; vm_at: number; vm_allow: number; cyclic_lift: number; cyclic_drag: number; amp_lift: number; amp_drag: number; kt_root: number; kt_step: number; cyclic: number; cyclic_at: number; fatigue_allow: number; v_ir: number; cyclic_ir: number; hoop: number; p_shank: number; p_tip: number; p_rating: number; scruton: number; allow: number; fatigue: number; pass: boolean | null; missing?: string[]; notes: string[]; scope: string[]; sweep: [number, number][] }
 export interface Out { m: Model; path: string | null; dirty: boolean; undo: boolean; redo: boolean; created: number[]; warnings: string[]; geom: Geom | null; geom_error: string | null }
 
 // ---------- analysis geometry and results (crates/core/src/geom.rs, solve.rs) ----------
@@ -74,7 +74,14 @@ export type Six = [number, number, number, number, number, number];
 export interface Reaction { support: number; node: number; f: Six }
 export interface NozzleLoad { nozzle: number; node: number; local: Six; shear: number; bending: number; ratios: [number, number, number, number]; pass: boolean | null }
 export interface Stress { seg: number; end: number; point: number; stress: number; allow: number; ratio: number; pass: boolean; ii: number; io: number }
-export interface CaseResult { id: number; name: string; kind: CaseKind; disp: Six[]; forces: [Six, Six][]; reactions: Reaction[]; nozzles: NozzleLoad[]; stresses: Stress[]; applied: Six; reacted: Six; imbalance: number; worst: number | null; contacts: Contact[]; iterations: number; friction: Friction[]; equipment?: EquipCheck[]; flanges?: FlangeCheck[]; spectrum?: boolean; combined?: boolean; soil?: SoilLoad[]; joints?: JointMove[] }
+export interface CaseResult { id: number; name: string; kind: CaseKind; disp: Six[]; forces: [Six, Six][]; reactions: Reaction[]; nozzles: NozzleLoad[]; stresses: Stress[]; applied: Six; reacted: Six; imbalance: number; worst: number | null; contacts: Contact[]; iterations: number; friction: Friction[]; equipment?: EquipCheck[]; flanges?: FlangeCheck[]; spectrum?: boolean; combined?: boolean; soil?: SoilLoad[]; joints?: JointMove[];
+  /** How the case was solved (0.7.24): "stabilized" (open supports kept a light stiffness: valid, with a caution) or "not settled" (not valid). */
+  status?: CaseStatus;
+  /** Points whose code stress could not be checked (0.7.24). */
+  unchecked?: number }
+export type CaseStatus = "ok" | "stabilized" | "not settled";
+/** An element whose code stresses were not checked (0.7.24), why, and in which cases. */
+export interface Unchecked { element: number; reason: string; cases: string[] }
 export interface Friction { support: number; node: number; state: "sticking" | "sliding" | "free"; force: V3; normal: number; mu: number }
 export interface Contact { support: number; node: number; dir: V3; state: "touching" | "open" | "lifted off"; movement: number; gap: number }
 export interface Wall { element: number; case: number; p: number; t: number; s: number; t_design: number; t_min: number; t_nominal_needed: number; t_nominal: number; hoop: number; ratio: number; pass: boolean; at: string; i: number; od: number; thick: boolean }
@@ -82,7 +89,7 @@ export interface Sif { ii: number; io: number; k: number; h: number }
 export interface SolveStats { equations: number; nonzeros: number; residual: number; ms: number }
 /** A support's design loads (0.7.7): each force and moment's largest and smallest over the load cases, with their cases. */
 export interface DesignLoad { support: number; node: number; max: Six; max_case: Six; min: Six; min_case: Six; force: number; force_case: number; moment: number; moment_case: number }
-export interface Results { design?: DesignLoad[]; design_cases?: number[]; geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; mass?: V3 }
+export interface Results { unchecked?: Unchecked[]; design?: DesignLoad[]; design_cases?: number[]; geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; mass?: V3 }
 export interface Mode { n: number; freq: number; period: number; shape: Six[]; participation: V3; mass_frac: V3 }
 export interface LinkCheck { index: number; vessel: string; nozzle: string; case: string; local: Six; stress: number; allow: number; ratio: number; pass: boolean }
 export interface Check { bench: number; name: string; quantity: string; q: string; reference: number; result: number; error: number; tolerance: number; source: string; pass: boolean }
@@ -128,7 +135,7 @@ export interface Coef { single: [number, number, number]; de_cap: number; de_ove
 export interface PumpAllow { nozzle: number; f: V3; m: V3; fr: number; mr: number }
 export interface Equipment { name: string; kind: EquipKind; nozzles: number[]; reference: number; shaft: V3; factor: number; coef: Coef; pump: PumpAllow[] }
 export interface EquipRow { what: string; unit: string; value: number; allow: number; ratio: number }
-export interface EquipCheck { name: string; kind: EquipKind; rows: EquipRow[]; pass: boolean }
+export interface EquipCheck { name: string; kind: EquipKind; rows: EquipRow[]; pass: boolean | null; missing?: string[] }
 export type PartKind = { kind: "cylinder" } | { kind: "ellipsoidal" } | { kind: "torispherical"; crown: number; knuckle: number } | { kind: "hemispherical" } | { kind: "cone"; d_end: number };
 export type VPart = { name: string; d: number; len: number; t: number; e: number } & PartKind;
 export interface VNozzle { name: string; part: number; pos: number; angle: number; nps: string; od: number; t: number; pipe: boolean; leg: number; pad_od: number; pad_t: number; pad_leg: number; proj: number; link?: number }

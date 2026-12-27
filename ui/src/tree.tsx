@@ -3,7 +3,7 @@
 // opens the dialog that edits that kind of item.
 import { For, Show, createSignal, createMemo, JSX } from "solid-js";
 import { model, sel, setSel, setView, setTab } from "./store";
-import { results, stale, setCaseId } from "./rstate";
+import { results, stale, setCaseId, caseVerdict, notValid } from "./rstate";
 import { Icon } from "./ui";
 import { Help } from "./help";
 import { num } from "./api";
@@ -88,9 +88,11 @@ const ResultsTree = () => {
       <div class="tlist">
         <div class="troot static"><b>Analyzed {r()!.cases.length} load cases</b><small>{r()!.stats.equations} equations · {stale() ? "out of date" : "up to date"}</small></div>
         <Head>Code stresses · worst ratio</Head>
-        <For each={r()!.cases.filter(c => c.stresses.length)}>{c => { const w = worst(c); return <button class="ti" onClick={() => { setCaseId(c.id); setView("results"); }}><span class="tw" /><b>{c.name}</b><em classList={{ bad: w.ratio > 1 }}>{num(w.ratio, 3)}{w.point >= 0 ? ` at ${r()!.geom.points[w.point]?.label ?? ""}` : ""}</em></button>; }}</For>
+        <For each={r()!.cases.filter(c => c.stresses.length)}>{c => { const w = worst(c); return <button class="ti" onClick={() => { setCaseId(c.id); setView("results"); }}><span class="tw" /><b>{c.name}</b><em classList={{ bad: w.ratio > 1 && !notValid(c), nchk: typeof caseVerdict(c) === "string" }}>{num(w.ratio, 3)}{w.point >= 0 ? ` at ${r()!.geom.points[w.point]?.label ?? ""}` : ""}{caseVerdict(c) === "not valid" ? " · not valid" : caseVerdict(c) === "incomplete" || caseVerdict(c) === "not checked" ? " · not checked in part" : ""}</em></button>; }}</For>
         <Head>Checks</Head>
         <button class="ti" onClick={() => setView("results")}><span class="tw" /><b>Equilibrium</b><em classList={{ ok: r()!.cases.every(c => c.spectrum || c.combined || c.imbalance <= 1e-6), bad: r()!.cases.some(c => !c.spectrum && !c.combined && c.imbalance > 1e-6) }}>{r()!.cases.every(c => c.spectrum || c.combined || c.imbalance <= 1e-6) ? "balanced ✓" : "check"}</em></button>
+        <Show when={r()!.cases.some(notValid)}><button class="ti tnv" onClick={() => setView("results")}><span class="tw" /><b>Not valid</b><em class="nchk">{r()!.cases.filter(notValid).map(c => c.name).join(", ")}</em></button></Show>
+        <Show when={(r()!.unchecked ?? []).length}><button class="ti tnc" onClick={() => setView("results")}><span class="tw" /><b>Not checked</b><em class="nchk">{new Set(r()!.unchecked!.map(u => u.element)).size} {new Set(r()!.unchecked!.map(u => u.element)).size === 1 ? "element" : "elements"}</em></button></Show>
         <Show when={r()!.walls.length}><button class="ti" onClick={() => setView("results")}><span class="tw" /><b>Minimum wall</b><em classList={{ ok: r()!.walls.every(w => w.pass), bad: !r()!.walls.every(w => w.pass) }}>{num(Math.max(...r()!.walls.map(w => w.ratio)), 3)}</em></button></Show>
         <Show when={r()!.modes?.length}><button class="ti" onClick={() => setView("results")}><span class="tw" /><b>Lowest natural frequency</b><em>{num(r()!.modes![0].freq, 3)} Hz</em></button></Show>
         <Head>Tables and report</Head>

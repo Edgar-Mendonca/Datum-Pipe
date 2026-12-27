@@ -10,6 +10,7 @@ import { Help } from "./help";
 import { F, T } from "./props";
 import { toU, unit, fmt } from "./units";
 import { Badge } from "./results";
+import type { Verdict } from "./rstate";
 
 export const [twChecks, setTwChecks] = createSignal<ThermowellCheck[]>([]);
 const refresh = () => {
@@ -87,7 +88,7 @@ const WellDrawing = (p: { w: Thermowell }) => {
   );
 };
 
-const Row = (p: { l: string; v: string; ok?: boolean | null; note?: string }) => <tr><td>{p.l}</td><td class="r">{p.v}</td><td>{p.note ?? ""}</td><td><Show when={p.ok !== undefined}><Badge pass={p.ok ?? null} /></Show></td></tr>;
+const Row = (p: { l: string; v: string; ok?: Verdict; note?: string }) => <tr><td>{p.l}</td><td class="r">{p.v}</td><td>{p.note ?? ""}</td><td><Show when={p.ok !== undefined}><Badge pass={p.ok ?? null} /></Show></td></tr>;
 
 const TwResults = (p: { c: ThermowellCheck; w: Thermowell }) => {
   const c = () => p.c;
@@ -102,14 +103,15 @@ const TwResults = (p: { c: ThermowellCheck; w: Thermowell }) => {
       <Row l="Frequency ratio f_s / f_n" v={num(c().ratio, 3)} note={c().rule} ok={c().freq_pass} />
       <Row l="In-line resonance velocity (2 f_s = f_n)" v={fmt("speed", c().v_ir)} note={`cyclic stress there ${fmt("stress", c().cyclic_ir)}`} />
       <Row l="Steady stress from drag (largest)" v={fmt("stress", c().steady)} note={`${at(c().steady_at)}; for information`} />
-      <Row l="Steady von Mises stress with the pressure" v={fmt("stress", c().vm)} note={`${at(c().vm_at)}; limit 1.5 S ${fmt("stress", c().vm_allow)}`} ok={c().allow > 0 ? c().vm <= c().vm_allow : null} />
+      <Row l="Steady von Mises stress with the pressure" v={fmt("stress", c().vm)} note={`${at(c().vm_at)}; limit 1.5 S ${fmt("stress", c().vm_allow)}`} ok={c().allow > 0 ? c().vm <= c().vm_allow : "not checked"} />
       <Row l="Cyclic stress, lift (at f_s) · in line (at 2 f_s)" v={`${fmt("stress", c().cyclic_lift)} · ${fmt("stress", c().cyclic_drag)}`} note={`dynamic factors ${num(c().amp_lift, 3)} · ${num(c().amp_drag, 3)}`} />
-      <Row l="Cyclic stress K_t √(Sd² + Sl²)" v={fmt("stress", c().cyclic)} note={`${at(c().cyclic_at)}; K_t ${num(c().kt_root, 3)} at the root${c().kt_step ? `, ${num(c().kt_step, 3)} at the step` : ""}; fatigue limit ${fmt("stress", c().fatigue_allow)}`} ok={c().fatigue > 0 ? c().cyclic <= c().fatigue_allow : null} />
-      <Row l="Pressure rating (shank · tip)" v={fmt("press", c().p_rating)} note={`${fmt("press", c().p_shank)} · ${c().p_tip > 0 ? fmt("press", c().p_tip) : "tip not checked"}; at ${fmt("press", c().pressure)}`} ok={c().allow > 0 ? c().pressure <= c().p_rating : null} />
+      <Row l="Cyclic stress K_t √(Sd² + Sl²)" v={fmt("stress", c().cyclic)} note={`${at(c().cyclic_at)}; K_t ${num(c().kt_root, 3)} at the root${c().kt_step ? `, ${num(c().kt_step, 3)} at the step` : ""}; fatigue limit ${fmt("stress", c().fatigue_allow)}`} ok={c().fatigue > 0 ? c().cyclic <= c().fatigue_allow : "not checked"} />
+      <Row l="Pressure rating (shank · tip)" v={fmt("press", c().p_rating)} note={`${fmt("press", c().p_shank)} · ${c().p_tip > 0 ? fmt("press", c().p_tip) : "tip not checked"}; at ${fmt("press", c().pressure)}`} ok={c().allow > 0 ? (c().pressure <= c().p_rating ? (c().p_tip > 0 ? true : "incomplete") : false) : "not checked"} />
       <Row l="Hoop stress from the outside pressure" v={fmt("stress", c().hoop)} note="Lamé at the bore; for information" />
       <Row l="Scruton number π² ζ (ρ_m/ρ)(1 − (d/B)²)" v={num(c().scruton, 3)} note="for information" />
-      <tr class="tot"><td><b>Result</b></td><td /><td /><td><Badge pass={c().pass} /></td></tr>
+      <tr class="tot"><td><b>Result</b></td><td /><td>{twMissing(c()).join(" ")}</td><td><Badge pass={twVerdict(c())} why={twMissing(c()).join(" ") || undefined} /></td></tr>
     </tbody></table>
+    <Show when={twVerdict(c()) === "not checked"}><div class="twmissing"><b>Not checked</b>, so not a pass:<ul class="missing">{twMissing(c()).map(x => <li>{x}</li>)}</ul></div></Show>
     <For each={c().notes}>{n => <p class="muted small">{n}</p>}</For>
     <Show when={c().scope.length}><div class="twscope"><b>Outside the range of the standard's equations</b> (a note, not a fail):<For each={c().scope}>{n => <p class="muted small">{n}</p>}</For></div></Show>
   </>;
@@ -131,7 +133,7 @@ export const InstrumentsPage = () => {
       <Show when={mod() === "thermowells"}>
         <p class="muted small">A wake frequency and stress check that calculates using the equations of ASME PTC 19.3 TW: the vortex shedding frequency against the well's natural frequency (a beam model of its shape with shear, the sensor, the fluid's added mass and the mounting), the standard's acceptance rules, and the steady, cyclic and pressure checks. The coefficients, allowables and fatigue limit are your inputs, filled with typical values: check them against your code edition and your material.</p>
         <Show when={w()} fallback={<div class="emptypage"><b>No thermowells yet</b><span>Add one: a tapered well with example values to change. Put it at a node of the piping to take the line's pressure and fluid density, or leave it on its own. Or open File › Steam line on a pipe rack (TW-301).</span><p class="ibtns"><button class="btn pri" onClick={add}>Add a thermowell</button></p></div>}>
-          <div class="ctabs"><For each={list()}>{(x, k) => <button classList={{ on: k() === i() }} onClick={() => setTwNo(k())}><b>{x.name}</b><small>{x.node ? `node ${x.node}` : "on its own"}</small><Badge pass={twChecks()[k()]?.pass} /></button>}</For></div>
+          <div class="ctabs"><For each={list()}>{(x, k) => <button classList={{ on: k() === i() }} onClick={() => setTwNo(k())}><b>{x.name}</b><small>{x.node ? `node ${x.node}` : "on its own"}</small><Badge pass={twChecks()[k()] ? twVerdict(twChecks()[k()]) : undefined} why={twChecks()[k()] ? twMissing(twChecks()[k()]).join(" ") || undefined : undefined} /></button>}</For></div>
           <div class="vgrid">
             <div class="vleft">
               <h4>Well</h4>
@@ -182,13 +184,21 @@ export const instrumentReport = () => {
   return [() => <div>
     <p class="muted small">Wake frequency and stress check using the equations of ASME PTC 19.3 TW, the natural frequency from a beam model with shear; coefficients, allowables and fatigue limits are the user's inputs (check against your code edition).</p>
     <table class="tbl twrep"><thead><tr><th>Tag</th><th>Shape</th><th class="r">L ({unit("len")})</th><th class="r">A / B</th><th class="r">V ({unit("speed")})</th><th class="r">f_s (Hz)</th><th class="r">f_n (Hz)</th><th class="r">f_s/f_n</th><th class="r">Limit</th><th class="r">Steady VM ({unit("stress")})</th><th class="r">Cyclic</th><th class="r">Fatigue limit</th><th class="r">P rating ({unit("press")})</th><th>Result</th></tr></thead><tbody>
-      <For each={l}>{(w, k) => { const c = cs[k()]; return <Show when={c}><tr><td>{w.name}{w.node ? ` (node ${w.node})` : ""}</td><td>{w.shape}</td><td class="r">{num(toU("len", w.length), 4)}</td><td class="r">{num(toU("len", w.root), 3)} / {num(toU("len", w.tip), 3)}</td><td class="r">{num(toU("speed", w.velocity), 3)}</td><td class="r">{num(c!.fs, 4)}</td><td class="r">{num(c!.fn_, 4)}</td><td class="r">{num(c!.ratio, 3)}</td><td class="r">{c!.band ? `${num(c!.upper, 2)}, not 0.4–0.6` : num(c!.upper, 2)}</td><td class="r">{num(toU("stress", c!.vm), 3)}</td><td class="r">{num(toU("stress", c!.cyclic), 3)}</td><td class="r">{num(toU("stress", c!.fatigue_allow), 3)}</td><td class="r">{num(toU("press", c!.p_rating), 4)}</td><td><Badge pass={c!.pass} /></td></tr></Show>; }}</For></tbody></table>
-    <For each={l}>{(w, k) => { const c = cs[k()]; return <Show when={c && (c.notes.length || c.scope.length)}><p class="muted small"><b>{w.name}:</b> {[...c!.notes, ...c!.scope].join(" ")}</p></Show>; }}</For></div>];
+      <For each={l}>{(w, k) => { const c = cs[k()]; return <Show when={c}><tr><td>{w.name}{w.node ? ` (node ${w.node})` : ""}</td><td>{w.shape}</td><td class="r">{num(toU("len", w.length), 4)}</td><td class="r">{num(toU("len", w.root), 3)} / {num(toU("len", w.tip), 3)}</td><td class="r">{num(toU("speed", w.velocity), 3)}</td><td class="r">{num(c!.fs, 4)}</td><td class="r">{num(c!.fn_, 4)}</td><td class="r">{num(c!.ratio, 3)}</td><td class="r">{c!.band ? `${num(c!.upper, 2)}, not 0.4–0.6` : num(c!.upper, 2)}</td><td class="r">{num(toU("stress", c!.vm), 3)}</td><td class="r">{num(toU("stress", c!.cyclic), 3)}</td><td class="r">{num(toU("stress", c!.fatigue_allow), 3)}</td><td class="r">{num(toU("press", c!.p_rating), 4)}</td><td><Badge pass={twVerdict(c!)} /></td></tr></Show>; }}</For></tbody></table>
+    <For each={l}>{(w, k) => { const c = cs[k()]; return <Show when={c && (c.notes.length || c.scope.length || twMissing(c).length)}><p class="muted small"><b>{w.name}:</b> {twVerdict(c!) === "not checked" ? `Not checked: ${twMissing(c!).join(" ")} ` : ""}{[...c!.notes, ...c!.scope].join(" ")}</p></Show>; }}</For></div>];
 };
 
-// What was checked (0.7.23): the thermowells whose check came back.
+/** A thermowell's verdict (0.7.24): the engine's pass, or not checked (null) when a check could not
+ *  be made; never a pass for want of an input. */
+export const twVerdict = (c: ThermowellCheck): Verdict => c.pass === null ? "not checked" : c.pass;
+const twMissing = (c: ThermowellCheck) => c.missing ?? [];
+
+// What was checked (0.7.23): the thermowells whose check came back; 0.7.24: only those whose every
+// check was made count as checked, the others are listed with what stopped them.
 export const instrumentChecked = () => {
   const l = list(), cs = twChecks();
-  const done = l.filter((_, k) => cs[k]);
-  return done.length ? { ran: [`Thermowells, using the equations of ASME PTC 19.3 TW: wake frequency, steady and cyclic stress and the pressure rating of ${done.map(w => w.name).join(", ")}; ${l.filter((_, k) => cs[k] && !cs[k].pass).length} failing.`], not: ["Thermowells: the coefficients, allowables and fatigue limits are your inputs; check them against your code edition."] } : { ran: [], not: [] };
+  const done = l.filter((_, k) => cs[k] && cs[k].pass !== null), notDone = l.map((w, k) => [w, cs[k]] as const).filter(([, c]) => c && c.pass === null);
+  const ran = done.length ? [`Thermowells, using the equations of ASME PTC 19.3 TW: wake frequency, steady and cyclic stress and the pressure rating of ${done.map(w => w.name).join(", ")}; ${l.filter((_, k) => cs[k] && cs[k].pass === false).length} failing.`] : [];
+  const not = [...notDone.map(([w, c]) => `Thermowell ${w.name} not checked: ${twMissing(c!).join(" ") || "a check could not be made."}`), ...(done.length || notDone.length ? ["Thermowells: the coefficients, allowables and fatigue limits are your inputs; check them against your code edition."] : [])];
+  return { ran, not };
 };

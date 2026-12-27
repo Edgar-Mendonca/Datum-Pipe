@@ -7,7 +7,7 @@ import { model, setSel, setView, openMenu, toast } from "./store";
 import { C } from "./cmds";
 import { G, S, B } from "./ribbon";
 import { Help } from "./help";
-import { results, stale, solving, show, setShowPart, curCase, setCaseId, setModeNo } from "./rstate";
+import { results, stale, solving, show, setShowPart, curCase, setCaseId, setModeNo, Verdict, caseVerdict, notValid, rowVerdict, nozzleNotChecked, statusText } from "./rstate";
 import { unit, toU } from "./units";
 import { supName } from "./panels";
 import { Icon } from "./ui";
@@ -22,13 +22,35 @@ export const checkText = (kind: string) => kind === "occ" ? `≤ ${model()?.sett
 const openTable = (k: string) => { setTableKind(k); setView("results"); };
 
 // Reactive (0.7.17): a badge drawn before its check arrives (the thermowell tabs) follows it.
-export const Badge = (p: { pass: boolean | null | undefined }) => <>{p.pass === null || p.pass === undefined ? <span class="muted">—</span> : <span class={p.pass ? "pass" : "fail"}>{p.pass ? "PASS" : "FAIL"}</span>}</>;
-/** A case passes when its stresses, nozzle loads and equipment checks all do; null when nothing in it is checked. */
-const casePass = (c: CaseResult) => {
-  const eq = c.equipment ?? [];
-  const checked = c.stresses.length || c.nozzles.some(z => z.pass !== null) || eq.length || (c.flanges ?? []).some(f => f.rating > 0);
-  if (!checked) return null;
-  return c.stresses.every(s => s.pass) && c.nozzles.every(z => z.pass !== false) && eq.every(e => e.pass) && (c.flanges ?? []).every(f => f.rating <= 0 || f.pass);
+// 0.7.24: four looks: PASS, FAIL, NOT CHECKED (grey: the check could not be made, never a pass;
+// INCOMPLETE when part of it was) and NOT VALID (amber: the case's solve did not settle); — where
+// there is nothing to check. `why` is the tooltip.
+const BADGE: Record<string, [string, string]> = { "not checked": ["nchk", "NOT CHECKED"], incomplete: ["nchk", "INCOMPLETE"], "not valid": ["nvalid", "NOT VALID"] };
+export const Badge = (p: { pass: Verdict; why?: string }) => <>{p.pass === null || p.pass === undefined ? <span class="muted">—</span>
+  : typeof p.pass === "string" ? <span class={BADGE[p.pass][0]} title={p.why ?? (p.pass === "not valid" ? "The supports did not settle in this case: its results are not valid." : "Not every check that applies could be made: see the stress summary.")}>{BADGE[p.pass][1]}</span>
+  : <span class={p.pass ? "pass" : "fail"} title={p.why}>{p.pass ? "PASS" : "FAIL"}</span>}</>;
+/** A case's verdict (0.7.24: see `caseVerdict`). */
+const casePass = caseVerdict;
+/** A caution mark for a case solved with a light stiffness at open supports (its results are valid). */
+export const Caution = (p: { c: CaseResult }) => <Show when={p.c.status === "stabilized"}><span class="caution" title={statusText(p.c)}>⚠ stabilized</span></Show>;
+/** Above a not-valid case's tables: its numbers are shown, but none of its checks is a pass. */
+const NotValidLine = (p: { c: CaseResult }) => <Show when={notValid(p.c)}><p class="warnline nvline">{statusText(p.c)}</p></Show>;
+/** A case's name in a heading, with "not valid" when its solve did not settle. */
+const cname = (c: CaseResult) => notValid(c) ? `${c.name} (not valid)` : c.name;
+/** What the summary says beside its table (0.7.24): each element whose code stresses were not
+ *  checked, why and in which cases, and each case whose solve was not plain. */
+export const NotChecked = (p: { r: Results }) => {
+  const el = (id: number) => { const e = model()?.elements.find(x => x.id === id); return e ? `${e.from}–${e.to}` : `element ${id}`; };
+  const odd = () => p.r.cases.filter(c => c.status && c.status !== "ok");
+  return <Show when={(p.r.unchecked ?? []).length || odd().length}>
+    <div class="uncheck">
+      <Show when={(p.r.unchecked ?? []).length}><h4>Not checked</h4>
+        <p class="muted small">The code stresses of these elements could not be checked. Their cases are incomplete, not passes.</p>
+        <table class="tbl uctable"><thead><tr><Th>Element</Th><Th>Why</Th><Th>Cases</Th></tr></thead><tbody>
+          <For each={p.r.unchecked}>{u => <tr><td>{el(u.element)}</td><td>{u.reason}</td><td>{u.cases.join(", ")}</td></tr>}</For></tbody></table></Show>
+      <Show when={odd().length}><h4>How the cases were solved</h4><ul class="cstatus"><For each={odd()}>{c => <li classList={{ nv: notValid(c) }}>{statusText(c)}</li>}</For></ul></Show>
+    </div>
+  </Show>;
 };
 
 export const ResultsRibbon = () => {
@@ -80,7 +102,7 @@ export const ResultsPage = () => {
         <Show when={r()!.warnings.length}><p class="warnline">{r()!.warnings.join(" ")}</p></Show>
         <div class="rtabs"><For each={TABLES}>{([k, l]) => <button classList={{ on: tableKind() === k }} onClick={() => setTableKind(k)}>{l}</button>}</For></div>
         <Show when={!["summary", "wall", "equilibrium", "relief", "modes", "design", "hangers"].includes(tableKind())}>
-          <div class="ctabs"><For each={r()!.cases}>{x => <button classList={{ on: x.id === c()?.id }} onClick={() => setCaseId(x.id)}><b>{x.name}</b><small>{KIND[x.kind]}</small><Badge pass={casePass(x)} /></button>}</For></div>
+          <div class="ctabs"><For each={r()!.cases}>{x => <button classList={{ on: x.id === c()?.id }} onClick={() => setCaseId(x.id)}><b>{x.name}</b><small>{KIND[x.kind]}</small><Badge pass={casePass(x)} /><Caution c={x} /></button>}</For></div>
         </Show>
         <div class="rtable">
           <Show when={tableKind() === "summary"}><Summary r={r()!} /></Show>
@@ -105,15 +127,16 @@ export const ResultsPage = () => {
   );
 };
 
-export const Summary = (p: { r: Results }) => (
-  <table class="tbl"><thead><tr><Th>Case</Th><Th>Kind</Th><Th>Check</Th><Th r>Highest ratio</Th><Th>At</Th><Th r>Stress {u("stress")}</Th><Th r>Allowable</Th><Th>Result</Th><Th r>Equilibrium</Th></tr></thead><tbody>
-    <For each={p.r.cases}>{c => { const w = c.worst !== null ? c.stresses[c.worst] : null; return <tr class="f" onClick={() => { setCaseId(c.id); setTableKind(c.stresses.length ? "stress" : "supports"); }}>
+export const Summary = (p: { r: Results }) => (<>
+  <table class="tbl sumtable"><thead><tr><Th>Case</Th><Th>Kind</Th><Th>Check</Th><Th r>Highest ratio</Th><Th>At</Th><Th r>Stress {u("stress")}</Th><Th r>Allowable</Th><Th>Result</Th><Th r>Equilibrium</Th></tr></thead><tbody>
+    <For each={p.r.cases}>{c => { const w = c.worst !== null ? c.stresses[c.worst] : null; return <tr class="f" data-case={c.id} onClick={() => { setCaseId(c.id); setTableKind(c.stresses.length ? "stress" : "supports"); }}>
       <td><b>{c.name}</b></td><td>{KIND[c.kind]}</td><td>{c.spectrum && c.kind === "ope" ? "Amplitudes, not checked" : checkText(c.kind)}</td>
       <td class="r">{w ? num(w.ratio, 3) : "—"}</td><td>{w ? p.r.geom.points[w.point]?.label : ""}</td><td class="r">{w ? v("stress", w.stress) : ""}</td><td class="r">{w ? v("stress", w.allow) : ""}</td>
-      <td><Badge pass={casePass(c)} /></td><td class="r" classList={{ bad: c.imbalance > 1e-6 }}>{c.spectrum || c.combined ? "not applicable" : c.imbalance < 1e-12 ? "< 1e-12" : c.imbalance.toExponential(1)}</td></tr>; }}</For>
+      <td><Badge pass={casePass(c)} why={(c.unchecked ?? 0) > 0 ? `${c.unchecked} ${c.unchecked === 1 ? "point" : "points"} of this case could not be checked: see Not checked below.` : undefined} /> <Caution c={c} /></td><td class="r" classList={{ bad: c.imbalance > 1e-6 }}>{c.spectrum || c.combined ? "not applicable" : c.imbalance < 1e-12 ? "< 1e-12" : c.imbalance.toExponential(1)}</td></tr>; }}</For>
     <Show when={p.r.walls.length}><tr class="f" onClick={() => setTableKind("wall")}><td><b>Pressure</b></td><td>Minimum wall</td><td>Nominal wall ≥ needed</td><td class="r">{num(Math.max(...p.r.walls.map(w => w.ratio)), 3)}</td><td /><td /><td /><td><Badge pass={p.r.walls.every(w => w.pass)} /></td><td /></tr></Show>
   </tbody></table>
-);
+  <NotChecked r={p.r} />
+</>);
 
 /** Every expansion joint's movement (0.7.16): in one case, or (in the report) in every case, for
  *  the maker's limits. Opening is the change of length across the joint (its own growth too). */
@@ -145,10 +168,12 @@ export const Stresses = (p: { r: Results; c: CaseResult; print?: boolean }) => {
   const order = createMemo(() => { const m = model(); const idx = new Map((m?.elements ?? []).map((e, i) => [e.id, i])); return (si: number) => idx.get(p.r.geom.segs[si]?.element) ?? 0; });
   const rows = createMemo(() => { const s = [...p.c.stresses]; return worst() ? s.sort((a, b) => b.ratio - a.ratio) : s.sort((a, b) => order()(a.seg) - order()(b.seg)); });
   const el = (si: number) => { const e = model()?.elements.find(x => x.id === p.r.geom.segs[si]?.element); return e ? `${e.from}–${e.to}${p.r.geom.segs[si]?.jacket ? " jacket" : ""}` : ""; };
-  return <Show when={p.c.stresses.length} fallback={<p class="muted">{KIND[p.c.kind]} cases have no code stress check: see the support and nozzle loads.</p>}>
+  return <Show when={p.c.stresses.length} fallback={<p class="muted">{(p.c.unchecked ?? 0) > 0 ? "No point of this case could be checked: see Not checked in the summary." : `${KIND[p.c.kind]} cases have no code stress check: see the support and nozzle loads.`}</p>}>
+    <NotValidLine c={p.c} />
+    <Show when={(p.c.unchecked ?? 0) > 0}><p class="warnline">{p.c.unchecked} {p.c.unchecked === 1 ? "point" : "points"} of this case could not be checked and {p.c.unchecked === 1 ? "is" : "are"} not listed: see Not checked in the summary. The case is incomplete, not a pass.</p></Show>
     <p class="ibtns"><Show when={!p.print}><label class="chk"><input type="checkbox" checked={worst()} onChange={e => setWorst(e.currentTarget.checked)} />Worst first</label></Show><span class="muted small">{p.c.kind === "sus" ? "Sustained longitudinal stress SL (pressure and weight, wall less corrosion) against the hot allowable Sh." : p.c.kind === "exp" ? "Displacement stress range SE (nominal wall, in- and out-of-plane SIFs) against the allowable range SA." : `Sustained plus occasional stress against ${model()?.settings.occ_k ?? 1.33} Sh.`}</span></p>
     <table class="tbl"><thead><tr><Th>Point</Th><Th>Element</Th><Th r>Stress {u("stress")}</Th><Th r>Allowable</Th><Th r>Ratio</Th><Th r>SIF in / out</Th><Th>Result</Th></tr></thead><tbody>
-      <For each={rows()}>{s => <tr class="f" onClick={() => jump(nodeOf(p.r, s.point))}><td>{p.r.geom.points[s.point]?.label}</td><td>{el(s.seg)}</td><td class="r">{v("stress", s.stress)}</td><td class="r">{v("stress", s.allow)}</td><td class="r"><b>{num(s.ratio, 3)}</b></td><td class="r">{num(s.ii, 3)} / {num(s.io, 3)}</td><td><Badge pass={s.pass} /></td></tr>}</For></tbody></table>
+      <For each={rows()}>{s => <tr class="f" onClick={() => jump(nodeOf(p.r, s.point))}><td>{p.r.geom.points[s.point]?.label}</td><td>{el(s.seg)}</td><td class="r">{v("stress", s.stress)}</td><td class="r">{v("stress", s.allow)}</td><td class="r"><b>{num(s.ratio, 3)}</b></td><td class="r">{num(s.ii, 3)} / {num(s.io, 3)}</td><td><Badge pass={rowVerdict(p.c, s.pass)} /></td></tr>}</For></tbody></table>
   </Show>;
 };
 
@@ -179,7 +204,8 @@ export const Supports = (p: { r: Results; c: CaseResult }) => {
   const m = () => model();
   return <>
     <p class="muted small">The force and moment each support puts on the pipe, in global axes (Y up): a rest carrying weight shows a positive FY. The support itself carries the same load the other way. One-way rests and supports with a gap show whether they are touching, open or lifted off, with the pipe's movement along them; supports with friction whether they stick or slide, with the friction force (included in the loads).</p>
-    <Show when={p.c.contacts?.length}><p class="muted small">{p.c.name}: the supports settled after {p.c.iterations} {p.c.iterations === 1 ? "solve" : "solves"}.</p></Show>
+    <NotValidLine c={p.c} />
+    <Show when={p.c.contacts?.length && !notValid(p.c)}><p class="muted small">{p.c.name}: the supports settled after {p.c.iterations} {p.c.iterations === 1 ? "solve" : "solves"}.{p.c.status === "stabilized" ? " Some open or sliding supports kept a light stiffness of 1 N/mm so the case could be solved." : ""}</p></Show>
     <table class="tbl"><thead><tr><Th>Node</Th><Th>Support</Th><Th>Tag</Th><Th>State</Th><Th r>FX {u("force")}</Th><Th r>FY</Th><Th r>FZ</Th><Th r>MX {u("moment")}</Th><Th r>MY</Th><Th r>MZ</Th></tr></thead><tbody>
       <For each={p.c.reactions} fallback={<tr><td colSpan={10} class="muted">No supports.</td></tr>}>{x => { const s = m()?.supports.find(y => y.id === x.support); return <tr class="f" onClick={() => jump(x.node)}><td>{x.node}</td><td>{s ? supName(s.kind) : ""}</td><td>{s?.tag}</td><td>{contactText(p.c, x.support)}</td><For each={[0, 1, 2]}>{k => <td class="r">{v("force", x.f[k])}</td>}</For><For each={[3, 4, 5]}>{k => <td class="r">{v("moment", x.f[k])}</td>}</For></tr>; }}</For></tbody></table>
   </>;
@@ -207,10 +233,11 @@ export const DesignTable = (p: { r: Results }) => {
 
 export const Nozzles = (p: { r: Results; c: CaseResult }) => (
   <Show when={p.c.nozzles.length} fallback={<p class="muted">No nozzle points in the model. Select the node at an equipment nozzle and use Supports › Nozzle Point.</p>}>
+    <NotValidLine c={p.c} />
     <p class="muted small">The load the pipe puts on each nozzle, in the nozzle's axes: a along the nozzle, b and c across it. Ratios against the allowables you entered (— where none is given).</p>
     <table class="tbl"><thead><tr><Th>Nozzle</Th><Th r>Fa {u("force")}</Th><Th r>Fb</Th><Th r>Fc</Th><Th r>Ma (torsion) {u("moment")}</Th><Th r>Mb</Th><Th r>Mc</Th><Th r>Shear</Th><Th r>Bending</Th><Th r>Ratios a · s · t · b</Th><Th>Result</Th></tr></thead><tbody>
       <For each={p.c.nozzles}>{z => <tr class="f" onClick={() => jump(z.node)}><td>{model()?.nozzles.find(x => x.id === z.nozzle)?.name} ({z.node})</td><For each={[0, 1, 2]}>{k => <td class="r">{v("force", z.local[k])}</td>}</For><For each={[3, 4, 5]}>{k => <td class="r">{v("moment", z.local[k])}</td>}</For>
-        <td class="r">{v("force", z.shear)}</td><td class="r">{v("moment", z.bending)}</td><td class="r">{z.ratios.map(x => x ? num(x, 2) : "—").join(" · ")}</td><td><Badge pass={z.pass} /></td></tr>}</For></tbody></table>
+        <td class="r">{v("force", z.shear)}</td><td class="r">{v("moment", z.bending)}</td><td class="r">{z.ratios.map(x => x ? num(x, 2) : "—").join(" · ")}</td><td><Badge pass={nozzleNotChecked(p.c, z) ? "not checked" : rowVerdict(p.c, z.pass)} why={nozzleNotChecked(p.c, z) ? "Nothing holds the pipe at this nozzle (no anchor or support at its node): its loads are not checked." : undefined} /></td></tr>}</For></tbody></table>
   </Show>
 );
 
@@ -223,8 +250,10 @@ export const Hangers = (p: { r: Results }) => <Show when={p.r.hangers?.length} f
 
 export const EquipTable = (p: { c: CaseResult }) => <Show when={p.c.equipment?.length} fallback={<p class="muted">{(model()?.equipment?.length ?? 0) ? "Equipment is checked in the cases that are loads (operating, sustained), not in ranges: pick one of those." : "No rotating equipment. Group the nozzle points of a pump, compressor or turbine with Supports › Equipment Checks."}</p>}>
   <p class="muted small">Turbines and compressors: the published criteria as equations, in the standard's units (lb, ft·lb, inches). Pumps: the components and resultants against your table values. The coefficients are your inputs, filled with typical values: check them against your standard's edition.</p>
+  <NotValidLine c={p.c} />
   <For each={p.c.equipment ?? []}>{e => <>
-    <h4>{e.name} <Badge pass={e.pass} /></h4>
+    <h4>{e.name} <Badge pass={rowVerdict(p.c, e.pass === null ? "not checked" : e.pass)} why={(e.missing ?? []).join(" ") || undefined} /></h4>
+    <Show when={e.pass === null || (e.missing ?? []).length}><ul class="missing">{(e.missing ?? ["The check could not be made in full."]).map(x => <li>{x}</li>)}</ul></Show>
     <table class="tbl rtable"><thead><tr><Th>Check</Th><Th r>Value</Th><Th r>Allowable</Th><Th>Unit</Th><Th r>Ratio</Th></tr></thead><tbody>
       <For each={e.rows}>{r => <tr><td>{r.what}</td><td class="r">{r.unit === "N" ? v("force", r.value) : r.unit === "N·m" ? v("moment", r.value) : num(r.value, 5)}</td><td class="r">{r.unit === "N" ? v("force", r.allow) : r.unit === "N·m" ? v("moment", r.allow) : num(r.allow, 5)}</td><td>{r.unit === "N" ? unit("force") : r.unit === "N·m" ? unit("moment") : r.unit}</td><td class="r">{num(r.ratio, 3)}</td></tr>}</For></tbody></table>
   </>}</For>
@@ -235,7 +264,7 @@ export const FlangeTable = (p: { c: CaseResult }) => {
   return <Show when={p.c.flanges?.length} fallback={<p class="muted">{(model()?.flanges?.length ?? 0) ? "Flanges are checked in the operating and sustained cases (not in ranges, nor the hydrotest, which has its own test rating): pick one of those." : "No flange checks. Give a flange pair or valve its gasket diameter and rating in Loads › Flange Leakage."}</p>}>
     <p class="muted small">Equivalent pressure method: P_eq = 16M/(πG³) + 4F/(πG²) from the bending moment and axial force at the joint (largest along it), added to the case's pressure and compared with the rating you entered.</p>
     <table class="tbl rtable"><thead><tr><Th>Element</Th><Th>At</Th><Th r>F {u("force")}</Th><Th r>M {u("moment")}</Th><Th r>P {u("press")}</Th><Th r>P_eq</Th><Th r>Rating</Th><Th r>Ratio</Th><Th>Result</Th></tr></thead><tbody>
-      <For each={p.c.flanges}>{f => <tr><td>{el(f.element)}</td><td>{f.at}</td><td class="r">{v("force", f.force)}</td><td class="r">{v("moment", f.moment)}</td><td class="r">{v("press", f.pressure)}</td><td class="r">{v("press", f.equivalent)}</td><td class="r">{v("press", f.rating)}</td><td class="r">{num(f.ratio, 3)}</td><td><Badge pass={f.rating > 0 ? f.pass : null} /></td></tr>}</For></tbody></table>
+      <For each={p.c.flanges}>{f => <tr><td>{el(f.element)}</td><td>{f.at}</td><td class="r">{v("force", f.force)}</td><td class="r">{v("moment", f.moment)}</td><td class="r">{v("press", f.pressure)}</td><td class="r">{v("press", f.equivalent)}</td><td class="r">{v("press", f.rating)}</td><td class="r">{num(f.ratio, 3)}</td><td><Badge pass={f.rating > 0 ? rowVerdict(p.c, f.pass) : null} /></td></tr>}</For></tbody></table>
   </Show>;
 };
 
@@ -296,29 +325,31 @@ setResultBlocks(m => {
     summary: part("Stress summary", [() => <div><Summary r={r} />
       <p class="muted small">Calculated using the equations of {codeName(m.settings.code)}: sustained stress SL against Sh, displacement stress range SE against SA = f (1.25 Sc + 0.25 Sh){m.settings.liberal ? " with the liberal allowance" : ""}, f = {num(Math.min(1, 6 * Math.pow(Math.max(1, m.settings.cycles), -0.2)), 3)} for {m.settings.cycles} cycles.</p></div>]),
     stresses: part("Highest stresses", [
-      ...(sus ? [() => <div><h4>Highest sustained stresses ({sus.name})</h4><TopStresses r={r} c={sus} /></div>] : []),
-      ...(exp && exp.stresses.length ? [() => <div><h4>Highest expansion stress ranges ({exp.name})</h4><TopStresses r={r} c={exp} /></div>] : []),
+      ...(sus ? [() => <div><h4>Highest sustained stresses ({cname(sus)})</h4><TopStresses r={r} c={sus} /></div>] : []),
+      ...(exp && exp.stresses.length ? [() => <div><h4>Highest expansion stress ranges ({cname(exp)})</h4><TopStresses r={r} c={exp} /></div>] : []),
     ]),
     supports: part("Support loads", [
-      () => <div><h4>{ope.name}</h4><Supports r={r} c={ope} /></div>,
-      ...others.map(c => () => <div><h4>{c.name}{c.spectrum && c.kind === "ope" ? ", amplitudes" : ""}</h4><Supports r={r} c={c} /></div>),
+      () => <div><h4>{cname(ope)}</h4><Supports r={r} c={ope} /></div>,
+      ...others.map(c => () => <div><h4>{cname(c)}{c.spectrum && c.kind === "ope" ? ", amplitudes" : ""}</h4><Supports r={r} c={c} /></div>),
     ]),
     design: part("Design support loads", (r.design ?? []).length ? [() => <div><DesignTable r={r} /></div>] : []),
     hangers: part("Spring hangers", r.hangers?.length ? [() => <div><Hangers r={r} /></div>] : []),
-    equipment: part(`Rotating equipment (${ope.name})`, ope.equipment?.length ? [() => <div><EquipTable c={ope} /></div>] : []),
-    flanges: part(`Flange leakage (${ope.name})`, ope.flanges?.length ? [() => <div><FlangeTable c={ope} /></div>] : []),
+    equipment: part(`Rotating equipment (${cname(ope)})`, ope.equipment?.length ? [() => <div><EquipTable c={ope} /></div>] : []),
+    flanges: part(`Flange leakage (${cname(ope)})`, ope.flanges?.length ? [() => <div><FlangeTable c={ope} /></div>] : []),
     reliefs: part("Relief valve thrust", r.reliefs?.length ? [() => <div><ReliefTable r={r} /></div>] : []),
-    soil: part(`Soil loads on buried pipe (${ope.name})`, (ope.soil ?? []).length ? [() => <div><SoilTable r={r} c={ope} /></div>] : []),
+    soil: part(`Soil loads on buried pipe (${cname(ope)})`, (ope.soil ?? []).length ? [() => <div><SoilTable r={r} c={ope} /></div>] : []),
     joints: part("Expansion joint movements", r.cases.some(c => (c.joints ?? []).length) ? [() => <div><JointTable r={r} /></div>] : []),
     modes: part("Natural modes", r.modes?.length ? [() => <div><ModesTable r={r} print /></div>] : []),
-    nozzles: part("Nozzle loads", m.nozzles.length ? r.cases.filter(c => c.kind !== "exp").map(c => () => <div><h4>{c.name}</h4><Nozzles r={r} c={c} /></div>) : []),
+    nozzles: part("Nozzle loads", m.nozzles.length ? r.cases.filter(c => c.kind !== "exp").map(c => () => <div><h4>{cname(c)}</h4><Nozzles r={r} c={c} /></div>) : []),
     walls: part("Minimum wall", r.walls.length ? [() => <div><Walls r={r} /></div>] : []),
     equilibrium: part("Equilibrium checks", [() => <div><Equilibrium r={r} /></div>]),
+    // 0.7.24: every warning the engine gave, as it gave it (the printed report never showed them).
+    warnings: part("Warnings from the analysis", [() => <div class="rwarn">{r.warnings.length ? <><p class="muted small">The engine's warnings for this analysis, each as it gave it.</p><ul>{r.warnings.map(w => <li>{w}</li>)}</ul></> : <p class="muted small">The analysis gave no warnings.</p>}</div>]),
     // The full tables of the cases chosen in the report builder: every value as the engine gave it.
     tables: part("Results for the chosen load cases", chosen.flatMap(c => [
-      () => <div class="rfull" data-case={c.id} data-t="disp"><h4>{c.name}: movements at every point</h4><Disp r={r} c={c} /></div>,
-      () => <div class="rfull" data-case={c.id} data-t="supports"><h4>{c.name}: support loads</h4><Supports r={r} c={c} /></div>,
-      ...(c.stresses.length ? [() => <div class="rfull" data-case={c.id} data-t="stress"><h4>{c.name}: code stresses at every point</h4><Stresses r={r} c={c} print /></div>] : []),
+      () => <div class="rfull" data-case={c.id} data-t="disp"><h4>{cname(c)}: movements at every point</h4><Disp r={r} c={c} /></div>,
+      () => <div class="rfull" data-case={c.id} data-t="supports"><h4>{cname(c)}: support loads</h4><Supports r={r} c={c} /></div>,
+      ...(c.stresses.length ? [() => <div class="rfull" data-case={c.id} data-t="stress"><h4>{cname(c)}: code stresses at every point</h4><Stresses r={r} c={c} print /></div>] : []),
     ])),
   };
   // What was checked: each line only when that check ran here, with the engine's own pass flags.
@@ -326,17 +357,32 @@ setResultBlocks(m => {
   const bal = r.cases.filter(c => !c.spectrum && !c.combined), na = r.cases.filter(c => c.spectrum || c.combined);
   if (bal.length) ran.push(`Equilibrium: the loads and the support reactions were added up independently in ${bal.length} ${bal.length === 1 ? "case" : "cases"} (${bal.map(c => c.name).join(", ")}); ${bal.filter(c => c.imbalance <= 1e-6).length} balance within 1e-6.`);
   if (na.length) not.push(`Equilibrium does not apply to ${na.map(c => c.name).join(", ")}: combined without signs, or amplitudes.`);
-  const sc = r.cases.filter(c => c.stresses.length);
-  if (sc.length) ran.push(`Code stresses, using the equations of ${codeName(m.settings.code)}, in ${sc.map(c => `${c.name} (${c.stresses.length} points, ${c.stresses.filter(s => !s.pass).length} over the allowable)`).join(", ")}.`);
-  const loads = r.cases.filter(c => !c.stresses.length);
+  // 0.7.24: only checks that ran count; a case whose solve did not settle is not valid, and what
+  // could not be checked is listed by name.
+  const valid = r.cases.filter(c => !notValid(c)), nv = r.cases.filter(notValid);
+  const elName = (id: number) => { const e = m.elements.find(x => x.id === id); return e ? `${e.from}–${e.to}` : `element ${id}`; };
+  const sc = valid.filter(c => c.stresses.length);
+  if (sc.length) ran.push(`Code stresses, using the equations of ${codeName(m.settings.code)}, in ${sc.map(c => `${c.name} (${c.stresses.length} points, ${c.stresses.filter(s => !s.pass).length} over the allowable${(c.unchecked ?? 0) > 0 ? `, ${c.unchecked} not checked` : ""})`).join(", ")}.`);
+  if (nv.length) not.push(`Not valid: ${nv.map(c => c.name).join(", ")}. The one-way and gapped supports and friction did not settle, so none of ${nv.length === 1 ? "its" : "their"} checks is a pass.`);
+  for (const u of r.unchecked ?? []) not.push(`Code stresses of element ${elName(u.element)} not checked: ${u.reason} (${u.cases.join(", ")}).`);
+  const st = r.cases.filter(c => c.status === "stabilized");
+  if (st.length) not.push(`${st.map(c => c.name).join(", ")}: stabilized. Supports that were open or sliding kept a light stiffness of 1 N/mm so the case could be solved; the results are valid, but those supports are not checked for it.`);
+  const loads = r.cases.filter(c => !c.stresses.length && !(c.unchecked ?? 0));
   if (loads.length) not.push(`${loads.map(c => c.name).join(", ")}: loads only, no code stress check.`);
   if (r.walls.length) ran.push(`Minimum wall for pressure at ${r.walls.length} ${r.walls.length === 1 ? "place" : "places"}, ${r.walls.filter(w => !w.pass).length} short.`);
-  const nz = r.cases.flatMap(c => c.nozzles), nzc = nz.filter(z => z.pass !== null && z.pass !== undefined);
-  if (nzc.length) ran.push(`Nozzle loads against the allowables you entered: ${new Set(nzc.map(z => z.nozzle)).size} ${new Set(nzc.map(z => z.nozzle)).size === 1 ? "nozzle" : "nozzles"}, ${nzc.filter(z => !z.pass).length} over in some case.`);
-  else if (nz.length) not.push("Nozzle loads are listed but not checked: no allowable loads were entered.");
-  const eq = r.cases.flatMap(c => c.equipment ?? []);
-  if (eq.length) ran.push(`Rotating equipment against the published criteria: ${[...new Set(eq.map(e => e.name))].join(", ")}.`);
-  const fl = r.cases.flatMap(c => c.flanges ?? []).filter(f => f.rating > 0);
+  const zn = (id: number) => m.nozzles.find(z => z.id === id)?.name ?? `nozzle ${id}`;
+  const nz = valid.flatMap(c => c.nozzles), nzc = nz.filter(z => z.pass === true || z.pass === false);
+  const nzIds = new Set(nzc.map(z => z.nozzle));
+  if (nzc.length) ran.push(`Nozzle loads against the allowables you entered: ${nzIds.size} ${nzIds.size === 1 ? "nozzle" : "nozzles"}, ${new Set(nzc.filter(z => !z.pass).map(z => z.nozzle)).size} over in some case.`);
+  const nzNot = [...new Set(valid.flatMap(c => c.nozzles.filter(z => nozzleNotChecked(c, z)).map(z => z.nozzle)))];
+  if (nzNot.length) not.push(`Nozzle loads of ${nzNot.map(zn).join(", ")} not checked: nothing holds the pipe at ${nzNot.length === 1 ? "its node" : "their nodes"} (put an anchor there).`);
+  if (m.nozzles.some(z => !z.allow.some(x => x > 0)) && r.cases.some(c => c.nozzles.length)) not.push("Nozzle loads are listed but not checked where no allowable loads were entered.");
+  const eq = valid.flatMap(c => c.equipment ?? []);
+  const eqRan = [...new Set(eq.filter(e => e.pass !== null).map(e => e.name))];
+  if (eqRan.length) ran.push(`Rotating equipment against the published criteria: ${eqRan.join(", ")}; ${new Set(eq.filter(e => e.pass === false).map(e => e.name)).size} over in some case.`);
+  const eqNot = [...new Map(eq.filter(e => e.pass === null).map(e => [e.name, e] as [string, typeof e])).values()];
+  for (const e of eqNot) not.push(`Rotating equipment ${e.name} not checked: ${(e.missing ?? []).join(" ") || "the check could not be made in full."}`);
+  const fl = valid.flatMap(c => c.flanges ?? []).filter(f => f.rating > 0);
   if (fl.length) ran.push(`Flange leakage by the equivalent pressure method at ${new Set(fl.map(f => f.element)).size} ${new Set(fl.map(f => f.element)).size === 1 ? "joint" : "joints"}.`);
   const vl = r.vessel_links ?? [];
   if (vl.length) ran.push(`Vessel nozzle necks under the piping loads against 1.5 S: ${vl.length} ${vl.length === 1 ? "check" : "checks"}, ${vl.filter(x => !x.pass).length} over.`);
@@ -354,5 +400,5 @@ setResultBlocks(m => {
 const TopStresses = (p: { r: Results; c: CaseResult }) => {
   const top = [...p.c.stresses].sort((a, b) => b.ratio - a.ratio).slice(0, 10);
   return <table class="tbl"><thead><tr><Th>Point</Th><Th r>Stress {u("stress")}</Th><Th r>Allowable</Th><Th r>Ratio</Th><Th r>SIF in / out</Th><Th>Result</Th></tr></thead><tbody>
-    <For each={top}>{s => <tr><td>{p.r.geom.points[s.point]?.label}</td><td class="r">{v("stress", s.stress)}</td><td class="r">{v("stress", s.allow)}</td><td class="r">{num(s.ratio, 3)}</td><td class="r">{num(s.ii, 3)} / {num(s.io, 3)}</td><td><Badge pass={s.pass} /></td></tr>}</For></tbody></table>;
+    <For each={top}>{s => <tr><td>{p.r.geom.points[s.point]?.label}</td><td class="r">{v("stress", s.stress)}</td><td class="r">{v("stress", s.allow)}</td><td class="r">{num(s.ratio, 3)}</td><td class="r">{num(s.ii, 3)} / {num(s.io, 3)}</td><td><Badge pass={rowVerdict(p.c, s.pass)} /></td></tr>}</For></tbody></table>;
 };

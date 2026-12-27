@@ -14,9 +14,12 @@ const REPORTS: [string, string][] = [["stress", "Code stresses"], ["disp", "Move
 const cell = (v: string | number): string => {
   // A number as a spreadsheet reads one: a plain minus sign and exponent (0.7.22: the typographic
   // minus of the window, −12.5, opened as text).
-  let s = typeof v === "number" ? (Number.isFinite(v) ? String(+v.toPrecision(6)) : "") : v;
-  if (typeof v === "string" && /^[=+\-@]/.test(s)) s = "'" + s;
-  return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  // 0.7.26: every digit the engine gave (six figures lost precision), and a value that is not a
+  // number written as such (it was a blank cell, read as nothing). Text that starts with a space,
+  // tab or line break before = + - @ is guarded too, and a carriage return is quoted.
+  let s = typeof v === "number" ? (Number.isFinite(v) ? String(v) : Number.isNaN(v) ? "not a number" : v > 0 ? "infinite" : "−infinite") : v;
+  if (typeof v === "string" && /^[\s]*[=+\-@]/.test(s)) s = "'" + s;
+  return /[",\r\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 const row = (xs: (string | number)[]) => xs.map(cell).join(",");
 

@@ -546,7 +546,7 @@ const shots = process.env.SHOTS;
   { const steps = await p.$$eval(".flow button", els => els.map(e => e.textContent.trim()));
     check("the workflow bar has the steps in order, without numbers", JSON.stringify(steps) === JSON.stringify(["Route", "Pipes", "Supports", "Loads", "Analyze", "Results", "Isometric", "Report", "Vessels", "Instruments"]) && !steps.some(t => /[0-9]/.test(t)), JSON.stringify(steps)); }
   check("finished steps are marked done", (await p.$$(".flow button.done")).length >= 3);
-  check("the title bar says what the file is", ((await p.textContent(".top .title .facts")) ?? "").includes("B31.3 · SI · 7 elements"));
+  check("the title bar says what the file is", ((await p.textContent(".top .title .facts")) ?? "").includes(`B31.3 · SI · ${fix.models.steam.m.elements.length} elements`));
   await p.click('.flow button[title="Supports"]'); await p.waitForTimeout(150);
   check("a step opens its ribbon tab", (await p.textContent(".tabs > button.on")) === "Supports");
   await p.keyboard.press("F5"); await p.waitForTimeout(400);
@@ -585,7 +585,7 @@ const shots = process.env.SHOTS;
   await open("steam");
   await p.click('.ptabs button:has-text("Nodes")'); await p.waitForTimeout(150);
   { const rows = await p.$$eval(".ptable tbody tr", trs => trs.map(t => t.textContent));
-    check("the Nodes tab lists every node with its position and what is there", rows.length === 8 && rows.some(r => r.includes("20") && r.includes("6000") && r.includes("LS-20")), rows.slice(0, 3).join(" | ")); }
+    check("the Nodes tab lists every node with its position and what is there", rows.length === fix.models.steam.m.nodes.length && rows.some(r => r.includes("20") && r.includes("6000") && r.includes("LS-20")), rows.slice(0, 3).join(" | ")); }
   { const n50 = await p.$$eval(".ptable tbody tr", trs => trs.map(t => [...t.querySelectorAll("td")].map(td => td.textContent)).find(c => c[0] === "50"));
     check("a node at a bend shows the bend's corner, not a point on its arc", !!n50 && n50[1] === "24000" && n50[2] === "0", JSON.stringify(n50)); }
   await p.click('.ptabs button:has-text("Supports")'); await p.waitForTimeout(150);
@@ -649,7 +649,7 @@ const shots = process.env.SHOTS;
   { const t = (await p.textContent(".graphs")) ?? "";
     check("the Graphs tab draws the stress ratio along the route with its worst", !!(await p.$(".gsvg polyline.ln")) && t.includes("Stress ratio along the route") && t.includes("worst"), t.slice(0, 160)); }
   { const ticks = await p.$$eval(".gsvg text.tk:not(.r)", els => els.map(e => e.textContent));
-    check("the graph follows the route: the nodes in the order of the elements", JSON.stringify(ticks) === JSON.stringify(["10", "20", "30", "40", "50", "60", "65", "70"]), JSON.stringify(ticks)); }
+    check("the graph follows the route: the nodes in the order of the elements", JSON.stringify(ticks) === JSON.stringify(["10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70"]), JSON.stringify(ticks)); }
   await p.click('.graphs .seg button:text-is("Movement")'); await p.waitForTimeout(150);
   check("and the movement", ((await p.textContent(".graphs")) ?? "").includes("largest"));
   await p.click('.ptabs button:has-text("Elements")'); await p.waitForTimeout(100);
@@ -1484,6 +1484,24 @@ const shots = process.env.SHOTS;
     const cell = await p.$('.egrid tbody tr:first-child td:nth-child(4) input'); await cell.fill("3100"); await cell.press("Tab"); await p.waitForTimeout(400);
     const toast = (await p.textContent("#toast").catch(() => "")) ?? "";
     check("a note from an edit is said as itself, not as a repair", toast.includes("lost OCC WIN") && !toast.includes("Opened with repairs"), toast); }
+
+  // 0.7.26: the spreadsheet keeps every digit; the range factor shown is the engine's; the report
+  // says branch reinforcement and fitting ratings are not checked.
+  { await open("pump"); await p.waitForTimeout(700);
+    await p.click('.tabs > button:text-is("Results")'); await p.waitForTimeout(150);
+    await p.click('.ribbon button[title^="Chosen cases and reports"]'); await p.waitForTimeout(250);
+    await p.click('.dlg button:has-text("None")'); await p.waitForTimeout(80);
+    await p.click('.dlg .outgrid label:has-text("EXP1") input'); await p.waitForTimeout(80);
+    await p.click('.dlg button:has-text("Save as a spreadsheet")'); await p.waitForTimeout(250);
+    const csv = (await p.evaluate(() => window.__calls.filter(c => c[0] === "save_file").map(c => c[1]).pop()))?.data ?? "";
+    const long = csv.split(/[,\r\n]/).filter(x => /^-?\d+\.\d+$/.test(x) && x.replace(/[-.]/g, "").replace(/^0+/, "").length > 6);
+    check("the spreadsheet keeps every digit the engine gave", long.length > 0, csv.slice(0, 200));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.keyboard.press("Control+p"); await p.waitForFunction(() => document.querySelectorAll(".pprev .ppage").length > 0, null, { timeout: 30000 }); await p.waitForTimeout(1500);
+    const rep = (await p.textContent(".pprev")) ?? "";
+    const f = fix.results.pump.range_factor;
+    check("the report's range factor f is the engine's, and fitting checks are said not to be done", f > 0 && rep.includes(`f = ${String(+f.toPrecision(3))}`) && rep.includes("Branch reinforcement at tees"), `f ${f}`);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(200); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

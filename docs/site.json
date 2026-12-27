@@ -658,7 +658,7 @@
     {
       "v": "0.7.26",
       "title": "Dynamics and safety",
-      "when": "Next",
+      "when": "Done",
       "items": [
         "Spectrum and harmonic results in the pipe's own axes; spans divided for the natural modes",
         "A safer updater; full-precision spreadsheets; repaired files saved under a new name"

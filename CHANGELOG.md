@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.26 — 2026-12-27
+
+Dynamics and safety: the last of three releases that make every result say what it really is.
+
+**Dynamics in the pipe's own axes.** The response spectrum and the harmonic response combined each force and moment in global axes and only then turned them into the pipe's axes, where unsigned values could cancel: a pipe at 45° pushed along itself showed no axial force. They are now combined in each pipe end's own axes, and a support's loads at a nozzle in the nozzle's axes.
+
+**Spans too long for the dynamics.** The masses are lumped at the points, so a span with no point inside it has no bending of its own. When a span's own lowest bending is below the frequencies the analysis needs (the first mode, the spectrum up to 33 Hz, the harmonic load's), a warning names it and says how many parts to divide it into. The steam example's 6 m rack spans are divided in two (its static results are unchanged).
+
+**A safer update.** An update is only installed with its release's own checksum list, matched to the installer's exact name; it downloads into a new folder of its own and is checked again just before it runs. (It installed without checking when a release had no checksum list.)
+
+**Files.** A file repaired on opening opens unsaved and without its name, so saving asks for a new one and the original is kept. A wall that its mill tolerance and corrosion would use up, and two nozzles at one node, are refused.
+
+**Outputs.** The spreadsheet keeps every digit the engine gave, writes values that are not numbers as words, and guards cells that start with a space before = + - @. The range factor f shown is the engine's own. The report says that branch reinforcement and the pressure ratings of fittings, flanges and valves are not checked.
+
 ## 0.7.25 — 2026-12-27
 
 Stress at every point, every case: the second of three releases that make every result say what it really is.

@@ -323,7 +323,7 @@ setResultBlocks(m => {
   const chosen = (m.report?.cases ?? []).map(id => r.cases.find(c => c.id === id)).filter((c): c is CaseResult => !!c);
   const parts: Record<string, Part | undefined> = {
     summary: part("Stress summary", [() => <div><Summary r={r} />
-      <p class="muted small">Calculated using the equations of {codeName(m.settings.code)}: sustained stress SL against Sh, displacement stress range SE against SA = f (1.25 Sc + 0.25 Sh){m.settings.liberal ? " with the liberal allowance" : ""}, f = {num(Math.min(1, 6 * Math.pow(Math.max(1, m.settings.cycles), -0.2)), 3)} for {m.settings.cycles} cycles.</p></div>]),
+      <p class="muted small">Calculated using the equations of {codeName(m.settings.code)}: sustained stress SL against Sh, displacement stress range SE against SA = f (1.25 Sc + 0.25 Sh){m.settings.liberal ? " with the liberal allowance" : ""}, f = {num(r.range_factor ?? Math.min(1, 6 * Math.pow(Math.max(1, m.settings.cycles), -0.2)), 3)} for {m.settings.cycles} cycles.</p></div>]),
     stresses: part("Highest stresses", [
       ...(sus ? [() => <div><h4>Highest sustained stresses ({cname(sus)})</h4><TopStresses r={r} c={sus} /></div>] : []),
       ...(exp && exp.stresses.length ? [() => <div><h4>Highest expansion stress ranges ({cname(exp)})</h4><TopStresses r={r} c={exp} /></div>] : []),
@@ -392,6 +392,7 @@ setResultBlocks(m => {
   }
   if (r.cases.some(c => (c.joints ?? []).length)) not.push("Expansion joint movements are listed, not checked: compare them with the maker's limits.");
   if ((m.soils ?? []).length) not.push("Buried pipe: the codes' own rules for restrained buried pipe are not applied.");
+  not.push("Branch reinforcement at tees and pressure ratings of fittings, flanges and valves are not checked: the minimum wall is for straight pipe and bends.");
   if ((m.jackets ?? []).length) not.push("Jacketed pipe: the core's collapse under the jacket's pressure is not checked.");
   return { parts: Object.fromEntries(Object.entries(parts).filter(([, x]) => x)) as Record<string, Part>, ran, not };
 });

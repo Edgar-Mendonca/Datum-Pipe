@@ -698,27 +698,27 @@ Order when it starts: 1, 2, 3, 7 first (useful with outside layout tools too); 4
 
 - **0.8.0 built (2026-12-28).** Milestone. Review by a separate reviewer of `git diff 9af9a6e b6cd4cb`: one bug (Loop copied `sif` to the bends, confirmed by a scratch test), three risks (component kind change, jacket bend, hot-load base by case order), one nit; all but the nit fixed, with the worked test `your_own_factors_stay_with_their_component`. README line "Basis and validation". Next on the roadmap: 1.0 (user guide, signed installer, validation of every analysis type) and the Later backlog; the owner chooses.
 
-## 5. Known limits (0.2.0)
+## 5. Known limits (0.8.0)
 
 - One-way supports are rests only (+Y); a guide or restraint with a gap acts both ways.
 - Friction is the same in every direction across a support (no separate coefficients), and is path-independent: each case slides from the installed position.
-- Each case finds its own support states; there is no option to use the operating states for the sustained case.
-- No pressure thrust on straight pipe from bends (only bellows). Wind has no shielding and acts on a bend's chord; seismic is one static vector (both directions as an option, no per-axis cases); occasional loads go with operating case 1 only.
+- Each case finds its own support states; SUS-OPEn (0.7.8, every case from 0.7.29) checks the sustained stress with an operating case's states when asked.
+- No pressure thrust on straight pipe from bends (only bellows). Wind has no shielding and acts on a bend's chord; seismic is one static vector (both directions as an option, no per-axis cases); occasional loads act with every operating case used (0.7.29).
 - The deformed shape moves arcs' vertices by the chord-interpolated displacement (fine to 45° per arc segment; bends are split in two).
 - Bends' pressure opening (Bourdon effect of curved pipe) is not modelled; pressure elongation is for straight pipe only and off by default.
 - Minimum wall: t ≥ D/6 fails rather than using a thick-wall equation; bends are checked at the intrados only.
 - Two rigid supports holding the same direction at one node share the reaction equally (the true split is indeterminate).
-- Spring hangers are sized from operating case 1 only, hold vertically only, and use one spring each (no double springs or load-to-travel charts).
+- Spring hangers are sized over every operating case (0.7.11), hold vertically only, and use one spring each (no double springs or load-to-travel charts).
 - The .pcf import reads geometry, sizes, in-line items and supports; schedules, materials, temperatures and pressures in the file are not read (set them in Datum Pipe).
 - Pump nozzle checks are component and resultant checks against the entered table values; the pump standard's combined interaction equations are not applied.
-- Relief valve thrust is for an ideal gas at an open discharge only (no liquids, two-phase flow or closed discharge systems), acts with operating case 1 only, and is static (times the load factor; no time history).
+- Relief valve thrust is for an ideal gas at an open discharge only (no liquids, two-phase flow or closed discharge systems), acts with every operating case used (0.7.29), and is static (times the load factor; no time history).
 - The .pcf export writes geometry, bores, weights and supports only; expansion joints come back as rigid parts and springs or restraints as rests on import.
-- Expansion joints: one bellows per element, no hinged or gimbal joints, no movement or cycle check against the maker's limits.
+- Expansion joints: one joint per element (bellows, hinged, gimbal or slip from 0.7.16); movements are listed, with no check against the maker's limits.
 - Vessels: external pressure by classical buckling with a single design factor (no plasticity interaction beyond the yield cap); cones under external pressure treated as cylinders of their large diameter; wind and seismic are static, not combined, and the larger is used; no wind-induced vibration; skirt-to-head weld and openings in the skirt not checked; saddles: two equal saddles, no wear plates, stiffening rings not themselves checked, compression checked against S (no buckling allowable); nozzle reinforcement without inward projection, same material for neck, pad and shell, nozzles not counted in the weights; heads formed from one plate (no crown/knuckle thickness split); weights from the inside surface times the thickness.
 - Nozzle flexibility is the user's stiffness values only; vessel local stresses are not calculated.
-- Response spectrum: no missing-mass (rigid) correction, components combined separately (signs lost), one spectrum for all directions with factors.
+- Response spectrum: CQC per component in each pipe end's own axes (0.7.26), missing mass and per-direction spectra (0.7.14); unsigned, so the equilibrium check does not apply.
 - European vessel rules: torispherical and ellipsoidal heads by the default rules; no European nozzle (pressure-area), external pressure, flange or saddle rules yet.
 - Buried pipe: soil springs at segment ends (finer segments for accuracy), elastic–perfectly plastic, path-independent per case; Rankine lateral (no depth factor), no soil overburden on the pipe, no code rules for restrained buried pipe; spectrum and harmonic reactions leave the soil out.
 - Harmonic response: one force and moment at one node at one frequency (no sweep, no imposed displacement), equal damping in every mode; its amplitudes are not stress-checked and nozzle allowables are not applied to them.
-- Natural modes: lumped translational masses (no rotary inertia), supports linear and touching, no friction; rests and guides do not hold the pipe's rotation about its axis, so long lines can show slow rocking modes.
+- Natural modes: lumped translational masses (no rotary inertia), long spans divided for the dynamics only (0.7.30, up to 16 pieces), supports linear and touching, no friction; rests and guides do not hold the pipe's rotation about its axis, so long lines can show slow rocking modes.
 - The equilibrium check cannot find stiffness, SIF or axis mistakes (each element is self-equilibrated); the benchmarks and worked cases test those.

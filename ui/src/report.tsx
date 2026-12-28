@@ -39,14 +39,14 @@ export const addCheckedHook = (f: () => { ran: string[]; not: string[] }) => { c
  *  the contents are left out unless chosen. */
 export const SECTIONS: [string, string][] = [
   ["cover", "Title, title block and basis"], ["contents", "Contents"], ["input", "Input"], ["cases", "Load cases"],
-  ["summary", "Stress summary"], ["stresses", "Highest stresses"], ["supports", "Support loads"], ["design", "Design support loads"],
+  ["basis", "Basis of the analysis"], ["summary", "Stress summary"], ["stresses", "Highest stresses"], ["supports", "Support loads"], ["design", "Design support loads"],
   ["hangers", "Spring hangers"], ["equipment", "Rotating equipment"], ["flanges", "Flange leakage"], ["reliefs", "Relief valve thrust"],
   ["soil", "Soil loads on buried pipe"], ["joints", "Expansion joint movements"], ["modes", "Natural modes"], ["nozzles", "Nozzle loads"],
   ["walls", "Minimum wall"], ["equilibrium", "Equilibrium checks"], ["tables", "Results for the chosen load cases"],
   ["vessels", "Vessels"], ["instruments", "Thermowells"], ["warnings", "Warnings from the analysis"], ["checked", "What was checked, and what was not"], ["notes", "Your notes"],
 ];
 const KEYS = SECTIONS.map(x => x[0]);
-const RESULT_KEYS = new Set(["summary", "stresses", "supports", "design", "hangers", "equipment", "flanges", "reliefs", "soil", "joints", "modes", "nozzles", "walls", "equilibrium", "tables", "warnings"]);
+const RESULT_KEYS = new Set(["basis", "summary", "stresses", "supports", "design", "hangers", "equipment", "flanges", "reliefs", "soil", "joints", "modes", "nozzles", "walls", "equilibrium", "tables", "warnings"]);
 export const sectionName = (k: string) => SECTIONS.find(x => x[0] === k)?.[1] ?? k;
 const setup = (m: Model | undefined): ReportSetup => ({ order: m?.report?.order ?? [], off: m?.report?.off ?? [], notes: m?.report?.notes ?? "", cases: m?.report?.cases ?? [] });
 /** The sections in print order: those listed in the model's order (unknown keys skipped), and each
@@ -80,7 +80,7 @@ export const ReportBody = (p: { m: Model }): Block[] => {
   const m = p.m;
   const name = (l: { id: number; name: string }[], id: number) => l.find(x => x.id === id)?.name ?? "?";
   const cover: Block = () => <div data-sec="cover"><h2>{m.project.project || m.name}</h2><TitleBlock m={m} /><Show when={m.notes}><p>{m.notes}</p></Show>
-      <p class="muted small">{m.elements.length ? <>Calculated using the published equations of {codeName(m.settings.code)}; not affiliated with or endorsed by {codeBody(m.settings.code)}.</> : <>No piping in this model: each section below names the published equations it is calculated with.</>} Allowable stresses are the user's inputs. Results must be checked by a qualified engineer against the code edition that applies to the project.</p></div>;
+      <p class="muted small">{m.elements.length ? <>Calculated using the published equations of {codeName(m.settings.code)}{m.settings.edition ? `, ${m.settings.edition} (as entered)` : ""}; not affiliated with or endorsed by {codeBody(m.settings.code)}.</> : <>No piping in this model: each section below names the published equations it is calculated with.</>} Allowable stresses are the user's inputs. Results must be checked by a qualified engineer against the code edition that applies to the project.</p></div>;
   const input: Block[] = [
     () => <div><h4>Pipes</h4>
       <table class="tbl"><thead><tr><th>Pipe</th><th class="r">OD ({unit("len")})</th><th class="r">Wall</th><th class="r">Corrosion</th><th class="r">Mill tol.</th><th class="r">Insulation</th><th class="r">Ins. density ({unit("density")})</th><th class="r">Contents ({unit("density")})</th></tr></thead><tbody>

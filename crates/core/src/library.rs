@@ -219,7 +219,8 @@ pub fn materials() -> Vec<LibMaterial> {
                 su: f.su * 1e6,
                 source: format!(
                     "Density and room-temperature values: Datum Atlas ({}, typical). Modulus and expansion against temperature: typical values for the family from general engineering handbooks. Allowable: min(Su/3, 2Sy/3) at temperature from typical strengths, up to {} °C: check against your code edition.",
-                    f.atlas, f.tmax
+                    f.atlas,
+                    TS.iter().copied().filter(upto).fold(TS[0], f64::max)
                 ),
             }
         })

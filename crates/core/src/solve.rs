@@ -174,6 +174,8 @@ pub struct JointMove {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Results {
+    /// 0.7.27: what the analysis was calculated with and where its data came from.
+    pub basis: crate::basis::Basis,
     /// 0.7.24: elements whose code stresses were not checked, and why.
     pub unchecked: Vec<Unchecked>,
     /// 0.7.26: the allowable range's factor f the checks used (the window shows this one).
@@ -2837,7 +2839,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     if !unchecked.is_empty() {
         warnings.push(format!("The code stresses of {} {} were not checked (the stress summary lists them): their cases are incomplete, not passes.", unchecked.iter().map(|u| u.element).collect::<std::collections::HashSet<_>>().len(), if unchecked.len() == 1 { "element" } else { "elements" }));
     }
-    Ok(Results { range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
+    Ok(Results { basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
 }
 
 /// The reactions' total force and moment about the origin.

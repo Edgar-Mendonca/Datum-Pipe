@@ -271,7 +271,7 @@ const shots = process.env.SHOTS;
   check("nozzle loads name the pump nozzle with a result", (await p.textContent(".rtable")).includes("P-101 discharge") && (await p.$$(".rtable .pass")).length >= 1);
   await p.click('.side button[title="Report"]'); await p.waitForTimeout(300);
   const rep = await p.textContent(".rsheet");
-  check("the report has the stress summary, support and nozzle loads and the equilibrium", rep.includes("3. Stress summary") && /\d+\. Support loads/.test(rep) && /\d+\. Nozzle loads/.test(rep) && /\d+\. Equilibrium checks/.test(rep));
+  check("the report has the stress summary, support and nozzle loads and the equilibrium", rep.includes("4. Stress summary") && rep.includes("3. Basis of the analysis") && /\d+\. Support loads/.test(rep) && /\d+\. Nozzle loads/.test(rep) && /\d+\. Equilibrium checks/.test(rep));
   // 0.7.23: the sections number themselves in print order.
   { const hs = await p.$$eval(".rsheet .preport h3", els => els.map(e => e.textContent));
     check("the report's sections are numbered 1, 2, 3 … in print order", hs.length >= 7 && hs.filter(h => /^\d+\. /.test(h)).every((h, i) => h.startsWith(`${i + 1}. `)), JSON.stringify(hs)); }
@@ -1299,13 +1299,13 @@ const shots = process.env.SHOTS;
     const heads = () => p.$$eval(".rsheet .preport h3", els => els.map(e => e.textContent));
     await p.click(".rbdet summary"); await p.waitForTimeout(150);
     const keys = await p.$$eval(".rbdet .rbrow", els => els.map(e => e.dataset.k));
-    check("the report builder lists the sections, the title first", keys.length === 24 && keys[0] === "cover" && ["contents", "input", "cases", "summary", "stresses", "supports", "nozzles", "walls", "equilibrium", "tables", "vessels", "instruments", "warnings", "checked", "notes"].every(k => keys.includes(k)), JSON.stringify(keys));
+    check("the report builder lists the sections, the title first", keys.length === 25 && keys[0] === "cover" && ["contents", "input", "cases", "summary", "stresses", "supports", "nozzles", "walls", "equilibrium", "tables", "vessels", "instruments", "warnings", "checked", "notes"].every(k => keys.includes(k)), JSON.stringify(keys));
     check("… the title cannot be left out, the contents are out at first", await p.isDisabled('.rbdet .rbrow[data-k="cover"] input') && !(await p.isChecked('.rbdet .rbrow[data-k="contents"] input')) && !(await heads()).includes("Contents"));
     const h0 = await heads();
     check("… and the usual report has what was checked", h0.some(h => /^\d+\. What was checked, and what was not$/.test(h)) && h0.some(h => /^\d+\. Nozzle loads$/.test(h)), JSON.stringify(h0));
     await p.click('.rbdet .rbrow[data-k="nozzles"] input'); await p.waitForTimeout(300);
     { const o = await lastOp(), r = o?.SetReport?.report;
-      check("unticking a section sends SetReport with it left out (and the whole order)", !!r && r.off.includes("nozzles") && r.off.includes("contents") && r.order[0] === "cover" && r.order.length === 24, JSON.stringify(o)); }
+      check("unticking a section sends SetReport with it left out (and the whole order)", !!r && r.off.includes("nozzles") && r.off.includes("contents") && r.order[0] === "cover" && r.order.length === 25, JSON.stringify(o)); }
     { const hs = await heads();
       check("… and the Report page leaves it out, the rest numbered again", !hs.some(h => h.includes("Nozzle loads")) && hs.filter(h => /^\d+\. /.test(h)).every((h, i) => h.startsWith(`${i + 1}. `)), JSON.stringify(hs)); }
     check("… a report choice leaves the results up to date", !((await p.textContent(".rsheet")) ?? "").includes("Analyze the model (F5)"));
@@ -1332,7 +1332,7 @@ const shots = process.env.SHOTS;
     { const t = await p.$$eval(".pprev .ppage", ps => ps.map(x => x.textContent).join(" "));
       const rows = await p.$$eval('.pprev .ppage .rfull[data-t="stress"] tbody tr', els => els.length);
       if (shots) await p.screenshot({ path: `${shots}/report-builder.png` });
-      check("the Print page has the builder under the report's sections", (await p.textContent(".pset")).includes("The report's sections") && (await p.$$(".pset .rbuild .rbrow")).length === 24);
+      check("the Print page has the builder under the report's sections", (await p.textContent(".pset")).includes("The report's sections") && (await p.$$(".pset .rbuild .rbrow")).length === 25);
       check("… and the printout follows it: no nozzle loads, the cases before the input, the notes, every stress row", !/\d+\. Nozzle loads/.test(t) && t.indexOf("1. Load cases") >= 0 && t.indexOf("1. Load cases") < t.indexOf("2. Input") && t.includes("2027 turnaround") && rows === sus.stresses.length, `${t.indexOf("1. Load cases")} ${t.indexOf("2. Input")} ${rows}`); }
     await p.click('.pset .rbrow[data-k="checked"] input'); await p.waitForTimeout(1500);
     check("unticking a section on the Print page takes it out of the printout", !(await p.$$eval(".pprev .ppage", ps => ps.map(x => x.textContent).join(" "))).includes("What was checked, and what was not") && (await lastOp())?.SetReport?.report?.off.includes("checked"));
@@ -1501,6 +1501,15 @@ const shots = process.env.SHOTS;
     const rep = (await p.textContent(".pprev")) ?? "";
     const f = fix.results.pump.range_factor;
     check("the report's range factor f is the engine's, and fitting checks are said not to be done", f > 0 && rep.includes(`f = ${String(+f.toPrecision(3))}`) && rep.includes("Branch reinforcement at tees"), `f ${f}`);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(200); }
+
+  // 0.7.27: the report's basis of the analysis comes from the engine: the edition (not stated),
+  // the equations, and where each material's allowables came from.
+  { await open("lbend"); await p.waitForTimeout(700);
+    await p.keyboard.press("Control+p"); await p.waitForFunction(() => document.querySelectorAll(".pprev .ppage").length > 0, null, { timeout: 30000 }); await p.waitForTimeout(1500);
+    const rep = (await p.textContent(".pprev")) ?? "";
+    const b = fix.results.lbend.basis;
+    check("the report has the engine's basis: edition, equations and the allowables' source", !!b && rep.includes("Basis of the analysis") && rep.includes("edition not stated") && rep.includes("Stress intensification and flexibility") && rep.includes("typical values from the library") && rep.includes("The code edition was not stated"), rep.slice(0, 120));
     await p.keyboard.press("Escape"); await p.waitForTimeout(200); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));

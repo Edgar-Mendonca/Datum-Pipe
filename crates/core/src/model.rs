@@ -292,6 +292,9 @@ pub struct Material {
     /// The Y coefficient of the minimum wall equation.
     pub y: f64,
     pub source: String,
+    /// Where the allowable stresses came from (0.7.27), e.g. the code's edition and table: "" =
+    /// not stated (the report says so, and whether they are still the library's typical values).
+    pub allow_source: String,
 }
 
 impl Default for Material {
@@ -304,7 +307,7 @@ impl Material {
     pub fn from_lib(id: u32, lib: &str) -> Material {
         let all = crate::library::materials();
         let m = all.iter().find(|m| m.id == lib).unwrap_or(&all[0]);
-        Material { id, name: m.name.clone(), rho: m.rho, nu: m.nu, e: m.e.clone(), alpha: m.alpha.clone(), allow: m.allow.clone(), quality: 1.0, weld: 1.0, y: 0.4, source: m.source.clone() }
+        Material { id, name: m.name.clone(), rho: m.rho, nu: m.nu, e: m.e.clone(), alpha: m.alpha.clone(), allow: m.allow.clone(), quality: 1.0, weld: 1.0, y: 0.4, source: m.source.clone(), allow_source: String::new() }
     }
 }
 
@@ -687,6 +690,9 @@ pub struct Settings {
     /// allowed, |k Δ| / hot load.
     pub springs: Vec<SpringSize>,
     pub variability: f64,
+    /// The edition of the code the project uses (0.7.27), as the user writes it: the report states
+    /// it. "" = not stated.
+    pub edition: String,
 }
 
 /// A harmonic load: force and moment amplitudes (N, N·m, global) at a node, at a frequency (Hz).
@@ -728,7 +734,7 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, n_ope: 3, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, dir_spectra: Default::default(), missing_mass: false, harmonic: None, springs: typical_springs(), variability: 0.25 }
+        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, n_ope: 3, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, dir_spectra: Default::default(), missing_mass: false, harmonic: None, springs: typical_springs(), variability: 0.25, edition: String::new() }
     }
 }
 

@@ -321,7 +321,13 @@ setResultBlocks(m => {
   const part = (title: string, blocks: (() => JSX.Element)[]): Part | undefined => blocks.length ? { title, blocks } : undefined;
   const others = r.cases.filter(c => (c.kind !== "ope" || c.spectrum) && c.id !== ope.id && c.kind !== "exp");
   const chosen = (m.report?.cases ?? []).map(id => r.cases.find(c => c.id === id)).filter((c): c is CaseResult => !!c);
+  const b = r.basis;
   const parts: Record<string, Part | undefined> = {
+    basis: b ? part("Basis of the analysis", [() => <div class="rbasis">
+      <table class="tbl"><tbody><For each={b.rows}>{x => <tr><td><b>{x.topic}</b></td><td>{x.basis}</td></tr>}</For></tbody></table>
+      <Show when={b.materials.length}><h4>Material data</h4>
+        <table class="tbl"><thead><tr><th>Material</th><th>Allowable stresses</th><th>Modulus, expansion, density</th></tr></thead><tbody>
+          <For each={b.materials}>{x => <tr><td>{x.name}</td><td>{x.allow}</td><td class="small">{x.other}</td></tr>}</For></tbody></table></Show></div>]) : undefined,
     summary: part("Stress summary", [() => <div><Summary r={r} />
       <p class="muted small">Calculated using the equations of {codeName(m.settings.code)}: sustained stress SL against Sh, displacement stress range SE against SA = f (1.25 Sc + 0.25 Sh){m.settings.liberal ? " with the liberal allowance" : ""}, f = {num(r.range_factor ?? Math.min(1, 6 * Math.pow(Math.max(1, m.settings.cycles), -0.2)), 3)} for {m.settings.cycles} cycles.</p></div>]),
     stresses: part("Highest stresses", [
@@ -392,6 +398,7 @@ setResultBlocks(m => {
   }
   if (r.cases.some(c => (c.joints ?? []).length)) not.push("Expansion joint movements are listed, not checked: compare them with the maker's limits.");
   if ((m.soils ?? []).length) not.push("Buried pipe: the codes' own rules for restrained buried pipe are not applied.");
+  for (const n of b?.notes ?? []) not.push(n);
   not.push("Branch reinforcement at tees and pressure ratings of fittings, flanges and valves are not checked: the minimum wall is for straight pipe and bends.");
   if ((m.jackets ?? []).length) not.push("Jacketed pipe: the core's collapse under the jacket's pressure is not checked.");
   return { parts: Object.fromEntries(Object.entries(parts).filter(([, x]) => x)) as Record<string, Part>, ran, not };

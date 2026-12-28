@@ -163,6 +163,7 @@ export const materials = (focus?: number) => openDialog(() => {
         <div class="three"><div class="iprow"><label>Quality factor E</label><In class="mono" value={x.quality} onChange={numIn(v => put({ quality: v }), () => x.quality)} /></div>
           <div class="iprow"><label>Weld strength factor W</label><In class="mono" value={x.weld} onChange={numIn(v => put({ weld: v }), () => x.weld)} /></div>
           <div class="iprow"><label>Coefficient Y</label><In class="mono" value={x.y} onChange={numIn(v => put({ y: v }), () => x.y)} /></div></div>
+        <div class="iprow"><label>Source of the allowable stresses</label><input class="msrc" value={x.allow_source ?? ""} placeholder="not stated (typical values)" onChange={e => put({ allow_source: e.currentTarget.value.trim() })} /></div>
         <div class="iprow"><label>Source</label><textarea rows="3" value={x.source} onChange={e => put({ source: e.currentTarget.value })} /></div>
       </>}</Manager>
     </Dialog>

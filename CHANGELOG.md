@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.27 — 2026-12-28
+
+The first step towards 0.8.0, the qualified B31.3 scope: the report says what the results rest on.
+
+**Basis of the analysis.** A new report section, from the engine: the code and the edition you give, the equations used for the sustained stress, the displacement stress range, occasional stresses, the stress intensification and flexibility factors, the minimum wall and the pressure options, and that every case uses the cold modulus. It says that the factors are the h-based expressions from Markl's fatigue tests, and that editions taking their factors from ASME B31J give other values, mostly at tees.
+
+**Where the data came from.** Analysis settings has a Code edition field, and each material a Source of the allowable stresses. The report lists, for every material in use, where its allowables came from, or says that they are still the library's typical values (not a code's) or that no source was given. What was checked, and what was not, lists the same.
+
+The library's material note now gives the last temperature its allowable table reaches (350 °C for carbon steel, not 371 °C).
+
 ## 0.7.26 — 2026-12-27
 
 Dynamics and safety: the last of three releases that make every result say what it really is.

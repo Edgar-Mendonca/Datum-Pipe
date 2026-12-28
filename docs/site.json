@@ -665,11 +665,22 @@
       ]
     },
     {
-      "v": "0.8",
-      "title": "More options",
+      "v": "0.7.27",
+      "title": "The basis of the analysis",
+      "when": "Done",
+      "items": [
+        "The code edition and the equations used, in the report",
+        "Where each material's allowable stresses came from"
+      ]
+    },
+    {
+      "v": "0.8.0",
+      "title": "Qualified B31.3 scope",
       "when": "Next",
       "items": [
-        "Broken into small 0.x.y steps before it starts"
+        "Your own SIF and flexibility factors, with their source",
+        "Sustained and occasional stresses for each operating case; support loads at the hot modulus",
+        "Spans divided automatically for the natural modes; a validation report"
       ]
     },
     {

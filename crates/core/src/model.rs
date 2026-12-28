@@ -192,6 +192,22 @@ pub struct Element {
     pub soil: u32,
     /// Jacketed (0.7.13): the id of one of the model's jackets, or 0 for bare pipe.
     pub jacket: u32,
+    /// Your own stress intensification and flexibility factors for this element's component
+    /// (0.7.28): the bend, the tee at its To node, the reducer or flanged joint, or on plain pipe
+    /// the point at its To node (a branch fitting, a weld). None: calculated.
+    pub sif: Option<SifOver>,
+}
+
+/// Factors given by the user with their source (0.7.28): in-plane and out-of-plane SIFs (0 = the
+/// calculated one, else at least 1) and a bend's flexibility factor (0 = calculated, else at
+/// least 1).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SifOver {
+    pub ii: f64,
+    pub io: f64,
+    pub k: f64,
+    pub source: String,
 }
 
 impl Element {
@@ -203,7 +219,7 @@ impl Element {
 
 impl Default for Element {
     fn default() -> Self {
-        Element { id: 0, from: 10, to: 20, d: [1.0, 0.0, 0.0], pipe: 0, material: 0, cond: 0, comp: Comp::Pipe, extra: 0.0, cold: 0.0, soil: 0, jacket: 0 }
+        Element { id: 0, from: 10, to: 20, d: [1.0, 0.0, 0.0], pipe: 0, material: 0, cond: 0, comp: Comp::Pipe, extra: 0.0, cold: 0.0, soil: 0, jacket: 0, sif: None }
     }
 }
 
@@ -1026,6 +1042,18 @@ impl Model {
             }
             if !e.cold_ok() {
                 return Err(format!("Element {}–{}: a cold spring is on straight pipe, 0 or more and less than a tenth of its length.", e.from, e.to));
+            }
+            if let Some(o) = &e.sif {
+                let ok = |v: f64| v == 0.0 || (1.0..=100.0).contains(&v);
+                if !(ok(o.ii) && ok(o.io) && ok(o.k)) {
+                    return Err(format!("Element {}–{}: your SIFs and flexibility factor are 0 (calculated) or from 1 to 100.", e.from, e.to));
+                }
+                if o.k != 0.0 && !matches!(e.comp, Comp::Bend { .. }) {
+                    return Err(format!("Element {}–{}: a flexibility factor is for a bend.", e.from, e.to));
+                }
+                if matches!(e.comp, Comp::Bellows(_)) {
+                    return Err(format!("Element {}–{}: an expansion joint has no SIF of its own.", e.from, e.to));
+                }
             }
             // One bend at a node (0.7.21: a second was taken, and the analysis failed with a
             // misleading message).

@@ -1367,3 +1367,43 @@ fn a_span_too_long_for_the_dynamics_is_named() {
     let four = build(4);
     assert!(!four.warnings.iter().any(|w| w.contains("Insert Node")), "{:?}", four.warnings);
 }
+
+#[test]
+fn your_own_sif_and_flexibility_factor_replace_the_calculated_ones() {
+    // 0.7.28: a bend's factors given by the user (from a test, with its source) are used in place
+    // of the h-based ones: the stresses at the bend scale with the SIF, the flexibility changes the
+    // forces, and the basis lists them with their source.
+    let m0 = crate::examples::get("lbend").unwrap();
+    let r0 = analyze(&m0).unwrap();
+    let mut m = m0.clone();
+    let bend = m.elements.iter().position(|e| matches!(e.comp, crate::model::Comp::Bend { .. })).unwrap();
+    let calc = r0.sifs.iter().find(|s| s[0].h > 0.0 && s[0].k > 1.0).unwrap()[0];
+    m.elements[bend].sif = Some(crate::model::SifOver { ii: 2.0 * calc.ii, io: 2.0 * calc.io, k: 0.0, source: "Test report T-1".into() });
+    let r = analyze(&m).unwrap();
+    let got = r.sifs.iter().find(|s| s[0].h > 0.0 && s[0].k > 1.0).unwrap()[0];
+    assert!(close(got.ii, 2.0 * calc.ii, 1e-12) && close(got.io, 2.0 * calc.io, 1e-12) && close(got.k, calc.k, 1e-12), "{got:?} {calc:?}");
+    // Same forces (k unchanged), so the bending part of the expansion stress at the bend doubles;
+    // the axial and torsion parts do not, so the whole rises by a little less than twice.
+    let top = |r: &crate::solve::Results| r.cases.iter().find(|c| c.name == "EXP1").unwrap().stresses.iter().filter(|s| s.ii > 1.0).map(|s| s.stress).fold(0.0, f64::max);
+    assert!(top(&r) > 1.9 * top(&r0) && top(&r) <= 2.0 * top(&r0) * (1.0 + 1e-9), "{} {}", top(&r), top(&r0));
+    assert!(r.basis.rows.iter().any(|x| x.topic == "Your own factors" && x.basis.contains("Test report T-1")), "{:?}", r.basis.rows);
+    // A flexibility factor of 1: the bend is as stiff as straight pipe, so the reactions rise.
+    m.elements[bend].sif = Some(crate::model::SifOver { k: 1.0, ..Default::default() });
+    let r1 = analyze(&m).unwrap();
+    let fx = |r: &crate::solve::Results| r.cases.iter().find(|c| c.name == "EXP1").unwrap().reactions.iter().map(|x| x.f[0].abs()).fold(0.0, f64::max);
+    assert!(fx(&r1) > 1.05 * fx(&r0), "{} {}", fx(&r1), fx(&r0));
+    assert!(r1.basis.notes.iter().any(|n| n.contains("no source given")));
+    // Inserting a node in the bend's element: the factors stay with the bend, not the new point.
+    let mut d = crate::doc::Doc::new(m.clone());
+    let id = m.elements[bend].id;
+    d.apply(Op::Split { id, at: 0.3 }).unwrap();
+    let with: Vec<_> = d.m.elements.iter().filter(|e| e.sif.is_some()).collect();
+    assert!(with.len() == 1 && matches!(with[0].comp, crate::model::Comp::Bend { .. }) && d.m.check().is_ok());
+    // A flexibility factor on straight pipe, or a SIF under 1, is refused.
+    let mut bad = m0.clone();
+    let p = bad.elements.iter().position(|e| matches!(e.comp, crate::model::Comp::Pipe)).unwrap();
+    bad.elements[p].sif = Some(crate::model::SifOver { k: 2.0, ..Default::default() });
+    assert!(bad.check().unwrap_err().contains("for a bend"));
+    bad.elements[p].sif = Some(crate::model::SifOver { ii: 0.5, ..Default::default() });
+    assert!(bad.check().is_err());
+}

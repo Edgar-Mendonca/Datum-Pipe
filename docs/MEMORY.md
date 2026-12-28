@@ -98,6 +98,7 @@ Units: the engine and the file use SI base units (m, kg, N, Pa, K). The engine's
 
 | Version | Decision | Why |
 | --- | --- | --- |
+| 0.7.28 | Overrides live on the element (`Element.sif: Option<SifOver {ii, io, k, source}>`), not a new item list: they follow copy, mirror, undo and import of the element; tees use the element with the tee at its To node; plain pipe applies at its To point (max with what is there); `over_sif` replaces each non-zero value; k only on bends; Split keeps them on the component's half (rigid parts both) | Least plumbing, nothing to keep in step |
 | 0.7.27 | 0.8.0 split into 0.7.27 (basis), 0.7.28 (SIF and k overrides with source), 0.7.29 (SUS and OCC per operating case, hot-modulus reactions), 0.7.30 (automatic span division, validation report), then 0.8.0 | Small numbered steps |
 | 0.7.27 | `basis.rs` builds the report's basis from the model (`Results.basis`); `Settings.edition` and `Material.allow_source` are free text the report quotes "as entered"; "typical" = name and allow table equal to a library entry | The window never decides what the analysis used |
 | 0.7.26 | Spectrum (per mode) and harmonic (real and imaginary parts) forces combined in each segment end's axes (`to_axes`/`from_axes`), supports at a nozzle in the nozzle's axes, then stored back in global | The 0.7.19 fix for combinations had not reached the dynamic paths |
@@ -337,6 +338,7 @@ Each stage is reached through small 0.x.y steps; the next minor version (0.2.0, 
 | 0.7.25 | Stress at every point and every case: interior points on spans, every operating pair, SUS at the hottest Sh, pressure strain on its own selector, exact wind on tall members, conflicting imposed movements refused, combination pressure basis | ✅ |
 | 0.7.26 | Dynamics and safety: spectrum and harmonic in the pipe's axes, spans divided for modes, updater checksum required and unique temp folder, full-precision CSV, range factor from the engine, repaired files saved as new, wall input check, duplicate nozzles refused | ✅ |
 | 0.7.27 | The basis of the analysis: code edition, equations and material data sources in the report | ✅ |
+| 0.7.28 | Your own SIF and flexibility factors with their source | ✅ |
 | 0.8.0 → | Qualified B31.3 scope: code edition in the report, material data provenance, per-component SIF and flexibility overrides with source, SUS and occasional per operating case, hot-modulus reactions, a validation report | ⬜ |
 | Later | STEP export through Datum Mesh's geometry engine (SolidCraft, MIT/Apache) | ⬜ |
 | 1.0 | Validation report, user guide, signed installer | ⬜ |
@@ -680,6 +682,8 @@ Order when it starts: 1, 2, 3, 7 first (useful with outside layout tools too); 4
 - **0.7.26 built (2026-12-27).** Engine (`0.7.26 engine` commit): `to_axes`/`from_axes` in the spectrum `respond`, its final glob and reactions, and the harmonic `resp` and reactions (`nozzle_sup`, `nz_axis`); the coarse-span warning after the modes; steam example spans divided (isocad test now 3000 mm dimensions); `update.rs` `release_files`, `expected`, `sha256_file` and two tests; `main.rs` open of a repaired file; `model.rs` wall and duplicate-nozzle checks and repair; `Results.range_factor`. Tests: harmonic axial force at 45° (1000 N), a span too long for the dynamics (and divided into 4: silent), wall used up and two nozzles, the updater's files. Window: CSV full precision and words for non-numbers, a stronger formula guard, f from the engine, the not-checked line for branch reinforcement and fitting ratings, help (modes). With 0.7.24–0.7.26 every verified finding of the owner's external audit is fixed or stated as a limit; the rest is the 0.8.0 qualified-scope milestone.
 
 - **0.7.27 built (2026-12-28).** New container: npm ci, apt webkit2gtk/xdotool/imagemagick, cargo-deny installed. Engine: `crates/core/src/basis.rs` (rows per code, material provenance, notes) with a test; `Settings.edition`, `Material.allow_source`; `Results.basis`. Window: Code edition in Analysis settings, Source of the allowable stresses in the material dialog, report section `basis` (after Load cases; 25 sections now), basis notes in What was not checked, cover line with the edition, help. One new window check; four older checks updated for the new section.
+
+- **0.7.28 built (2026-12-28).** Engine: `SifOver`, `Element.sif`, check (0 or 1–100, k on bends only, none on joints), `over_sif` in the bend, reducer/rigid and tee paths and a pass for plain pipe at its To point; Split fix; basis row "Your own factors" and notes; bench 11 second line (tee with io = 3); worked test (bend SIF and k, split). Window: "Your SIF and flexibility" box on the element card (`.sifii`, `.sifio`, `.sifk`, `.sifsrc`), help topic `sifs`, one window check.
 
 ## 5. Known limits (0.2.0)
 

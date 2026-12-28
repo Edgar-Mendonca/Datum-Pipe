@@ -674,11 +674,19 @@
       ]
     },
     {
+      "v": "0.7.28",
+      "title": "Your own SIF and flexibility factors",
+      "when": "Done",
+      "items": [
+        "SIFs and a bend's flexibility factor of your own, each with its source",
+        "Listed in the report's basis of the analysis"
+      ]
+    },
+    {
       "v": "0.8.0",
       "title": "Qualified B31.3 scope",
       "when": "Next",
       "items": [
-        "Your own SIF and flexibility factors, with their source",
         "Sustained and occasional stresses for each operating case; support loads at the hot modulus",
         "Spans divided automatically for the natural modes; a validation report"
       ]

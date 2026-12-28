@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.28 — 2026-12-28
+
+The second step towards 0.8.0: stress intensification and flexibility factors of your own.
+
+**Your SIF and flexibility.** Each element's card has a box for its component's factors: the in-plane and out-of-plane SIFs, and for a bend its flexibility factor, with their source (a test, the fitting maker, your code edition's own rule). 0 keeps the calculated value; a factor is from 1 to 100. They apply to the bend, the tee at the element's To node, a reducer or flanged joint, or on plain pipe to the point at its To node (a branch fitting or a weld). The stresses use them (the sustained stress 0.75 times, at least 1, as for the calculated ones), a bend's stiffness uses your k, and the report's basis of the analysis lists each one with its source, or says that none was given. Inserting a node keeps them with the component.
+
+**Verification.** A new line: the tee benchmark with your own SIFs, checked by hand.
+
 ## 0.7.27 — 2026-12-28
 
 The first step towards 0.8.0, the qualified B31.3 scope: the report says what the results rest on.

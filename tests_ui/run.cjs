@@ -1512,6 +1512,20 @@ const shots = process.env.SHOTS;
     check("the report has the engine's basis: edition, equations and the allowables' source", !!b && rep.includes("Basis of the analysis") && rep.includes("edition not stated") && rep.includes("Stress intensification and flexibility") && rep.includes("typical values from the library") && rep.includes("The code edition was not stated"), rep.slice(0, 120));
     await p.keyboard.press("Escape"); await p.waitForTimeout(200); }
 
+  // 0.7.28: your own SIFs on the element's card: typed values and the source are sent as the
+  // element's sif; a SIF under 1 is refused.
+  { await open("lbend"); await p.waitForTimeout(700);
+    const b = fix.models.lbend.m.elements.find(e => e.comp.kind === "bend");
+    const at = fix.models.lbend.m.elements.indexOf(b) + 1;
+    await p.click(`.egrid tbody tr:nth-child(${at}) td.rn`); await p.waitForTimeout(300);
+    await p.fill(".sifii", "2.5"); await p.press(".sifii", "Tab"); await p.waitForTimeout(300);
+    const o1 = await lastOp();
+    await p.fill(".sifsrc", "Test report"); await p.press(".sifsrc", "Tab"); await p.waitForTimeout(300);
+    const o2 = await lastOp();
+    await p.fill(".sifk", "0.5"); await p.press(".sifk", "Tab"); await p.waitForTimeout(300);
+    const toastText = (await p.textContent("body")) ?? "";
+    check("your own SIF and its source go to the bend's element; a factor under 1 is refused", o1?.Set?.item?.Element?.sif?.ii === 2.5 && o2?.Set?.item?.Element?.sif?.source === "Test report" && !!(await p.$(".sifk")) && toastText.includes("from 1 to 100"), JSON.stringify([o1?.Set?.item?.Element?.sif, o2?.Set?.item?.Element?.sif])); }
+
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();
   console.log(failed ? `\n${failed} UI check(s) failed` : "\nAll UI checks passed");

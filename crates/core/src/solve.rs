@@ -763,6 +763,14 @@ fn combo_pressure(m: &Model, c: &LoadCase, pp: &[f64; N_OPE + 1], depth: u32) ->
     }
 }
 
+/// Your own factors (0.7.28) in place of the calculated ones, each where it is given (not 0).
+fn over_sif(o: Option<&crate::model::SifOver>, s: Sif) -> Sif {
+    match o {
+        None => s,
+        Some(o) => Sif { ii: if o.ii > 0.0 { o.ii } else { s.ii }, io: if o.io > 0.0 { o.io } else { s.io }, k: if o.k > 0.0 { o.k } else { s.k }, h: s.h },
+    }
+}
+
 /// Forces and moments (global) into the axes of a direction t (x along t), and back (0.7.26).
 fn to_axes(t: V, v: &[f64; 6]) -> [f64; 6] {
     let (x, y, z) = axes(t);
@@ -1248,6 +1256,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let mat = m.material(s.material).ok_or("A material is missing.")?;
         let cond = m.cond(s.cond).ok_or("Line conditions are missing.")?;
         let pipe = m.pipe(s.pipe).ok_or("A pipe is missing.")?;
+        let own = m.elements.iter().find(|e| e.id == s.element).and_then(|e| e.sif.as_ref());
         let e_cold = interp(&mat.e, amb);
         let gmod = e_cold / (2.0 * (1.0 + mat.nu));
         let (pa, pb) = (s.pipe, s.pipe_b);
@@ -1264,8 +1273,9 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 let ra = unit(sub(g.points[s.a].p, centre));
                 let b = code::bend(pipe.wall, pipe.od, r, if m.settings.bend_pressure { pmax } else { 0.0 }, e_cold);
                 let bi = code::bend(pipe.wall, pipe.od, r, if m.settings.bend_pressure { pmin } else { 0.0 }, e_cold);
+                // 0.7.28: your own factors for the bend, where given.
+                let b = over_sif(own, Sif { ii: bi.ii, io: bi.io, ..b });
                 kflex = b.k;
-                let b = Sif { ii: bi.ii, io: bi.io, ..b };
                 sif = [b, b];
                 plane = [Some(normal), Some(normal)];
                 Line::Arc { centre, ra, tan0: cross(normal, ra), r, angle }
@@ -1355,6 +1365,9 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             let st = if small.od < big.od { small } else { big };
             sif = [code::reducer(alpha, st.od, st.wall); 2];
         }
+        if reducer_to.is_some() || matches!(s.rigid, Some((RigidKind::Slipon, _))) || (rigid && own.is_some()) {
+            sif = sif.map(|x| over_sif(own, x));
+        }
         w += s.extra;
         ww += s.extra;
         let strain3: [f64; N_OPE] = std::array::from_fn(|i| strain(&mat.alpha, cond.t[i], amb));
@@ -1376,7 +1389,9 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     // Tees: their SIF at every segment end on the tee's point.
     for t in &g.tees {
         let Some(p) = m.pipe(t.pipe) else { continue };
-        let s = code::tee(t.kind, p.wall, p.od, t.pad);
+        // 0.7.28: your own factors for the tee, on the element that has it at its To node.
+        let own = m.elements.iter().find(|e| e.to == t.node && matches!(e.comp, Comp::Tee { .. })).and_then(|e| e.sif.as_ref());
+        let s = over_sif(own, code::tee(t.kind, p.wall, p.od, t.pad));
         let branch = t.branch.filter(|_| m.settings.branch_ze).and_then(|(el, bp)| Some((el, m.pipe(bp)?)));
         for (i, seg) in g.segs.iter().enumerate().filter(|(_, s)| !s.jacket) {
             for (end, pt) in [(0, seg.a), (1, seg.b)] {
@@ -1389,6 +1404,21 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                         let corroded = code::branch_z(b.od, b.wall - b.corrosion, p.wall - p.corrosion, s.ii);
                         parts[i].ze[end] = Some((nominal, corroded));
                     }
+                }
+            }
+        }
+    }
+    // 0.7.28: your own factors at the To node of plain pipe (a branch fitting or weld there), at
+    // every segment end on that point, where higher than what is there.
+    for e in m.elements.iter().filter(|e| matches!(e.comp, Comp::Pipe) && e.sif.is_some()) {
+        let Some(&pt) = g.node_point.get(&e.to) else { continue };
+        let o = e.sif.as_ref();
+        for (i, seg) in g.segs.iter().enumerate().filter(|(_, s)| !s.jacket) {
+            for (end, at) in [(0, seg.a), (1, seg.b)] {
+                if at == pt {
+                    let x = over_sif(o, Sif::ONE);
+                    let cur = parts[i].sif[end];
+                    parts[i].sif[end] = Sif { ii: cur.ii.max(x.ii), io: cur.io.max(x.io), ..cur };
                 }
             }
         }

@@ -307,6 +307,15 @@ pub fn run() -> Vec<Check> {
         let br = d.m.elements.iter().find(|e| e.to == 40).unwrap().id;
         let sl = case(&r, "SUS").stresses.iter().find(|x| x.point == pt && r.geom.segs[x.seg].element == br).map_or(f64::NAN, |x| x.stress);
         out.push(row(11, "A tee branch's effective section modulus", "Sustained stress in the branch at the tee", "stress", 180.194_774_5e6, sl, 1e-6, "Ze = π r₂² Ts with Markl's tee factors, by hand"));
+        // 0.7.28: the same tee with your own factors ii = 2, io = 3 (a test's, say): Ts = min(7.112,
+        // 2 × 3.9116) = 7.112 mm, so Ze is unchanged, and Io = 0.75 × 3 = 2.25:
+        // SL = 2.25 × 2000 / 1.777650e-5 = 180.1948 MPa × 2.25 / 1.601616.
+        let mut e = d.m.elements[0].clone();
+        e.sif = Some(crate::model::SifOver { ii: 2.0, io: 3.0, k: 0.0, source: "a test".into() });
+        d.apply(Op::Set { item: Item::Element(e) }).unwrap();
+        let r = analyze(&d.m).unwrap();
+        let sl = case(&r, "SUS").stresses.iter().find(|x| x.point == pt && r.geom.segs[x.seg].element == br).map_or(f64::NAN, |x| x.stress);
+        out.push(row(11, "A tee with your own SIFs", "Sustained stress in the branch at the tee", "stress", 180.194_774_5e6 * 2.25 / (0.75 * 2.135_488_3), sl, 1e-6, "Your io = 3 in place of the calculated one, by hand"));
     }
     // 12. A one-way rest under a cantilever's tip: 3 m of 6" Sch 40 anchored at 10, the rest at 60,
     //     10 kN at the tip. Pushed up, the pipe lifts off and the tip moves as a free cantilever;

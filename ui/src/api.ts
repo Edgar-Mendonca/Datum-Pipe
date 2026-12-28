@@ -20,7 +20,9 @@ export interface Bellows { axial: number; lateral: number; angular: number; tors
 export type JointKind = "bellows" | "hinged" | "gimbal" | "slip";
 /** An expansion joint's movement in one case (0.7.16). */
 export interface JointMove { element: number; seg: number; kind: JointKind; axial: number; lateral: number; angle: number; friction: number }
-export interface Element { id: number; from: number; to: number; d: V3; pipe: number; material: number; cond: number; comp: Comp; extra: number; cold?: number; soil?: number; jacket?: number }
+export interface Element { id: number; from: number; to: number; d: V3; pipe: number; material: number; cond: number; comp: Comp; extra: number; cold?: number; soil?: number; jacket?: number; sif?: SifOver | null }
+/** 0.7.28: your own SIFs and a bend's flexibility factor, with their source (0 = calculated). */
+export interface SifOver { ii: number; io: number; k: number; source: string }
 /** A jacket (0.7.13): the outer pipe round the core of each jacketed element, with its own pipe,
  *  material and line conditions (the heating or cooling medium's). */
 export interface Jacket { id: number; name: string; pipe: number; material: number; cond: number }

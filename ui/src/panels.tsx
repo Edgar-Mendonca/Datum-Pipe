@@ -1,7 +1,7 @@
 // The Inspector: the selected element, node, support, nozzle or load, in display units; with
 // nothing selected, the model's name, title block and analysis settings.
 import { For, Show, Switch, Match, JSX } from "solid-js";
-import { Element, Support, Nozzle, Load, SupKind, V3, HarmonicLoad, Settings, CODES, num, opeCases } from "./api";
+import { Element, Support, Nozzle, Load, SupKind, V3, HarmonicLoad, Settings, SifOver, CODES, num, opeCases } from "./api";
 import { model, sel, setSel, act, toast } from "./store";
 import { setCardOpen } from "./tree";
 import { results, stale, curCase, notValid } from "./rstate";
@@ -69,6 +69,19 @@ const ElementPanel = (p: { e: Element }) => {
           }[kind()]}</p>
         </>; }}</Show>
     </Sec>
+    <Show when={e().comp.kind !== "bellows"}><Sec t="Your SIF and flexibility" h="sifs">{(() => {
+      const o = () => e().sif ?? { ii: 0, io: 0, k: 0, source: "" };
+      const bend = () => e().comp.kind === "bend";
+      const setO = (x: Partial<SifOver>) => { const n = { ...o(), ...x }; put({ sif: n.ii || n.io || n.k || n.source ? n : null }); };
+      const ok = (v: number) => v === 0 || (v >= 1 && v <= 100);
+      const where = () => ({ bend: "the bend", tee: `the tee at ${e().to}`, reducer: "the reducer", rigid: "this part" } as Record<string, string>)[e().comp.kind] ?? `the point at node ${e().to} (a branch fitting or weld there)`;
+      return <>
+        <p class="muted small">For {where()}: 0 keeps the calculated value. Give the source (a test, the maker, the code edition's own rule).</p>
+        <div class="three"><div class="iprow"><label>SIF in-plane ii</label><In class="mono sifii" value={o().ii} onChange={numIn(v => ok(v) ? setO({ ii: v }) : toast("A SIF is 0 (calculated) or from 1 to 100."), () => String(o().ii))} /></div>
+          <div class="iprow"><label>SIF out-of-plane io</label><In class="mono sifio" value={o().io} onChange={numIn(v => ok(v) ? setO({ io: v }) : toast("A SIF is 0 (calculated) or from 1 to 100."), () => String(o().io))} /></div>
+          <Show when={bend()}><div class="iprow"><label>Flexibility k</label><In class="mono sifk" value={o().k} onChange={numIn(v => ok(v) ? setO({ k: v }) : toast("A flexibility factor is 0 (calculated) or from 1 to 100."), () => String(o().k))} /></div></Show></div>
+        <div class="iprow"><label>Source</label><input class="sifsrc" value={o().source} placeholder="not stated" onChange={ev => setO({ source: ev.currentTarget.value.trim() })} /></div>
+      </>; })()}</Sec></Show>
     <Sec t="Properties" h="pipes">
       <div class="iprow"><label>Pipe</label><div class="inline"><select onChange={ev => put({ pipe: +ev.currentTarget.value })}><For each={m().pipes}>{x => <option value={x.id} selected={x.id === e().pipe}>{x.name}</option>}</For></select><button class="btn sm" onClick={() => P.pipes(e().pipe)}>Edit</button></div></div>
       <div class="iprow"><label>Material</label><div class="inline"><select onChange={ev => put({ material: +ev.currentTarget.value })}><For each={m().materials}>{x => <option value={x.id} selected={x.id === e().material}>{x.name}</option>}</For></select><button class="btn sm" onClick={() => P.materials(e().material)}>Edit</button></div></div>

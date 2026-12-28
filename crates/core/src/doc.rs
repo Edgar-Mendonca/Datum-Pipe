@@ -429,7 +429,10 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
             let num = free_num(m, (e.from + (e.to.max(e.from) - e.to.min(e.from)) / 2).max(e.from.min(e.to) + 1));
             // A cold spring is shared in proportion, so the cut stays the same in total (found by the
             // 0.6.0 review: both parts kept all of it).
-            let a = Element { d: e.d.map(|v| v * at), to: num, comp: ca, cold: e.cold * at, ..e.clone() };
+            // Your own factors (0.7.28) go with the component, at the To node; a rigid part keeps
+            // them on both sides.
+            let sa = if matches!(e.comp, Comp::Rigid { .. }) { e.sif.clone() } else { None };
+            let a = Element { d: e.d.map(|v| v * at), to: num, comp: ca, cold: e.cold * at, sif: sa, ..e.clone() };
             let b = Element { id: fresh(m), from: num, d: e.d.map(|v| v * (1.0 - at)), cold: e.cold * (1.0 - at), comp: cb, ..e };
             created.push(b.id);
             m.elements[i] = a;

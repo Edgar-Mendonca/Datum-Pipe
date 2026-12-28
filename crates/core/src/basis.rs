@@ -74,6 +74,30 @@ pub fn basis(m: &Model) -> Basis {
         "Stress intensification and flexibility",
         "bends h = T R/r², k = 1.65/h, ii = 0.9/h^⅔, io = 0.75/h^⅔; tees by their h, io = 0.9/h^⅔, ii = 0.75 io + 0.25 (each at least 1); reducers 0.5 + 0.01 α √(D2/t2), 1 to 2. These are the h-based expressions from Markl's fatigue tests; editions that take their factors from ASME B31J give other values, mostly at tees",
     ));
+    // 0.7.28: your own factors, each with its source.
+    let mut own_notes = vec![];
+    let own: Vec<String> = m
+        .elements
+        .iter()
+        .filter_map(|e| {
+            let o = e.sif.as_ref()?;
+            let what = match e.comp {
+                crate::model::Comp::Bend { .. } => format!("bend at {}", e.to),
+                crate::model::Comp::Tee { .. } => format!("tee at {}", e.to),
+                crate::model::Comp::Pipe => format!("point {}", e.to),
+                _ => format!("{}–{}", e.from, e.to),
+            };
+            let v = |l: &str, x: f64| if x > 0.0 { Some(format!("{l} {x}")) } else { None };
+            let vals: Vec<String> = [v("ii", o.ii), v("io", o.io), v("k", o.k)].into_iter().flatten().collect();
+            if o.source.trim().is_empty() {
+                own_notes.push(format!("Your factors at the {what} have no source given."));
+            }
+            Some(format!("{what}: {} ({})", if vals.is_empty() { "calculated".into() } else { vals.join(", ") }, if o.source.trim().is_empty() { "source not stated".to_string() } else { o.source.trim().to_string() }))
+        })
+        .collect();
+    if !own.is_empty() {
+        rows.push(row("Your own factors", format!("{}; they replace the calculated ones there", own.join("; "))));
+    }
     rows.push(row(
         "Minimum wall",
         match s.code {
@@ -90,6 +114,7 @@ pub fn basis(m: &Model) -> Basis {
 
     let used: std::collections::HashSet<u32> = m.elements.iter().map(|e| e.material).chain(m.jackets.iter().map(|j| j.material)).collect();
     let mut notes = vec![];
+    notes.extend(own_notes);
     if edition.is_empty() {
         notes.push("The code edition was not stated (Analysis settings): check the equations above against the edition that applies to the project.".to_string());
     }

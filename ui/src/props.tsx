@@ -468,7 +468,10 @@ export const verification = () => openDialog(() => {
       <div class="verif">
         <p>Every check below was solved just now by Datum Pipe {ver()} and compared with a reference worked out independently. A check fails if its error is over the tolerance; the same checks run as tests before every release.</p>
         <Show when={rows()} fallback={<p class="muted">Solving the benchmarks…</p>}>{r => <>
-          <p classList={{ okline: r().every(x => x.pass), badline: !r().every(x => x.pass) }}><Icon n={r().every(x => x.pass) ? "check" : "info"} /> {r().filter(x => x.pass).length} of {r().length} checks pass.</p>
+          <p classList={{ okline: r().every(x => x.pass), badline: !r().every(x => x.pass) }}><Icon n={r().every(x => x.pass) ? "check" : "info"} /> {r().filter(x => x.pass).length} of {r().length} checks pass. <button class="btn sm vreport" onClick={async () => {
+            const html = await call<string>("validation_report", { date: new Date().toLocaleDateString() });
+            if (html) await call("save_file", { name: `Datum Pipe ${ver() ?? ""} validation report.html`, data: html });
+          }}>Save the validation report</button></p>
           <table class="tbl"><thead><tr><th>#</th><th>Benchmark</th><th>Quantity</th><th class="r">Datum Pipe</th><th class="r">Reference</th><th class="r">Error</th><th>Source</th><th /></tr></thead><tbody>
             <For each={r()}>{x => <tr><td>{x.bench}</td><td>{x.name}</td><td>{x.quantity}</td><td class="r">{val(x.q, x.result)}</td><td class="r">{val(x.q, x.reference)}</td><td class="r">{x.error < 1e-12 ? "< 1e-12" : x.error.toExponential(1)}</td><td>{x.source}</td><td>{x.pass ? "✓ pass" : "✗ fail"}</td></tr>}</For></tbody></table>
           <p class="muted small">Not yet here: the public piping benchmark problems published by nuclear regulators (whole lines with modes and response spectra). The natural frequencies and the response spectrum are checked above against hand results.</p>

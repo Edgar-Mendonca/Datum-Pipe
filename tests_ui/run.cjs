@@ -25,7 +25,7 @@ const shots = process.env.SHOTS;
     const opts = { autosave: 0, beta: false, theme: "light", openLast: false, units: "SI", contours: "rainbow", labels: true, deform: 0, paper: "A4", landscape: false, company: "" };
     window.__cur = f.models.blank;
     const handlers = {};
-    const m = { examples_list: f.examples_list, options: opts, startup_file: null, recovery: null, check_update: null, recent: [], version: "test", unit_table: f.unit_table, library: f.library, verification: f.verification ?? [] };
+    const m = { examples_list: f.examples_list, options: opts, startup_file: null, recovery: null, check_update: null, recent: [], version: "test", unit_table: f.unit_table, library: f.library, verification: f.verification ?? [], validation_report: f.validation_report ?? null };
     window.__calls = [];
     window.__emit = (e, x) => (handlers[e] ?? []).forEach(h => h({ payload: x }));
     window.__TAURI__ = {
@@ -224,6 +224,10 @@ const shots = process.env.SHOTS;
   await p.click('.tabs > button:text-is("Help")');
   await p.click('.ribbon button[title="Verification"]'); await p.waitForTimeout(400);
   check("Help › Verification: every check passes", (await p.textContent(".dlg .verif")).includes(`${fix.verification.length} of ${fix.verification.length} checks pass`));
+  // 0.7.30: the validation report, written by the engine, saved from Help › Verification.
+  await p.click(".dlg .vreport"); await p.waitForTimeout(300);
+  { const saved = await p.evaluate(() => window.__calls.filter(c => c[0] === "save_file").map(c => c[1]).pop());
+    check("Help › Verification saves the validation report with every check", !!saved && /validation report\.html$/.test(saved.name) && saved.data.includes(`${fix.verification.length} of ${fix.verification.length} checks pass`) && saved.data.includes("Not validated"), saved?.name); }
   await p.keyboard.press("Escape");
   await p.click('.ribbon button[title="Where each equation is published"]'); await p.waitForTimeout(300);
   const src = await p.textContent(".dlg");
@@ -1535,6 +1539,17 @@ const shots = process.env.SHOTS;
     const head = (await p.textContent(".pprev")) ?? "";
     check("support loads show the operating case at the hot modulus with Em/Ea", !!h && h.ratio < 1 && head.includes(`${ope?.name} at the hot modulus`) && txt.includes(String(+h.ratio.toPrecision(4))), txt.slice(0, 160));
     await p.keyboard.press("Escape"); await p.waitForTimeout(200); }
+
+  // 0.7.30: spans divided for the dynamics are named on the Modes page (from the engine's list).
+  { await open("steam"); await p.waitForTimeout(500);
+    const el = fix.models.steam.m.elements[0];
+    await p.evaluate(id => { window.__patchResults = r => { r.divided = [[id, 4]]; return r; }; }, el.id);
+    await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Results"]'); await p.waitForTimeout(200);
+    await p.click('.rtabs button:text-is("Modes")'); await p.waitForTimeout(200);
+    const t = (await p.textContent(".mdivided").catch(() => "")) ?? "";
+    check("Results › Modes names the spans divided for the dynamics", t.includes(`${el.from}–${el.to} into 4`), t);
+    await p.evaluate(() => { window.__patchResults = null; }); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

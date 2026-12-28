@@ -1362,10 +1362,21 @@ fn a_span_too_long_for_the_dynamics_is_named() {
         d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
         analyze(&d.m).unwrap()
     };
+    // 0.7.30: the span is now divided for the dynamics by the analysis itself, so no warning, and
+    // its first mode matches the span divided by hand into 16, which matches a beam fixed at both
+    // ends, f = 22.373/(2π) √(EI/(m L⁴)) (m from the 16-piece model's moving mass, 15/16 of it).
     let one = build(1);
-    assert!(one.warnings.iter().any(|w| w.contains("divide 10–20 (into 4)")), "{:?}", one.warnings);
-    let four = build(4);
-    assert!(!four.warnings.iter().any(|w| w.contains("Insert Node")), "{:?}", four.warnings);
+    assert!(!one.warnings.iter().any(|w| w.contains("Insert Node")), "{:?}", one.warnings);
+    assert!(one.divided.len() == 1 && one.divided[0].1 >= 4, "{:?}", one.divided);
+    let fine = build(16);
+    assert!(fine.divided.is_empty());
+    let sec = crate::elements::Section::new(steam.pipes[0].od, steam.pipes[0].wall);
+    let e = crate::library::interp(&steam.materials[0].e, steam.settings.ambient);
+    let ml = fine.mass[1] * 16.0 / 15.0 / 12.0;
+    let exact = 22.373 / (2.0 * std::f64::consts::PI) * (e * sec.i / (ml * 12f64.powi(4))).sqrt();
+    let (f1, f16) = (one.modes[0].freq, fine.modes[0].freq);
+    assert!((f16 / exact - 1.0).abs() < 0.02, "16 pieces {f16} Hz against {exact} Hz");
+    assert!((f1 / f16 - 1.0).abs() < 0.03, "divided by the analysis {f1} Hz against 16 pieces {f16} Hz");
 }
 
 #[test]

@@ -23,7 +23,7 @@
 
 use crate::code::{self, Loads, Sif};
 use crate::elements::{Elem, Line, Props, Section};
-use crate::geom::{Geom, Shape};
+use crate::geom::{Geom, Seg, Shape};
 use crate::library::interp;
 use crate::mat::*;
 use crate::model::{CaseKind, ComboRule, Comp, JointKind, LoadCase, Model, Recipe, RigidKind, SupKind, HYDRO_P, N_OPE, RIGID};
@@ -192,6 +192,8 @@ pub struct Results {
     pub basis: crate::basis::Basis,
     /// 0.7.29: the operating support loads with the hot modulus.
     pub hot: Vec<HotLoad>,
+    /// 0.7.30: elements divided for the dynamics (element, pieces).
+    pub divided: Vec<(u32, usize)>,
     /// 0.7.24: elements whose code stresses were not checked, and why.
     pub unchecked: Vec<Unchecked>,
     /// 0.7.26: the allowable range's factor f the checks used (the window shows this one).
@@ -1892,6 +1894,14 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     let mut dyn_sys = System::new(n);
     // The lumped mass of every unknown (kept for the missing-mass correction).
     let mut mass = vec![0.0; n];
+    // 0.7.30: spans too long for the dynamics get points of their own inside them, for the dynamics
+    // only: `nd` unknowns in all (the first n are the model's), `held_d` held, each mode's whole
+    // shape in `shapes`, and each divided segment's pieces and their points in `subs`.
+    let mut nd = n;
+    let mut held_d = held.clone();
+    let mut shapes: Vec<Vec<f64>> = vec![];
+    let mut subs: HashMap<usize, (Vec<usize>, Vec<Elem>)> = HashMap::new();
+    let mut divided: Vec<(u32, usize)> = vec![];
     if m.settings.modes > 0 {
         for (i, s) in g.segs.iter().enumerate() {
             let half = parts[i].mass_len * parts[i].el.line.length() / 2.0;
@@ -1923,20 +1933,25 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             // Only the mass that can move in that direction (not at the points supports hold).
             mass_tot[d] = (0..np).filter(|p| !held[6 * p + d]).map(|p| mass[6 * p + d]).sum();
         }
-        let found = dyn_sys.modes(&held, &mass, m.settings.modes as usize).map_err(|e| locate_free(e, &g))?;
-        if found.len() < m.settings.modes as usize {
-            warnings.push(format!("Only {} natural modes could be found: the model has that many masses that can move.", found.len()));
-        }
-        for (k, (w2, phi)) in found.into_iter().enumerate() {
-            let w = w2.max(0.0).sqrt();
-            let freq = w / (2.0 * std::f64::consts::PI);
-            let mut part = [0.0; 3];
-            for d in 0..3 {
-                part[d] = (0..np).map(|p| phi[6 * p + d] * mass[6 * p + d]).sum();
+        // The modes of the dynamic system as it stands (the model's points and any points added).
+        let find = |sys_d: &System, held_d: &[bool], mass: &[f64], mass_tot: &[f64; 3]| -> Result<(Vec<Mode>, Vec<Vec<f64>>), String> {
+            let found = sys_d.modes(held_d, mass, m.settings.modes as usize).map_err(|e| locate_free(e, &g))?;
+            let npd = mass.len() / 6;
+            let (mut out, mut sh) = (vec![], vec![]);
+            for (k, (w2, phi)) in found.into_iter().enumerate() {
+                let w = w2.max(0.0).sqrt();
+                let freq = w / (2.0 * std::f64::consts::PI);
+                let mut part = [0.0; 3];
+                for d in 0..3 {
+                    part[d] = (0..npd).map(|p| phi[6 * p + d] * mass[6 * p + d]).sum();
+                }
+                let frac = std::array::from_fn(|d| if mass_tot[d] > 0.0 { part[d] * part[d] / mass_tot[d] } else { 0.0 });
+                out.push(Mode { n: k + 1, freq, period: if freq > 0.0 { 1.0 / freq } else { f64::INFINITY }, shape: (0..np).map(|p| std::array::from_fn(|d| phi[6 * p + d])).collect(), participation: part, mass_frac: frac });
+                sh.push(phi);
             }
-            let frac = std::array::from_fn(|d| if mass_tot[d] > 0.0 { part[d] * part[d] / mass_tot[d] } else { 0.0 });
-            modes.push(Mode { n: k + 1, freq, period: if freq > 0.0 { 1.0 / freq } else { f64::INFINITY }, shape: (0..np).map(|p| std::array::from_fn(|d| phi[6 * p + d])).collect(), participation: part, mass_frac: frac });
-        }
+            Ok((out, sh))
+        };
+        (modes, shapes) = find(&dyn_sys, &held_d, &mass, &mass_tot)?;
         // 0.7.26: the masses are lumped at the points, so a straight span between two points
         // cannot bend in a mode faster than its own lowest bending frequency (pinned at both ends,
         // π/2 √(EI/m)/L²). Where that is below the highest frequency the analysis needs, the span
@@ -1946,6 +1961,105 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         // The frequencies that matter: the spectrum's up to 33 Hz (above it the missing-mass
         // correction takes the rigid response), the harmonic's, and at least the first mode's.
         let need = modes.first().map_or(0.0, |x| x.freq).max(spec_top.min(33.0)).max(harm);
+        // 0.7.30: such spans are divided for the dynamics (into enough pieces that each piece's own
+        // bending is above twice the frequency needed, at most 16), their masses spread over the
+        // new points, and the modes found again. Straight pipe of one section only, not jacketed,
+        // not rigid and not a joint; the static analysis is not changed.
+        let own_f = |i: usize, l: f64| std::f64::consts::PI / 2.0 * (parts[i].e_cold * parts[i].sec.0.i / parts[i].mass_len).sqrt() / (l * l);
+        let divisible = |i: usize, sg: &Seg| matches!(sg.shape, Shape::Straight) && sg.rigid.is_none() && sg.bellows.is_none() && !sg.jacket && sg.pipe == sg.pipe_b && parts[i].over.is_none() && parts[i].joint.is_none() && parts[i].mass_len > 0.0 && !g.segs.iter().any(|o| o.jacket && ((o.a == sg.a && o.b == sg.b) || (o.a == sg.b && o.b == sg.a)));
+        // Every mode asked for counts too (up to the last one found); and when fewer were found than
+        // asked (too few masses that can move, as one span between anchors), every span is divided.
+        let short = modes.len() < m.settings.modes as usize;
+        let need_div = need.max(modes.last().map_or(0.0, |x| x.freq));
+        if need_div > 0.0 || short {
+            let mut extra: Vec<[f64; 3]> = vec![];
+            let mut plan: Vec<(usize, usize)> = vec![];
+            for (i, sg) in g.segs.iter().enumerate() {
+                let l = parts[i].el.line.length();
+                if l > 0.0 && divisible(i, sg) && (short || own_f(i, l) < need_div) {
+                    let k = if own_f(i, l) < need_div { (2.0 * need_div / own_f(i, l)).sqrt().ceil() as usize } else { 0 };
+                    plan.push((i, k.max(if short { 4 } else { 2 }).min(16)));
+                }
+            }
+            if !plan.is_empty() {
+                let mut sys2 = System::new(n);
+                sys2.k = dyn_sys.k.clone();
+                let mut mass2 = mass.clone();
+                let mut pieces: Vec<(usize, Vec<usize>, Vec<Elem>)> = vec![];
+                for &(i, k) in &plan {
+                    let sg = &g.segs[i];
+                    let (pa, pb) = (g.points[sg.a].p, g.points[sg.b].p);
+                    let l = parts[i].el.line.length();
+                    let mut pts = vec![sg.a];
+                    for j in 1..k {
+                        pts.push(np + extra.len());
+                        extra.push(add(pa, scale(sub(pb, pa), j as f64 / k as f64)));
+                    }
+                    pts.push(sg.b);
+                    let sec = parts[i].sec.0;
+                    let secf = move |_: f64| sec;
+                    let nu = m.material(parts[i].mat).map_or(0.3, |x| x.nu);
+                    let props = Props { sec: &secf, e: parts[i].e_cold, g: parts[i].e_cold / (2.0 * (1.0 + nu)), k: 1.0, rigid: false, over: None, joint: None };
+                    let els: Vec<Elem> = (0..k).map(|j| {
+                        let (a, b) = (if j == 0 { pa } else { extra[pts[j] - np] }, if j + 1 == k { pb } else { extra[pts[j + 1] - np] });
+                        Elem::new(Line::Straight { a, b }, &props)
+                    }).collect::<Result<_, _>>()?;
+                    pieces.push((i, pts, els));
+                    // Out with the whole span's stiffness and lumped mass, in with the pieces'.
+                    let ks = parts[i].el.stiffness();
+                    let dofs: Vec<usize> = (0..6).map(|d| 6 * sg.a + d).chain((0..6).map(|d| 6 * sg.b + d)).collect();
+                    for r in 0..12 {
+                        for c in 0..12 {
+                            sys2.add(dofs[r], dofs[c], -ks[r][c]);
+                        }
+                    }
+                    for d in 0..3 {
+                        mass2[6 * sg.a + d] -= parts[i].mass_len * l / 2.0;
+                        mass2[6 * sg.b + d] -= parts[i].mass_len * l / 2.0;
+                    }
+                    let _ = k;
+                }
+                nd = n + 6 * extra.len();
+                let mut sys3 = System::new(nd);
+                sys3.k = sys2.k;
+                mass2.resize(nd, 0.0);
+                for (i, pts, els) in &pieces {
+                    let piece = parts[*i].mass_len * parts[*i].el.line.length() / els.len() as f64;
+                    for (j, el) in els.iter().enumerate() {
+                        let ks = el.stiffness();
+                        let dofs: Vec<usize> = (0..6).map(|d| 6 * pts[j] + d).chain((0..6).map(|d| 6 * pts[j + 1] + d)).collect();
+                        for r in 0..12 {
+                            for c in 0..12 {
+                                sys3.add(dofs[r], dofs[c], ks[r][c]);
+                            }
+                        }
+                        for pt in [pts[j], pts[j + 1]] {
+                            for d in 0..3 {
+                                mass2[6 * pt + d] += piece / 2.0;
+                            }
+                        }
+                    }
+                }
+                held_d.resize(nd, false);
+                for d in 0..3 {
+                    mass_tot[d] = (0..nd / 6).filter(|p| !held_d[6 * p + d]).map(|p| mass2[6 * p + d]).sum();
+                }
+                (modes, shapes) = find(&sys3, &held_d, &mass2, &mass_tot)?;
+                dyn_sys = sys3;
+                mass = mass2;
+                for (i, pts, els) in pieces {
+                    let el = g.segs[i].element;
+                    if !divided.iter().any(|x| x.0 == el) {
+                        divided.push((el, els.len()));
+                    }
+                    subs.insert(i, (pts, els));
+                }
+            }
+        }
+        if modes.len() < m.settings.modes as usize {
+            warnings.push(format!("Only {} natural modes could be found: the model has that many masses that can move.", modes.len()));
+        }
+        let need = modes.first().map_or(0.0, |x| x.freq).max(spec_top.min(33.0)).max(harm);
         if need > 0.0 {
             let mut coarse: Vec<String> = vec![];
             for (i, sg) in g.segs.iter().enumerate() {
@@ -1953,7 +2067,9 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 if !matches!(sg.shape, Shape::Straight) || sg.rigid.is_some() || parts[i].mass_len <= 0.0 || l <= 0.0 {
                     continue;
                 }
-                let own = std::f64::consts::PI / 2.0 * (parts[i].e_cold * parts[i].sec.0.i / parts[i].mass_len).sqrt() / (l * l);
+                // A divided span: its pieces.
+                let l = subs.get(&i).map_or(l, |s| l / s.1.len() as f64);
+                let own = own_f(i, l);
                 if own < need {
                     let parts_n = ((need / own).sqrt()).ceil() as usize;
                     if let Some(e) = m.elements.iter().find(|e| e.id == sg.element) {
@@ -1970,6 +2086,24 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
         }
     }
+    // A segment's end forces under a dynamic displacement shape, in each end's own axes: from its
+    // first and last piece where it was divided for the dynamics (0.7.30), so the span's own
+    // inertia is in them.
+    let ends_of = |i: usize, disp: &[[f64; 6]]| -> [[f64; 6]; 2] {
+        let s = &g.segs[i];
+        let six = |el: &Elem, a: usize, b: usize, end: usize| {
+            let pe = el.end_force(&disp[a], &disp[b], 0.0, &[0.0; 6]);
+            let (ff, mm, t) = el.section(if end == 0 { 0.0 } else { el.line.length() }, &pe, [0.0; 3]);
+            to_axes(t, &[ff[0], ff[1], ff[2], mm[0], mm[1], mm[2]])
+        };
+        match subs.get(&i) {
+            Some((pts, els)) => {
+                let k = els.len();
+                [six(&els[0], pts[0], pts[1], 0), six(&els[k - 1], pts[k - 1], pts[k], 1)]
+            }
+            None => [six(&parts[i].el, s.a, s.b, 0), six(&parts[i].el, s.a, s.b, 1)],
+        }
+    };
     // ---------------------------------------------------------------- results per case
     let mut by_id: HashMap<u32, CaseResult> = HashMap::new();
     let mut raw: HashMap<u32, Vec<[[f64; 6]; 2]>> = HashMap::new();
@@ -2257,20 +2391,12 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let nozzle_sup: HashMap<u32, V> = m.supports.iter().filter_map(|sp| { let pt = *g.node_point.get(&sp.node)?; nozzle_axes.iter().find(|x| x.1 == pt).map(|x| (sp.id, x.2)) }).collect();
         // One mode's response to a unit of displacement shape u: section forces and support loads.
         let respond = |u: &[f64]| -> (Vec<[[f64; 6]; 2]>, HashMap<u32, [f64; 6]>) {
-            let disp: Vec<[f64; 6]> = (0..np).map(|p| std::array::from_fn(|d| u[6 * p + d])).collect();
+            let disp: Vec<[f64; 6]> = (0..u.len() / 6).map(|p| std::array::from_fn(|d| u[6 * p + d])).collect();
             // 0.7.26: each mode's forces in the pipe's own axes at each end (and a support's load at
             // a nozzle in the nozzle's axes), so the combination keeps axial force, torsion and
             // bending apart; combined in global axes, unsigned values were turned into the pipe's
             // axes afterwards and could cancel.
-            let mut glob = vec![[[0.0; 6]; 2]; parts.len()];
-            for (i, s) in g.segs.iter().enumerate() {
-                let pe = parts[i].el.end_force(&disp[s.a], &disp[s.b], 0.0, &[0.0; 6]);
-                let l = parts[i].el.line.length();
-                for (end, at) in [(0usize, 0.0), (1, l)] {
-                    let (ff, mm, t) = parts[i].el.section(at, &pe, [0.0; 3]);
-                    glob[i][end] = to_axes(t, &[ff[0], ff[1], ff[2], mm[0], mm[1], mm[2]]);
-                }
-            }
+            let glob: Vec<[[f64; 6]; 2]> = (0..parts.len()).map(|i| ends_of(i, &disp)).collect();
             let ku = dyn_sys.mul(u);
             let mut reac: HashMap<u32, [f64; 6]> = HashMap::new();
             for (&dof, owners) in &hold_owner {
@@ -2316,7 +2442,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             let mut mr: Vec<HashMap<u32, [f64; 6]>> = vec![];
             for (k, mo) in modes.iter().enumerate() {
                 let amp = fac * mo.participation[d] * sa(spec, mo.freq) / (om[k] * om[k]).max(1e-12);
-                let u: Vec<f64> = (0..n).map(|i| mo.shape[i / 6][i % 6] * amp).collect();
+                let u: Vec<f64> = shapes[k].iter().map(|v| v * amp).collect();
                 let (gl, re) = respond(&u);
                 md.push(u);
                 mg.push(gl);
@@ -2356,16 +2482,16 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             // acceleration (the spectrum's last row) times the factor; u = K⁻¹ F, static.
             if m.settings.missing_mass {
                 let a0 = fac * sa(spec, f64::INFINITY);
-                let mut f = vec![0.0; n];
-                for i in 0..n {
-                    if held[i] || i % 6 >= 3 {
+                let mut f = vec![0.0; nd];
+                for i in 0..nd {
+                    if held_d[i] || i % 6 >= 3 {
                         continue;
                     }
-                    let modal: f64 = modes.iter().map(|mo| mo.participation[d] * mo.shape[i / 6][i % 6]).sum();
+                    let modal: f64 = modes.iter().zip(&shapes).map(|(mo, sh)| mo.participation[d] * sh[i]).sum();
                     f[i] = a0 * mass[i] * (if i % 6 == d { 1.0 } else { 0.0 } - modal);
                 }
                 if f.iter().any(|v| *v != 0.0) {
-                    let (mut us, _) = dyn_sys.solve_many(&held, &[(f, vec![0.0; n])]).map_err(|e| locate_free(e, &g))?;
+                    let (mut us, _) = dyn_sys.solve_many(&held_d, &[(f, vec![0.0; nd])]).map_err(|e| locate_free(e, &g))?;
                     let u = us.remove(0);
                     let (gl, re) = respond(&u);
                     for p in 0..np {
@@ -2410,40 +2536,36 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     // forces and support loads of the real and imaginary parts, combined as amplitudes: case HARM.
     if let (Some(h), false, Some(o1)) = (&m.settings.harmonic, modes.is_empty(), ope1) {
         if let Some(&pt) = g.node_point.get(&h.node) {
-            let mut f = vec![0.0; n];
+            let mut f = vec![0.0; nd];
             for d in 0..3 {
                 f[6 * pt + d] = h.f[d];
                 f[6 * pt + 3 + d] = h.m[d];
             }
-            let (us, _) = dyn_sys.solve_many(&held, &[(f.clone(), vec![0.0; n])]).map_err(|e| locate_free(e, &g))?;
+            let (us, _) = dyn_sys.solve_many(&held_d, &[(f.clone(), vec![0.0; nd])]).map_err(|e| locate_free(e, &g))?;
             let us = &us[0];
             let big_w = 2.0 * std::f64::consts::PI * h.freq;
             let zeta = m.settings.damping;
-            let (mut re, mut im) = (us.clone(), vec![0.0; n]);
-            for mo in &modes {
+            let (mut re, mut im) = (us.clone(), vec![0.0; nd]);
+            for (mo, sh) in modes.iter().zip(&shapes) {
                 let wk = 2.0 * std::f64::consts::PI * mo.freq;
                 if wk <= 0.0 {
                     continue;
                 }
-                let ck: f64 = (0..n).map(|i| mo.shape[i / 6][i % 6] * f[i]).sum();
+                let ck: f64 = (0..nd).map(|i| sh[i] * f[i]).sum();
                 let (a, b) = (wk * wk - big_w * big_w, 2.0 * zeta * wk * big_w);
                 let den = a * a + b * b;
                 let (hr, hi) = (a / den - 1.0 / (wk * wk), -b / den);
-                for i in 0..n {
-                    let phi = mo.shape[i / 6][i % 6];
+                for i in 0..nd {
+                    let phi = sh[i];
                     re[i] += phi * ck * hr;
                     im[i] += phi * ck * hi;
                 }
             }
             let resp = |u: &[f64]| -> (Vec<[[f64; 6]; 2]>, Vec<f64>) {
-                let disp: Vec<[f64; 6]> = (0..np).map(|p| std::array::from_fn(|d| u[6 * p + d])).collect();
+                let disp: Vec<[f64; 6]> = (0..u.len() / 6).map(|p| std::array::from_fn(|d| u[6 * p + d])).collect();
                 // In each end's own axes, so the amplitudes are of the axial force, torsion and
                 // bending themselves (0.7.26).
-                let glob = g.segs.iter().enumerate().map(|(i, s)| {
-                    let pe = parts[i].el.end_force(&disp[s.a], &disp[s.b], 0.0, &[0.0; 6]);
-                    let l = parts[i].el.line.length();
-                    [(0.0), l].map(|at| { let (ff, mm, t) = parts[i].el.section(at, &pe, [0.0; 3]); to_axes(t, &[ff[0], ff[1], ff[2], mm[0], mm[1], mm[2]]) })
-                }).collect();
+                let glob = (0..parts.len()).map(|i| ends_of(i, &disp)).collect();
                 (glob, dyn_sys.mul(u))
             };
             let (gr, kr) = resp(&re);
@@ -2909,7 +3031,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     if !unchecked.is_empty() {
         warnings.push(format!("The code stresses of {} {} were not checked (the stress summary lists them): their cases are incomplete, not passes.", unchecked.iter().map(|u| u.element).collect::<std::collections::HashSet<_>>().len(), if unchecked.len() == 1 { "element" } else { "elements" }));
     }
-    Ok(Results { hot, basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
+    Ok(Results { divided, hot, basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
 }
 
 /// The reactions' total force and moment about the origin.

@@ -164,6 +164,12 @@ async fn verification() -> R<Vec<bench::Check>> {
     tauri::async_runtime::spawn_blocking(bench::run).await.map_err(|e| e.to_string())
 }
 
+/// The validation report (0.7.30): every benchmark solved now, as a printable document.
+#[tauri::command]
+async fn validation_report(date: String) -> R<String> {
+    tauri::async_runtime::spawn_blocking(move || datum_core::validation::html(env!("CARGO_PKG_VERSION"), &date)).await.map_err(|e| e.to_string())
+}
+
 #[derive(Serialize)]
 struct Library {
     sizes: Vec<library::Size>,
@@ -515,7 +521,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             state, apply, history, examples_list, new_model, library, unit_table, analyze, verification, isometric, open, import_pcf, export_pcf, vessel_check, thermowell_check, export_iso, save, save_file,
-            options, set_options, autosave, recovery, recover, recent, startup_file, open_url, version, quit, check_update, install_update
+            options, set_options, autosave, recovery, recover, recent, startup_file, open_url, version, quit, check_update, install_update, validation_report
         ])
         .run(tauri::generate_context!())
         .expect("Datum Pipe failed to start");

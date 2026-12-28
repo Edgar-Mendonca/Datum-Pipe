@@ -30,4 +30,5 @@ pub mod thermowell;
 pub mod sparse;
 pub mod vessel;
 pub mod units;
+pub mod validation;
 mod worked;

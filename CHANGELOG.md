@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.30 — 2026-12-28
+
+The last step before 0.8.0: spans divided for the dynamics by the analysis itself, and a validation report.
+
+**Spans divided for the dynamics.** The masses are lumped at the points, so a long span with no point inside it had no bending of its own in the natural modes, and 0.7.26 could only warn. Now the analysis divides such spans itself, for the dynamics only: into enough pieces (up to 16) that each piece bends faster than twice the frequencies needed (every mode asked for, the spectrum up to 33 Hz, the harmonic load's), with the span's mass spread over the new points, and finds the modes again. A span between two anchors, whose masses were all held, now has its modes. The spectrum and harmonic forces at a divided span's ends come from its end pieces, so the span's own inertia is in them. Results › Modes names the spans divided; the static analysis and your nodes are not changed. A new benchmark: a 12 m span between anchors against a beam fixed at both ends (0.8 %).
+
+**The validation report.** Help › Verification › Save the validation report writes one printable document: what this version calculates, every benchmark solved just now against its independent reference, and what is not validated. It says plainly when a check fails.
+
 ## 0.7.29 — 2026-12-28
 
 The third step towards 0.8.0: every operating case is checked with the occasional loads, and support loads are given at the hot modulus.

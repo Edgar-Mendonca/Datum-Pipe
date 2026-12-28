@@ -98,6 +98,8 @@ Units: the engine and the file use SI base units (m, kg, N, Pa, K). The engine's
 
 | Version | Decision | Why |
 | --- | --- | --- |
+| 0.7.30 | Dynamic subdivision inside `solve.rs` only: after a first modal solve, divisible straight segments whose pinned own frequency is below max(last mode, first mode, spectrum ≤ 33 Hz, harmonic) (or every one when fewer modes than asked) get k = ceil(√(2 f_need / f_own)) pieces (2–16; 4 when short of modes); the coarse element's stiffness and lumped mass are subtracted and the pieces' added (extra points after the model's, `nd`, `held_d`, `shapes`); spectrum/harmonic use `ends_of` (end pieces) and the extended vectors; `Results.divided` | Consistent mass would need a non-diagonal M in the eigen solver and still lack the span's higher modes |
+| 0.7.30 | The validation report is engine HTML (`validation.rs`, scope and limits as constants, rows from `bench::run`), saved through `save_file` | Always true for the version that writes it; printable from any browser |
 | 0.7.29 | Occasional cases for every used operating case: case 1 keeps OPE1+WIN / OCC WIN (names keep ids and benchmarks), others OPEn+WIN / OCCn WIN; Sh from the hotter of the pair, as before | A hotter case was never checked with wind or seismic |
 | 0.7.29 | Hot-modulus loads as a result (`Results.hot`), not a re-solve: R = R_inst + (R_ope − R_inst) Em/Ea, Em/Ea the mean over the pipe ends at the support of E(T_n)/E_cold; installed state = the EXPn range's base (SUS or COLD); not for wind/seismic/relief sums, spectra or unsettled cases | The code's reaction equation; exact for linear supports and one temperature; labelled an estimate otherwise |
 | 0.7.28 | Overrides live on the element (`Element.sif: Option<SifOver {ii, io, k, source}>`), not a new item list: they follow copy, mirror, undo and import of the element; tees use the element with the tee at its To node; plain pipe applies at its To point (max with what is there); `over_sif` replaces each non-zero value; k only on bends; Split keeps them on the component's half (rigid parts both) | Least plumbing, nothing to keep in step |
@@ -342,7 +344,8 @@ Each stage is reached through small 0.x.y steps; the next minor version (0.2.0, 
 | 0.7.27 | The basis of the analysis: code edition, equations and material data sources in the report | ✅ |
 | 0.7.28 | Your own SIF and flexibility factors with their source | ✅ |
 | 0.7.29 | Occasional loads with every operating case; SUS-OPEn for every case; support loads at the hot modulus | ✅ |
-| 0.8.0 → | Qualified B31.3 scope: code edition in the report, material data provenance, per-component SIF and flexibility overrides with source, SUS and occasional per operating case, hot-modulus reactions, a validation report | ⬜ |
+| 0.7.30 | Spans divided for the dynamics by the analysis; the validation report | ✅ |
+| 0.8.0 → | Milestone: 0.7.27–0.7.30 reviewed (Qualified B31.3 scope: code edition in the report, material data provenance, per-component SIF and flexibility overrides with source, SUS and occasional per operating case, hot-modulus reactions, a validation report); no new features | ⬜ |
 | Later | STEP export through Datum Mesh's geometry engine (SolidCraft, MIT/Apache) | ⬜ |
 | 1.0 | Validation report, user guide, signed installer | ⬜ |
 
@@ -689,6 +692,8 @@ Order when it starts: 1, 2, 3, 7 first (useful with outside layout tools too); 4
 - **0.7.28 built (2026-12-28).** Engine: `SifOver`, `Element.sif`, check (0 or 1–100, k on bends only, none on joints), `over_sif` in the bend, reducer/rigid and tee paths and a pass for plain pipe at its To point; Split fix; basis row "Your own factors" and notes; bench 11 second line (tee with io = 3); worked test (bend SIF and k, split). Window: "Your SIF and flexibility" box on the element card (`.sifii`, `.sifio`, `.sifk`, `.sifsrc`), help topic `sifs`, one window check.
 
 - **0.7.29 built (2026-12-28).** `cases.rs` occasional loop over used cases and SUS-OPEn; `solve.rs` `HotLoad`, `Results.hot`; basis row on the modulus updated; worked test (OCC2 WIN against 1.33 Sh(300 °C); hot loads with g = 0 equal cold × E ratio). Window: hot table under each operating case's support loads (`.hottbl`), help on cases and hot supports, one window check (via the print preview).
+
+- **0.7.30 built (2026-12-28).** `solve.rs` dynamic subdivision (`find`, `own_f`, `divisible`, `subs`, `ends_of`), `Results.divided`; worked test rewritten (12 m span: auto against 16 by hand within 3 %, 16 against the fixed–fixed beam within 2 %); bench 52; `validation.rs` and a test; Tauri `validation_report(date)`; dump has `validation_report`. Window: Save the validation report in Help › Verification (`.vreport`), the divided line on Modes (`.mdivided`), help (modes, verification), basis row for natural modes. Two window checks.
 
 ## 5. Known limits (0.2.0)
 

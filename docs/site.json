@@ -692,11 +692,20 @@
       ]
     },
     {
+      "v": "0.7.30",
+      "title": "Spans divided for the dynamics; the validation report",
+      "when": "Done",
+      "items": [
+        "Spans too long for the natural modes divided by the analysis, for the dynamics only",
+        "A printable validation report from Help › Verification"
+      ]
+    },
+    {
       "v": "0.8.0",
       "title": "Qualified B31.3 scope",
       "when": "Next",
       "items": [
-        "Spans divided automatically for the natural modes; a validation report"
+        "0.7.27 to 0.7.30 reviewed; no new features"
       ]
     },
     {

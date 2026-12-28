@@ -1449,3 +1449,43 @@ fn occasional_loads_with_every_operating_case_and_hot_modulus_support_loads() {
         assert!((h.f[k] - cold[k] * ratio).abs() <= 1e-9 * cold[k].abs().max(1.0), "{:?} {:?}", h.f, cold);
     }
 }
+
+#[test]
+fn your_own_factors_stay_with_their_component() {
+    // 0.8.0 review: a loop made in a pipe with a weld SIF at its To node gave that SIF to the four
+    // new bends (in place of their higher calculated ones); a component changed to another kind
+    // kept the factors given for the old one; a jacketed bend's factors went to the jacket too.
+    use crate::model::{Comp, SifOver};
+    let mut d = table("loop", &[(10, 20, 20.0, 0.0, 0.0)]);
+    let mut e = d.m.elements[0].clone();
+    e.sif = Some(SifOver { ii: 1.2, io: 1.2, k: 0.0, source: "weld".into() });
+    d.apply(Op::Set { item: Item::Element(e.clone()) }).unwrap();
+    d.apply(Op::Loop { id: e.id, width: 4.0, height: 3.0, up: false }).unwrap();
+    let with: Vec<_> = d.m.elements.iter().filter(|x| x.sif.is_some()).collect();
+    assert!(with.len() == 1 && matches!(with[0].comp, Comp::Pipe) && with[0].to == 20, "{:?}", d.m.elements.iter().map(|x| (x.from, x.to, x.sif.is_some())).collect::<Vec<_>>());
+    // Made a bend: the weld's factors go.
+    let mut p = with[0].clone();
+    p.comp = Comp::Bend { bend: crate::model::BendKind::Long, r: 0.0 };
+    let id = p.id;
+    let _ = d.apply(Op::Set { item: Item::Element(p) });
+    assert!(d.m.elements.iter().find(|x| x.id == id).is_none_or(|x| x.sif.is_none()));
+    // A jacketed bend: k on the core only.
+    let mut m = crate::examples::get("jacketed").unwrap();
+    let b = m.elements.iter().position(|x| matches!(x.comp, Comp::Bend { .. }) && x.jacket != 0).unwrap();
+    let r0 = analyze(&m).unwrap();
+    m.elements[b].sif = Some(SifOver { k: 1.0, ..Default::default() });
+    let r = analyze(&m).unwrap();
+    let el = m.elements[b].id;
+    let (mut core, mut jack) = (0, 0);
+    for (i, s) in r.geom.segs.iter().enumerate() {
+        if s.element == el && s.bend.is_some() {
+            if s.jacket { jack += 1 } else { core += 1 }
+            if s.jacket {
+                assert!((r.sifs[i][0].k - r0.sifs[i][0].k).abs() < 1e-12 && r0.sifs[i][0].k > 1.0, "the jacket's bend kept its own k");
+            } else {
+                assert!((r.sifs[i][0].k - 1.0).abs() < 1e-12);
+            }
+        }
+    }
+    assert!(core > 0 && jack > 0, "{core} {jack}");
+}

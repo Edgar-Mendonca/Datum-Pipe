@@ -327,6 +327,14 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                     // Renaming a node in the table renames it in supports, nozzles and loads too,
                     // when no other element still uses the old number.
                     let old = m.elements.iter().find(|e| e.id == x.id).map(|e| (e.from, e.to));
+                    // 0.8.0: your own factors belong to the component they were given for: a new kind
+                    // of component (a pipe made a bend, say) starts from the calculated ones.
+                    let mut x = x;
+                    if let Some(prev) = m.elements.iter().find(|e| e.id == x.id) {
+                        if std::mem::discriminant(&prev.comp) != std::mem::discriminant(&x.comp) && prev.sif == x.sif {
+                            x.sif = None;
+                        }
+                    }
                     let (nf, nt) = (x.from, x.to);
                     put(&mut m.elements, |e| e.id, x)?;
                     if let Some((of, ot)) = old {
@@ -493,8 +501,10 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                 if k > 0 {
                     created.push(id);
                 }
-                // A cold spring goes to the loop's last straight (bends cannot have one).
-                new.push(Element { id, from: ends[k], to: ends[k + 1], d, comp, cold: if k == 4 { e.cold } else { 0.0 }, ..e.clone() });
+                // A cold spring goes to the loop's last straight (bends cannot have one), and so do your
+                // own factors at the To node (0.8.0: they went to the new bends too, in place of
+                // their higher calculated SIFs).
+                new.push(Element { id, from: ends[k], to: ends[k + 1], d, comp, cold: if k == 4 { e.cold } else { 0.0 }, sif: if k == 4 { e.sif.clone() } else { None }, ..e.clone() });
             }
             m.elements.splice(i..=i, new);
         }

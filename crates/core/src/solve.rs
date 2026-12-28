@@ -1274,7 +1274,8 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let mat = m.material(s.material).ok_or("A material is missing.")?;
         let cond = m.cond(s.cond).ok_or("Line conditions are missing.")?;
         let pipe = m.pipe(s.pipe).ok_or("A pipe is missing.")?;
-        let own = m.elements.iter().find(|e| e.id == s.element).and_then(|e| e.sif.as_ref());
+        // Your own factors are for the pipe you gave them on, not its jacket (0.8.0).
+        let own = if s.jacket { None } else { m.elements.iter().find(|e| e.id == s.element).and_then(|e| e.sif.as_ref()) };
         let e_cold = interp(&mat.e, amb);
         let gmod = e_cold / (2.0 * (1.0 + mat.nu));
         let (pa, pb) = (s.pipe, s.pipe_b);
@@ -3007,7 +3008,12 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             continue;
         }
         // The installed state its expansion range starts from (SUS, or COLD with a cold spring).
-        let Some(bi) = cases.iter().find_map(|x| match x.recipe { Recipe::Range { a, b } if x.kind == CaseKind::Exp && a == c.id => cases.iter().position(|y| y.id == b), _ => None }) else { continue };
+        // (0.8.0: an installed state, a sum with no temperature: not another operating case, which a
+        // range between two operating cases listed first would have given.)
+        let Some(bi) = cases.iter().find_map(|x| match x.recipe {
+            Recipe::Range { a, b } if x.kind == CaseKind::Exp && a == c.id => cases.iter().position(|y| y.id == b && matches!(y.recipe, Recipe::Sum { t: 0, .. })),
+            _ => None,
+        }) else { continue };
         for r in &results[ci].reactions {
             let Some(&pt) = g.node_point.get(&r.node) else { continue };
             let ends: Vec<f64> = g.segs.iter().enumerate().filter(|(_, s)| (s.a == pt || s.b == pt) && !s.jacket).filter_map(|(i, _)| {

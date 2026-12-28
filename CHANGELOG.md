@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0 — 2026-12-28
+
+Milestone: the qualified B31.3 scope. 0.7.27 to 0.7.30 (the basis of the analysis, your own SIF and flexibility factors, every operating case with the occasional loads, support loads at the hot modulus, spans divided for the dynamics, the validation report) were reviewed independently. No new features; what the review found is fixed:
+
+- **A loop made in pipe that has your own factors** gave them to the four new bends, in place of the bends' higher calculated SIFs, so the bends were checked too lightly. Only the loop's last straight, which keeps the To node, has them now.
+- **A component changed to another kind** (a pipe made a bend, a bend made a pipe) kept the factors given for the old one. They are cleared, and the new component starts from its calculated ones.
+- **A jacketed bend's own factors** applied to the jacket's bend too; they are for the core you gave them on.
+- **Support loads at the hot modulus** took their installed state from the first expansion range of the case, which in a reordered case list could be a range between two operating cases. They now always start from the installed state (SUS, or COLD with a cold spring).
+
+The review also checked the dynamics on the divided spans against the same line divided by hand: frequencies within 0.05 %, spectrum loads within 0.1 %, harmonic within 0.5 %.
+
 ## 0.7.30 — 2026-12-28
 
 The last step before 0.8.0: spans divided for the dynamics by the analysis itself, and a validation report.

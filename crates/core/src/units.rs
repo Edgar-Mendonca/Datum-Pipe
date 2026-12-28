@@ -308,6 +308,11 @@ pub const QUANTITIES: &[(&str, &str, &str, &str)] = &[
     ("vol", "volumes", "m^3", "ft^3"),
     ("uweight", "soil unit weights", "kN/m^3", "lbf/ft^3"),
     ("inertia", "second moments of area", "mm^4", "in^4"),
+    // 0.8.1: fluid properties.
+    ("spvol", "specific volumes", "m^3/kg", "ft^3/lb"),
+    ("enthalpy", "specific enthalpies", "kJ/kg", "Btu/lb"),
+    ("sheat", "specific heats and entropies", "kJ/kg/K", "Btu/lb/Δ°F"),
+    ("molar", "molar masses", "kg/kmol", "lb/lbmol"),
 ];
 
 /// The display table for SI (`us` false) or US units, built from the unit table above.
@@ -355,5 +360,10 @@ mod tests {
         assert!((get("mflow").factor - 0.453_592_37 / 3600.0).abs() < 1e-12 && same(&get("mflow").dim, &MFLOW));
         assert!((get("area").factor - 0.0254 * 0.0254).abs() < 1e-15 && (get("speed").factor - 0.3048).abs() < 1e-12);
         assert!((get("inertia").factor - 0.0254f64.powi(4)).abs() < 1e-20);
+        // 0.8.1: 1 Btu/lb = 2326 J/kg; 1 Btu/(lb·°F) = 4186.8 J/(kg·K); 1 ft³/lb = 0.0624280 m³/kg;
+        // the molar mass reads the same in both.
+        assert!((get("enthalpy").factor - 2326.0).abs() < 1e-6 && (get("sheat").factor - 4186.8).abs() < 1e-6, "{} {}", get("enthalpy").factor, get("sheat").factor);
+        assert!((get("spvol").factor - 0.062_427_96).abs() < 1e-8 && (get("molar").factor - si.iter().find(|s| s.q == "molar").unwrap().factor).abs() < 1e-12);
+        assert!((si.iter().find(|s| s.q == "sheat").unwrap().factor - 1e3).abs() < 1e-9 && (si.iter().find(|s| s.q == "molar").unwrap().factor - 1e-3).abs() < 1e-15);
     }
 }

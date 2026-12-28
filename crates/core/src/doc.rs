@@ -60,6 +60,8 @@ pub enum Op {
     SetVessels { list: Vec<crate::vessel::Vessel> },
     /// Replace the thermowells (0.7.9).
     SetThermowells { list: Vec<crate::thermowell::Thermowell> },
+    /// Replace the fluids (0.8.1); new ones (number 0) are numbered.
+    SetFluids { list: Vec<crate::fluid::Fluid> },
     /// The report builder's choices (0.7.23).
     SetReport { report: crate::model::ReportSetup },
     /// Build the recommended load cases again (turns automatic cases on).
@@ -625,6 +627,10 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
         }
         Op::SetThermowells { list } => {
             m.thermowells = list;
+        }
+        Op::SetFluids { list } => {
+            m.fluids = list;
+            crate::fluid::number(&mut m.fluids);
         }
         Op::SetCases { cases } => {
             // Changing the cases themselves turns their automatic building off; adding, editing or

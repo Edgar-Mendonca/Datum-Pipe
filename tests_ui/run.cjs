@@ -25,7 +25,7 @@ const shots = process.env.SHOTS;
     const opts = { autosave: 0, beta: false, theme: "light", openLast: false, units: "SI", contours: "rainbow", labels: true, deform: 0, paper: "A4", landscape: false, company: "" };
     window.__cur = f.models.blank;
     const handlers = {};
-    const m = { examples_list: f.examples_list, options: opts, startup_file: null, recovery: null, check_update: null, recent: [], version: "test", unit_table: f.unit_table, library: f.library, verification: f.verification ?? [], validation_report: f.validation_report ?? null };
+    const m = { examples_list: f.examples_list, options: opts, startup_file: null, recovery: null, check_update: null, recent: [], version: "test", unit_table: f.unit_table, library: f.library, verification: f.verification ?? [], validation_report: f.validation_report ?? null, fluid_state: f.fluid_state ?? null };
     window.__calls = [];
     window.__emit = (e, x) => (handlers[e] ?? []).forEach(h => h({ payload: x }));
     window.__TAURI__ = {
@@ -45,6 +45,7 @@ const shots = process.env.SHOTS;
             if (a.op.SetReliefs) nx.m.reliefs = a.op.SetReliefs.list;
             if (a.op.SetVessels) nx.m.vessels = a.op.SetVessels.list;
             if (a.op.SetThermowells) nx.m.thermowells = a.op.SetThermowells.list;
+            if (a.op.SetFluids) nx.m.fluids = a.op.SetFluids.list.map((x, k) => ({ ...x, id: x.id || k + 1 }));
             // 0.7.23: the report builder's choices; cases not in the model are dropped, as the engine does.
             if (a.op.SetReport) nx.m.report = { ...a.op.SetReport.report, cases: a.op.SetReport.report.cases.filter(id => nx.m.cases.some(c => c.id === id)) };
             if (a.op.SetJackets) nx.m.jackets = a.op.SetJackets.list;
@@ -1550,6 +1551,16 @@ const shots = process.env.SHOTS;
     const t = (await p.textContent(".mdivided").catch(() => "")) ?? "";
     check("Results › Modes names the spans divided for the dynamics", t.includes(`${el.from}–${el.to} into 4`), t);
     await p.evaluate(() => { window.__patchResults = null; }); }
+
+  // 0.8.1: Instruments › Fluids: water and steam added to the model; its state from the engine.
+  { await open("blank"); await p.waitForTimeout(400);
+    await p.click('.side button[title="Instruments"]'); await p.waitForTimeout(300);
+    await p.click('.modtabs button:text-is("Fluids")'); await p.waitForTimeout(200);
+    await p.click(".fadd"); await p.waitForTimeout(400);
+    const o = await lastOp();
+    const txt = (await p.textContent(".fstate").catch(() => "")) ?? "";
+    const st = fix.fluid_state;
+    check("Instruments › Fluids adds water and steam and shows the engine's state", o?.SetFluids?.list?.[0]?.kind === "water" && txt.includes(st.phase) && txt.includes(String(Math.round(st.rho))), txt.slice(0, 120)); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

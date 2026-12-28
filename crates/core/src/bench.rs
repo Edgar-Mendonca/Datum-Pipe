@@ -342,6 +342,121 @@ pub fn run() -> Vec<Check> {
         let exact = 22.373 / (2.0 * std::f64::consts::PI) * (e * sec.i / (ml * 12f64.powi(4))).sqrt();
         out.push(row(52, "A span between anchors, divided for the dynamics", "First natural frequency", "freq", exact, r.modes.first().map_or(f64::NAN, |x| x.freq), 0.02, "Beam fixed at both ends: 22.373/(2π) √(EI/(m L⁴))"));
     }
+    // 53 (0.8.1). Water and steam: the computer-program verification values IAPWS publishes with
+    //     IF97 (R7-97(2012)) and the 2008 viscosity (R12-08, industrial form), each a state the
+    //     formulation's authors calculated; the coefficients are theirs too, so these check the
+    //     implementation, not the formulation.
+    {
+        const SRC: &str = "IAPWS R7-97(2012) verification table";
+        const VSRC: &str = "IAPWS R12-08 Table 4";
+        // Tolerances from the printed digits: 9 figures (1e-8); the viscosity to 1e-6 µPa·s (5e-8 at
+        // 14.5 µPa·s); a density back from a 9-figure pressure near the critical point, where
+        // ∂ρ/∂p is large, to 1e-7.
+        // region 1: 300 K, 3 MPa (IAPWS R7-97(2012) Table 5)
+        { let x = crate::fluid::region1(3e6, 300.0);
+          out.push(row(53, "IAPWS-IF97 region 1 at 300 K, 3 MPa", "Specific volume", "spvol", 0.100215168E-02, 1.0 / x.rho, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 300 K, 3 MPa", "Specific enthalpy", "enthalpy", 0.115331273E+03 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 300 K, 3 MPa", "Specific entropy", "sheat", 0.392294792e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 300 K, 3 MPa", "Isobaric heat capacity", "sheat", 0.417301218E+01 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 300 K, 3 MPa", "Speed of sound", "speed", 0.150773921E+04, x.w, 1e-8, SRC)); }
+        // region 1: 300 K, 80 MPa (IAPWS R7-97(2012) Table 5)
+        { let x = crate::fluid::region1(80e6, 300.0);
+          out.push(row(53, "IAPWS-IF97 region 1 at 300 K, 80 MPa", "Specific volume", "spvol", 0.971180894E-03, 1.0 / x.rho, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 300 K, 80 MPa", "Specific enthalpy", "enthalpy", 0.184142828E+03 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 300 K, 80 MPa", "Specific entropy", "sheat", 0.368563852e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 300 K, 80 MPa", "Isobaric heat capacity", "sheat", 0.401008987E+01 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 300 K, 80 MPa", "Speed of sound", "speed", 0.163469054E+04, x.w, 1e-8, SRC)); }
+        // region 1: 500 K, 3 MPa (IAPWS R7-97(2012) Table 5)
+        { let x = crate::fluid::region1(3e6, 500.0);
+          out.push(row(53, "IAPWS-IF97 region 1 at 500 K, 3 MPa", "Specific volume", "spvol", 0.120241800E-02, 1.0 / x.rho, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 500 K, 3 MPa", "Specific enthalpy", "enthalpy", 0.975542239E+03 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 500 K, 3 MPa", "Specific entropy", "sheat", 0.258041912E+01 * 1e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 500 K, 3 MPa", "Isobaric heat capacity", "sheat", 0.465580682E+01 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 1 at 500 K, 3 MPa", "Speed of sound", "speed", 0.124071337E+04, x.w, 1e-8, SRC)); }
+        // region 2: 300 K, 0.0035 MPa (IAPWS R7-97(2012) Table 15)
+        { let x = crate::fluid::region2(0.0035e6, 300.0);
+          out.push(row(53, "IAPWS-IF97 region 2 at 300 K, 0.0035 MPa", "Specific volume", "spvol", 0.394913866E+02, 1.0 / x.rho, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 300 K, 0.0035 MPa", "Specific enthalpy", "enthalpy", 0.254991145E+04 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 300 K, 0.0035 MPa", "Specific entropy", "sheat", 0.852238967E+01 * 1e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 300 K, 0.0035 MPa", "Isobaric heat capacity", "sheat", 0.191300162E+01 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 300 K, 0.0035 MPa", "Speed of sound", "speed", 0.427920172E+03, x.w, 1e-8, SRC)); }
+        // region 2: 700 K, 0.0035 MPa (IAPWS R7-97(2012) Table 15)
+        { let x = crate::fluid::region2(0.0035e6, 700.0);
+          out.push(row(53, "IAPWS-IF97 region 2 at 700 K, 0.0035 MPa", "Specific volume", "spvol", 0.923015898E+02, 1.0 / x.rho, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 700 K, 0.0035 MPa", "Specific enthalpy", "enthalpy", 0.333568375E+04 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 700 K, 0.0035 MPa", "Specific entropy", "sheat", 0.101749996E+02 * 1e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 700 K, 0.0035 MPa", "Isobaric heat capacity", "sheat", 0.208141274E+01 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 700 K, 0.0035 MPa", "Speed of sound", "speed", 0.644289068E+03, x.w, 1e-8, SRC)); }
+        // region 2: 700 K, 30 MPa (IAPWS R7-97(2012) Table 15)
+        { let x = crate::fluid::region2(30e6, 700.0);
+          out.push(row(53, "IAPWS-IF97 region 2 at 700 K, 30 MPa", "Specific volume", "spvol", 0.542946619E-02, 1.0 / x.rho, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 700 K, 30 MPa", "Specific enthalpy", "enthalpy", 0.263149474E+04 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 700 K, 30 MPa", "Specific entropy", "sheat", 0.517540298E+01 * 1e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 700 K, 30 MPa", "Isobaric heat capacity", "sheat", 0.103505092E+02 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 2 at 700 K, 30 MPa", "Speed of sound", "speed", 0.480386523E+03, x.w, 1e-8, SRC)); }
+        // region 5: 1500 K, 0.5 MPa (IAPWS R7-97(2012) Table 42)
+        { let x = crate::fluid::region5(0.5e6, 1500.0);
+          out.push(row(53, "IAPWS-IF97 region 5 at 1500 K, 0.5 MPa", "Specific volume", "spvol", 0.138455090E+01, 1.0 / x.rho, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 1500 K, 0.5 MPa", "Specific enthalpy", "enthalpy", 0.521976855E+04 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 1500 K, 0.5 MPa", "Specific entropy", "sheat", 0.965408875E+01 * 1e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 1500 K, 0.5 MPa", "Isobaric heat capacity", "sheat", 0.261609445E+01 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 1500 K, 0.5 MPa", "Speed of sound", "speed", 0.917068690E+03, x.w, 1e-8, SRC)); }
+        // region 5: 1500 K, 30 MPa (IAPWS R7-97(2012) Table 42)
+        { let x = crate::fluid::region5(30e6, 1500.0);
+          out.push(row(53, "IAPWS-IF97 region 5 at 1500 K, 30 MPa", "Specific volume", "spvol", 0.230761299E-01, 1.0 / x.rho, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 1500 K, 30 MPa", "Specific enthalpy", "enthalpy", 0.516723514E+04 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 1500 K, 30 MPa", "Specific entropy", "sheat", 0.772970133E+01 * 1e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 1500 K, 30 MPa", "Isobaric heat capacity", "sheat", 0.272724317E+01 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 1500 K, 30 MPa", "Speed of sound", "speed", 0.928548002E+03, x.w, 1e-8, SRC)); }
+        // region 5: 2000 K, 30 MPa (IAPWS R7-97(2012) Table 42)
+        { let x = crate::fluid::region5(30e6, 2000.0);
+          out.push(row(53, "IAPWS-IF97 region 5 at 2000 K, 30 MPa", "Specific volume", "spvol", 0.311385219E-01, 1.0 / x.rho, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 2000 K, 30 MPa", "Specific enthalpy", "enthalpy", 0.657122604E+04 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 2000 K, 30 MPa", "Specific entropy", "sheat", 0.853640523E+01 * 1e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 2000 K, 30 MPa", "Isobaric heat capacity", "sheat", 0.288569882E+01 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 5 at 2000 K, 30 MPa", "Speed of sound", "speed", 0.106736948E+04, x.w, 1e-8, SRC)); }
+        // region 3: 650 K, 500 kg/m³ (Table 33); and its density back from that pressure
+        { let x = crate::fluid::region3(500.0, 650.0);
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 500 kg/m³", "Pressure", "press", 0.255837018E+02 * 1e6, x.p, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 500 kg/m³", "Specific enthalpy", "enthalpy", 0.186343019E+04 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 500 kg/m³", "Specific entropy", "sheat", 0.405427273E+01 * 1e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 500 kg/m³", "Isobaric heat capacity", "sheat", 0.138935717E+02 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 500 kg/m³", "Speed of sound", "speed", 0.502005554E+03, x.w, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 25.5837 MPa", "Density from pressure and temperature", "density", 500.0, crate::fluid::rho3(0.255837018E+02 * 1e6, 650.0, true).unwrap_or(f64::NAN), 1e-7, SRC)); }
+        // region 3: 650 K, 200 kg/m³ (Table 33); and its density back from that pressure
+        { let x = crate::fluid::region3(200.0, 650.0);
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 200 kg/m³", "Pressure", "press", 0.222930643E+02 * 1e6, x.p, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 200 kg/m³", "Specific enthalpy", "enthalpy", 0.237512401E+04 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 200 kg/m³", "Specific entropy", "sheat", 0.485438792E+01 * 1e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 200 kg/m³", "Isobaric heat capacity", "sheat", 0.446579342E+02 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 200 kg/m³", "Speed of sound", "speed", 0.383444594E+03, x.w, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 650 K, 22.2931 MPa", "Density from pressure and temperature", "density", 200.0, crate::fluid::rho3(0.222930643E+02 * 1e6, 650.0, true).unwrap_or(f64::NAN), 1e-7, SRC)); }
+        // region 3: 750 K, 500 kg/m³ (Table 33); and its density back from that pressure
+        { let x = crate::fluid::region3(500.0, 750.0);
+          out.push(row(53, "IAPWS-IF97 region 3 at 750 K, 500 kg/m³", "Pressure", "press", 0.783095639E+02 * 1e6, x.p, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 750 K, 500 kg/m³", "Specific enthalpy", "enthalpy", 0.225868845E+04 * 1e3, x.h, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 750 K, 500 kg/m³", "Specific entropy", "sheat", 0.446971906E+01 * 1e3, x.s, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 750 K, 500 kg/m³", "Isobaric heat capacity", "sheat", 0.634165359E+01 * 1e3, x.cp, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 750 K, 500 kg/m³", "Speed of sound", "speed", 0.760696041E+03, x.w, 1e-8, SRC));
+          out.push(row(53, "IAPWS-IF97 region 3 at 750 K, 78.3096 MPa", "Density from pressure and temperature", "density", 500.0, crate::fluid::rho3(0.783095639E+02 * 1e6, 750.0, true).unwrap_or(f64::NAN), 1e-7, SRC)); }
+        out.push(row(53, "IAPWS-IF97 saturation at 300 K", "Saturation pressure", "press", 0.353658941E-02 * 1e6, crate::fluid::psat(300.0), 1e-8, SRC));
+        out.push(row(53, "IAPWS-IF97 saturation at 500 K", "Saturation pressure", "press", 0.263889776E+01 * 1e6, crate::fluid::psat(500.0), 1e-8, SRC));
+        out.push(row(53, "IAPWS-IF97 saturation at 600 K", "Saturation pressure", "press", 0.123443146E+02 * 1e6, crate::fluid::psat(600.0), 1e-8, SRC));
+        out.push(row(53, "IAPWS-IF97 saturation at 0.1 MPa", "Saturation temperature", "temp", 0.372755919E+03, crate::fluid::tsat(0.1e6), 1e-8, SRC));
+        out.push(row(53, "IAPWS-IF97 saturation at 1 MPa", "Saturation temperature", "temp", 0.453035632E+03, crate::fluid::tsat(1e6), 1e-8, SRC));
+        out.push(row(53, "IAPWS-IF97 saturation at 10 MPa", "Saturation temperature", "temp", 0.584149488E+03, crate::fluid::tsat(10e6), 1e-8, SRC));
+        out.push(row(53, "IAPWS 2008 viscosity at 298.15 K, 998 kg/m³", "Dynamic viscosity", "visc", 889.735100e-6, crate::fluid::viscosity(298.15, 998.0), 5e-8, VSRC));
+        out.push(row(53, "IAPWS 2008 viscosity at 298.15 K, 1200 kg/m³", "Dynamic viscosity", "visc", 1437.649467e-6, crate::fluid::viscosity(298.15, 1200.0), 5e-8, VSRC));
+        out.push(row(53, "IAPWS 2008 viscosity at 373.15 K, 1000 kg/m³", "Dynamic viscosity", "visc", 307.883622e-6, crate::fluid::viscosity(373.15, 1000.0), 5e-8, VSRC));
+        out.push(row(53, "IAPWS 2008 viscosity at 433.15 K, 1 kg/m³", "Dynamic viscosity", "visc", 14.538324e-6, crate::fluid::viscosity(433.15, 1.0), 5e-8, VSRC));
+        out.push(row(53, "IAPWS 2008 viscosity at 433.15 K, 1000 kg/m³", "Dynamic viscosity", "visc", 217.685358e-6, crate::fluid::viscosity(433.15, 1000.0), 5e-8, VSRC));
+        out.push(row(53, "IAPWS 2008 viscosity at 873.15 K, 1 kg/m³", "Dynamic viscosity", "visc", 32.619287e-6, crate::fluid::viscosity(873.15, 1.0), 5e-8, VSRC));
+        out.push(row(53, "IAPWS 2008 viscosity at 873.15 K, 100 kg/m³", "Dynamic viscosity", "visc", 35.802262e-6, crate::fluid::viscosity(873.15, 100.0), 5e-8, VSRC));
+        out.push(row(53, "IAPWS 2008 viscosity at 873.15 K, 600 kg/m³", "Dynamic viscosity", "visc", 77.430195e-6, crate::fluid::viscosity(873.15, 600.0), 5e-8, VSRC));
+        out.push(row(53, "IAPWS 2008 viscosity at 1173.15 K, 1 kg/m³", "Dynamic viscosity", "visc", 44.217245e-6, crate::fluid::viscosity(1173.15, 1.0), 5e-8, VSRC));
+        out.push(row(53, "IAPWS 2008 viscosity at 1173.15 K, 100 kg/m³", "Dynamic viscosity", "visc", 47.640433e-6, crate::fluid::viscosity(1173.15, 100.0), 5e-8, VSRC));
+        out.push(row(53, "IAPWS 2008 viscosity at 1173.15 K, 400 kg/m³", "Dynamic viscosity", "visc", 64.154608e-6, crate::fluid::viscosity(1173.15, 400.0), 5e-8, VSRC));
+    }
     // 12. A one-way rest under a cantilever's tip: 3 m of 6" Sch 40 anchored at 10, the rest at 60,
     //     10 kN at the tip. Pushed up, the pipe lifts off and the tip moves as a free cantilever;
     //     pushed down, the rest carries the whole load and the tip stays put.

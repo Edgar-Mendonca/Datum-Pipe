@@ -36,6 +36,7 @@ fn main() {
         "thermowells": wells,
         "verification": bench::run(),
         "validation_report": datum_core::validation::html("test", "today"),
+        "fluid_state": datum_core::fluid::Fluid::default().state(10e5, 273.15 + 180.0).unwrap(),
         "unit_table": (units::shown(false), units::shown(true), units::typed()),
         "library": { "sizes": library::sizes(), "dn": library::dn_sizes(), "dn_source": library::DN_SOURCE, "materials": library::materials(), "source": library::SIZE_SOURCE, "springs": datum_core::model::typical_springs() },
     });

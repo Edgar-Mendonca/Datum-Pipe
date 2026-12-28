@@ -164,6 +164,12 @@ async fn verification() -> R<Vec<bench::Check>> {
     tauri::async_runtime::spawn_blocking(bench::run).await.map_err(|e| e.to_string())
 }
 
+/// A fluid's state at p (Pa absolute) and T (K) (0.8.1): the window shows it, the engine works it out.
+#[tauri::command]
+fn fluid_state(fluid: datum_core::fluid::Fluid, p: f64, t: f64) -> R<datum_core::fluid::FluidState> {
+    fluid.state(p, t)
+}
+
 /// The validation report (0.7.30): every benchmark solved now, as a printable document.
 #[tauri::command]
 async fn validation_report(date: String) -> R<String> {
@@ -521,7 +527,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             state, apply, history, examples_list, new_model, library, unit_table, analyze, verification, isometric, open, import_pcf, export_pcf, vessel_check, thermowell_check, export_iso, save, save_file,
-            options, set_options, autosave, recovery, recover, recent, startup_file, open_url, version, quit, check_update, install_update, validation_report
+            options, set_options, autosave, recovery, recover, recent, startup_file, open_url, version, quit, check_update, install_update, validation_report, fluid_state
         ])
         .run(tauri::generate_context!())
         .expect("Datum Pipe failed to start");

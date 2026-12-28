@@ -796,6 +796,8 @@ pub struct Model {
     pub vessels: Vec<crate::vessel::Vessel>,
     /// Thermowells (0.7.9), in the Instruments workspace: on their own or at a node of the piping.
     pub thermowells: Vec<crate::thermowell::Thermowell>,
+    /// Fluids for the instruments and hydraulics (0.8.1): water and steam, liquids, gases.
+    pub fluids: Vec<crate::fluid::Fluid>,
     /// Jackets for jacketed pipe (0.7.13).
     pub jackets: Vec<Jacket>,
     pub loads: Vec<Load>,
@@ -828,6 +830,7 @@ impl Default for Model {
             soils: vec![],
             vessels: vec![],
             thermowells: vec![],
+            fluids: vec![],
             jackets: vec![],
             loads: vec![],
             cases: vec![],
@@ -1107,6 +1110,13 @@ impl Model {
         for v in &self.vessels {
             v.check_data()?;
         }
+        let mut fids = HashSet::new();
+        for f in &self.fluids {
+            f.check()?;
+            if f.id == 0 || !fids.insert(f.id) {
+                return Err(format!("The fluid {} needs a number of its own.", f.name));
+            }
+        }
         for w in &self.thermowells {
             w.check_data()?;
             if w.node != 0 && !nodes.contains(&w.node) {
@@ -1294,7 +1304,7 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
     }
     let mut v = migrate(v)?;
     let mut warn = vec![];
-    let lists = ["nodes", "elements", "pipes", "materials", "conds", "supports", "nozzles", "loads", "cases", "equipment", "flanges", "reliefs", "vessels", "soils", "thermowells", "jackets"];
+    let lists = ["nodes", "elements", "pipes", "materials", "conds", "supports", "nozzles", "loads", "cases", "equipment", "flanges", "reliefs", "vessels", "soils", "thermowells", "fluids", "jackets"];
     let mut keep: Vec<(String, Vec<Value>)> = vec![];
     if let Some(o) = v.as_object_mut() {
         for k in lists {
@@ -1360,6 +1370,7 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
             "soils" => m.soils = read(a, "soils", &mut warn),
             "vessels" => m.vessels = read(a, "vessels", &mut warn),
             "thermowells" => m.thermowells = read(a, "thermowells", &mut warn),
+            "fluids" => m.fluids = read(a, "fluids", &mut warn),
             "jackets" => m.jackets = read(a, "jackets", &mut warn),
             _ => {}
         }
@@ -1644,6 +1655,13 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
     m.settings.modes = m.settings.modes.min(200);
     // Three to nine operating cases shown (the window also shows every case that is used).
     m.settings.n_ope = m.settings.n_ope.clamp(3, N_OPE as u8);
+    // Fluids (0.8.1): damaged ones left out, numbers made unique.
+    let nf = m.fluids.len();
+    m.fluids.retain(|f| f.check().is_ok());
+    if m.fluids.len() < nf {
+        warn.push("Fluids with damaged values were left out.".into());
+    }
+    crate::fluid::number(&mut m.fluids);
     let nt = m.thermowells.len();
     // A file from before 0.7.22 may have no damping: it gets the typical value, with a note.
     for w in &mut m.thermowells {

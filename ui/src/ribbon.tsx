@@ -67,7 +67,7 @@ export const openTab = (k: string) => {
   else if (MODEL_TABS.includes(k) && (view() === "vessel" || view() === "instruments")) setView("model");
 };
 /** The icons of the Instruments modules. */
-const MOD_ICON: Record<string, string> = { thermowells: "well", orifices: "orifice", ro: "orifice", psv: "relief", cv: "cvalve" };
+const MOD_ICON: Record<string, string> = { fluids: "temp", thermowells: "well", orifices: "orifice", ro: "orifice", psv: "relief", cv: "cvalve" };
 
 export const TitleBar = (p: { update: string | null }) => (
   <header class="top">

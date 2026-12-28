@@ -709,11 +709,19 @@
       ]
     },
     {
-      "v": "0.8.1–0.8.8",
+      "v": "0.8.1",
+      "title": "Fluid data",
+      "when": "Done",
+      "items": [
+        "Water and steam by the equations of IAPWS-IF97, with the IAPWS 2008 viscosity",
+        "Liquids and gases from your data; every IAPWS verification value in Help › Verification"
+      ]
+    },
+    {
+      "v": "0.8.2–0.8.8",
       "title": "Instruments",
       "when": "Next",
       "items": [
-        "Fluid data, liquid, gas and steam (IAPWS-IF97)",
         "Orifice plates (ISO 5167-2 equations)",
         "Restriction orifices",
         "Relief valve sizing (API 520 Part I equations), inlet loss and back pressure",

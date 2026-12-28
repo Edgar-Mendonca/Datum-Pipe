@@ -14,6 +14,8 @@ pub mod elements;
 pub mod equip;
 pub mod flange;
 pub mod examples;
+pub mod fluid;
+pub mod if97_data;
 pub mod export;
 pub mod geom;
 pub mod import;

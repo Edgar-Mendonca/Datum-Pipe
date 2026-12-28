@@ -75,7 +75,7 @@ const EX_VIEW: Record<string, "instruments"> = { thermowells: "instruments", tww
  *  seen before a model is open. Planned modules are shown, dimmed. */
 type NewCard = { k: string; l: string; w: string; pic: () => JSX.Element; go?: () => void };
 const ic = (n: string) => () => <svg class="ic"><use href={`#i-${n}`} /></svg>;
-const MOD_ICON: Record<string, string> = { orifices: "orifice", ro: "orifice", psv: "relief", cv: "cvalve" };
+const MOD_ICON: Record<string, string> = { fluids: "temp", orifices: "orifice", ro: "orifice", psv: "relief", cv: "cvalve" };
 const NEW: [string, NewCard[]][] = [
   ["Piping", [
     { k: "blank", l: "Piping model", w: "Type the route in the table", pic: () => <ExampleArt id="blank" />, go: () => C.newModel("blank") },

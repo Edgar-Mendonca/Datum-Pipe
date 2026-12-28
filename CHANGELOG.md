@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.1 — 2026-12-28
+
+The first of the instruments releases: fluid data for every module.
+
+**Fluids.** Instruments has a Fluids tab: the fluids the instrument modules and the hydraulics will take their fluid from, saved with the model.
+- **Water and steam**, calculated using the equations of IAPWS-IF97 (IAPWS R7-97(2012)): compressed liquid, steam, the dense region near the critical point (its density solved from the pressure), and high-temperature steam, from 0 °C to 2000 °C and up to 100 MPa; the saturation line both ways; and the viscosity of IAPWS R12-08 in its industrial form.
+- **A liquid** from your data: density, viscosity, vapour pressure and critical pressure.
+- **A gas** as an ideal gas with your compressibility factor: molar mass, k, Z and viscosity.
+
+Each fluid's state at a pressure (absolute) and temperature is shown: phase, density, specific volume, viscosity, cp and k, speed of sound, enthalpy and entropy for water and steam, and the saturation pressure and temperature.
+
+**Verification.** 80 new lines in Help › Verification: every computer-program verification value IAPWS publishes with IF97 (regions 1, 2, 3 and 5, the saturation line both ways, region 3's density back from its pressure) and with the 2008 viscosity. The coefficients were also checked against a separately written implementation over 3700 states (agreement to 1e-12).
+
+New units: specific volume, specific enthalpy, specific heat and entropy, molar mass.
+
 ## 0.8.0 — 2026-12-28
 
 Milestone: the qualified B31.3 scope. 0.7.27 to 0.7.30 (the basis of the analysis, your own SIF and flexibility factors, every operating case with the occasional loads, support loads at the hot modulus, spans divided for the dynamics, the validation report) were reviewed independently. No new features; what the review found is fixed:

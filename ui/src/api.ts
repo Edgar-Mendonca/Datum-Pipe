@@ -54,7 +54,7 @@ export const opeCases = (m?: { settings: { n_ope?: number; ambient: number }; co
 export interface Settings { n_ope?: number; sus_ope?: boolean; ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; dir_spectra?: [[number, number][], [number, number][], [number, number][]]; missing_mass?: boolean; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number; edition?: string }
 export interface Model {
   format: number; name: string; notes: string; units: "SI" | "US"; project: Project; settings: Settings;
-  nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[]; thermowells?: Thermowell[]; jackets?: Jacket[];
+  nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[]; thermowells?: Thermowell[]; fluids?: Fluid[]; jackets?: Jacket[];
   /** The report builder's choices (0.7.23), saved with the model. */
   report?: ReportSetup;
 }
@@ -95,6 +95,9 @@ export interface DesignLoad { support: number; node: number; max: Six; max_case:
 export interface Basis { code: string; edition: string; rows: { topic: string; basis: string }[]; materials: { material: number; name: string; allow: string; typical: boolean; other: string }[]; notes: string[] }
 /** 0.7.29: an operating support load at the hot modulus. */
 export interface HotLoad { support: number; node: number; case: number; ratio: number; f: number[] }
+/** 0.8.1: a fluid of the model, and its state from the engine (SI; pressures absolute). */
+export interface Fluid { id: number; name: string; kind: "water" | "liquid" | "gas"; rho: number; pv: number; pc: number; mu: number; m: number; k: number; z: number; source: string }
+export interface FluidState { p: number; t: number; rho: number; mu: number; phase: string; h: number; s: number; cp: number; cv: number; w: number; k: number; pv: number; tsat: number; m: number; z: number; notes: string[] }
 export interface Results { divided?: [number, number][]; hot?: HotLoad[]; basis?: Basis; range_factor?: number; unchecked?: Unchecked[]; design?: DesignLoad[]; design_cases?: number[]; geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; mass?: V3 }
 export interface Mode { n: number; freq: number; period: number; shape: Six[]; participation: V3; mass_frac: V3 }
 export interface LinkCheck { index: number; vessel: string; nozzle: string; case: string; local: Six; stress: number; allow: number; ratio: number; pass: boolean }

@@ -7,6 +7,7 @@ import { For, Show, createSignal } from "solid-js";
 import { Thermowell, ThermowellCheck, invoke, num } from "./api";
 import { model, act, toast, onEditHook, onLoadHook } from "./store";
 import { Help } from "./help";
+import { FluidsPage } from "./fluids";
 import { F, T } from "./props";
 import { toU, unit, fmt } from "./units";
 import { Badge } from "./results";
@@ -21,7 +22,7 @@ onEditHook(refresh);
 onLoadHook(refresh);
 
 /** The modules of the workspace: those built, and those planned (shown, not yet usable). */
-export const MODULES: [string, string, boolean][] = [["thermowells", "Thermowells", true], ["orifices", "Orifice plates", false], ["ro", "Restriction orifices", false], ["psv", "Relief valve sizing", false], ["cv", "Control valve sizing", false]];
+export const MODULES: [string, string, boolean][] = [["fluids", "Fluids", true], ["thermowells", "Thermowells", true], ["orifices", "Orifice plates", false], ["ro", "Restriction orifices", false], ["psv", "Relief valve sizing", false], ["cv", "Control valve sizing", false]];
 
 const [twNo, setTwNo] = createSignal(0);
 // A file opened shows its first well (0.7.17: it kept the last file's choice).
@@ -130,6 +131,7 @@ export const InstrumentsPage = () => {
     <div class="page vpage ipage">
       <h1>Instruments <Help k="instruments" /><span class="grow" /><Show when={mod() === "thermowells"}><button class="btn sm" onClick={add}>Add a thermowell</button></Show></h1>
       <div class="rtabs modtabs"><For each={MODULES}>{([k, l, built]) => <button classList={{ on: mod() === k, planned: !built }} disabled={!built} title={built ? l : `${l}: planned`} onClick={() => setMod(k)}>{l}{built ? "" : " · planned"}</button>}</For></div>
+      <Show when={mod() === "fluids"}><FluidsPage /></Show>
       <Show when={mod() === "thermowells"}>
         <p class="muted small">A wake frequency and stress check that calculates using the equations of ASME PTC 19.3 TW: the vortex shedding frequency against the well's natural frequency (a beam model of its shape with shear, the sensor, the fluid's added mass and the mounting), the standard's acceptance rules, and the steady, cyclic and pressure checks. The coefficients, allowables and fatigue limit are your inputs, filled with typical values: check them against your code edition and your material.</p>
         <Show when={w()} fallback={<div class="emptypage"><b>No thermowells yet</b><span>Add one: a tapered well with example values to change. Put it at a node of the piping to take the line's pressure and fluid density, or leave it on its own. Or open File › Steam line on a pipe rack (TW-301).</span><p class="ibtns"><button class="btn pri" onClick={add}>Add a thermowell</button></p></div>}>

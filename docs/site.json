@@ -709,13 +709,55 @@
       ]
     },
     {
+      "v": "0.8.1–0.8.8",
+      "title": "Instruments",
+      "when": "Next",
+      "items": [
+        "Fluid data, liquid, gas and steam (IAPWS-IF97)",
+        "Orifice plates (ISO 5167-2 equations)",
+        "Restriction orifices",
+        "Relief valve sizing (API 520 Part I equations), inlet loss and back pressure",
+        "Control valve sizing (IEC 60534-2-1 equations)",
+        "In the stress report and on the piping; reviewed"
+      ]
+    },
+    {
+      "v": "0.8.9–0.8.14",
+      "title": "Hydraulics and line sizing",
+      "when": "Planned",
+      "items": [
+        "Pressure drop of liquid, gas and steam lines on the piping route",
+        "Line sizing by velocity, pressure drop and ρv²",
+        "Pumps: curve, operating point, NPSH",
+        "Networks with branches and loops; reviewed"
+      ]
+    },
+    {
+      "v": "0.8.15–0.8.18",
+      "title": "Storage tanks",
+      "when": "Planned",
+      "items": [
+        "Shell courses, bottom and annular plates (API 650 / EN 14015 equations)",
+        "Roofs and wind girders",
+        "Wind and seismic, with the liquid's sloshing",
+        "Shell nozzle loads from our own shell model, linked to the piping"
+      ]
+    },
+    {
+      "v": "0.8.19–0.8.22",
+      "title": "GRP",
+      "when": "Planned",
+      "items": [
+        "A laminate builder",
+        "GRP tanks and vessels (BS EN 13121-3 / BS 4994 equations)",
+        "GRP piping in the stress model (ISO 14692 equations); reviewed"
+      ]
+    },
+    {
       "v": "Later",
       "title": "The rest of the plant",
       "when": "Later",
       "items": [
-        "Hydraulics: pressure drop, pumps, pipe networks and line sizing",
-        "Relief valve and control valve sizing",
-        "Storage tanks",
         "Vessel nozzle local stresses by our own shell finite element model",
         "Water hammer and surge"
       ]

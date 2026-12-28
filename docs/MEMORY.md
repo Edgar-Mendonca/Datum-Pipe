@@ -98,6 +98,7 @@ Units: the engine and the file use SI base units (m, kg, N, Pa, K). The engine's
 
 | Version | Decision | Why |
 | --- | --- | --- |
+| plan | 0.8 grows by small 0.8.x releases until the owner is satisfied (no 0.9.0, no jump to 1.0): instruments 0.8.1–0.8.8, hydraulics and line sizing 0.8.9–0.8.14, storage tanks 0.8.15–0.8.18, GRP 0.8.19–0.8.22, each block ending with an independent review release; tank nozzle flexibility by our own shell model, not the standards' charts | The owner's plan (2026-12-28); the owner has GRP tank calculations in mind from past work |
 | 0.8.0 | Independent review (a fresh reviewer, the code only) of 0.7.27–0.7.30: Loop gives `sif` to the last straight only; `Op::Set` clears `sif` when the component changes kind (unless the edit changes `sif` itself); `own` is None on jacket segments; hot loads' base must be a Sum with t = 0. Split of a rigid part keeping `sif` on both halves left as is (conservative) | Milestone review |
 | 0.7.30 | Dynamic subdivision inside `solve.rs` only: after a first modal solve, divisible straight segments whose pinned own frequency is below max(last mode, first mode, spectrum ≤ 33 Hz, harmonic) (or every one when fewer modes than asked) get k = ceil(√(2 f_need / f_own)) pieces (2–16; 4 when short of modes); the coarse element's stiffness and lumped mass are subtracted and the pieces' added (extra points after the model's, `nd`, `held_d`, `shapes`); spectrum/harmonic use `ends_of` (end pieces) and the extended vectors; `Results.divided` | Consistent mass would need a non-diagonal M in the eigen solver and still lack the span's higher modes |
 | 0.7.30 | The validation report is engine HTML (`validation.rs`, scope and limits as constants, rows from `bench::run`), saved through `save_file` | Always true for the version that writes it; printable from any browser |
@@ -347,6 +348,29 @@ Each stage is reached through small 0.x.y steps; the next minor version (0.2.0, 
 | 0.7.29 | Occasional loads with every operating case; SUS-OPEn for every case; support loads at the hot modulus | ✅ |
 | 0.7.30 | Spans divided for the dynamics by the analysis; the validation report | ✅ |
 | 0.8.0 | Milestone: 0.7.27–0.7.30 reviewed (Qualified B31.3 scope: code edition in the report, material data provenance, per-component SIF and flexibility overrides with source, SUS and occasional per operating case, hot-modulus reactions, a validation report); no new features | ✅ |
+| 0.8.1 →  | Instruments: fluid data for every module: liquid, gas or steam at the flowing state (density, viscosity, k, Z, molar mass; gas density from P, T, M, Z; water and steam from the IAPWS-IF97 equations) | ⬜ |
+| 0.8.2 | Instruments: orifice plates (ISO 5167-2 equations: Reader-Harris/Gallagher C, expansibility ε; flow, Δp or bore; permanent loss; the standard's limits checked) | ⬜ |
+| 0.8.3 | Instruments: restriction orifices (liquid with cavitation and flashing warning, gas choked or not; bore for a flow; multi-stage) | ⬜ |
+| 0.8.4 | Instruments: relief valve sizing (API 520 Part I equations for gas, vapour, steam, liquid; Kd, Kb, Kw, Ksh and orifice areas as inputs; the flow feeds the relief thrust) | ⬜ |
+| 0.8.5 | Instruments: relief valve inlet loss against 3 % and built-up back pressure, on the real piping (Darcy–Weisbach, Colebrook) | ⬜ |
+| 0.8.6 | Instruments: control valve sizing (IEC 60534-2-1 equations: liquids with FL, FF; gases with xT, Y; Fp; Reynolds correction; opening against the valve's characteristic) | ⬜ |
+| 0.8.7 | Instruments in the stress report and on the piping (weights, positions); the home tiles active | ⬜ |
+| 0.8.8 | Review: the instruments reviewed independently; fixes only | ⬜ |
+| 0.8.9 | Hydraulics: a Hydraulics workspace on the piping route: liquid pressure drop (Darcy–Weisbach, Colebrook), fittings by the 2-K and 3-K methods, elevation, per element and per line | ⬜ |
+| 0.8.10 | Hydraulics: gas and steam lines (isothermal and adiabatic compressible flow, choking checked) | ⬜ |
+| 0.8.11 | Hydraulics: line sizing (velocity, Δp per 100 m and ρv² criteria, editable; the size that meets them, from the pipe sizes) | ⬜ |
+| 0.8.12 | Hydraulics: pumps (the maker's curve as points, system curve, operating point, NPSH available against required, power) | ⬜ |
+| 0.8.13 | Hydraulics: networks with branches and loops (flow split by Newton's method) | ⬜ |
+| 0.8.14 | Review: hydraulics in the report; reviewed independently | ⬜ |
+| 0.8.15 | Storage tanks: a Tanks workspace: vertical atmospheric steel tanks, shell courses by the one-foot and variable-design-point equations (API 650 / EN 14015), hydrotest, corrosion, bottom and annular plates | ⬜ |
+| 0.8.16 | Storage tanks: fixed roofs (cone and dome) and wind girders | ⬜ |
+| 0.8.17 | Storage tanks: wind and seismic (overturning, sliding, anchorage; impulsive and convective liquid by Housner's published method; site values as inputs) | ⬜ |
+| 0.8.18 | Storage tanks: shell nozzle loads: the shell's flexibility and bulging at a low nozzle from our own shell model (not the standards' charts), linked to the piping model with the tank's settlement | ⬜ |
+| 0.8.19 | GRP: a laminate builder (chopped strand mat, woven roving, unidirectional and filament-wound layers; glass content; unit modulus and unit strength; design factor from its partial factors, all inputs) | ⬜ |
+| 0.8.20 | GRP: tanks and vessels (cylinders and heads under liquid head and pressure by the laminate's load per unit width and strain limit, BS EN 13121-3 / BS 4994 equations; vacuum and wind buckling; nozzles and their reinforcement) | ⬜ |
+| 0.8.21 | GRP: piping in the stress model (orthotropic pipe properties, GRP fittings' SIF and flexibility as inputs, hoop and axial stress against your qualified envelope, ISO 14692 equations) | ⬜ |
+| 0.8.22 | Review: tanks and GRP reviewed independently | ⬜ |
+| 0.8.23+ | Then, one at a time with the owner: vessel nozzle local stresses by our own shell model; water hammer and surge; the plant-design workflow (held) | ⬜ |
 | Later | STEP export through Datum Mesh's geometry engine (SolidCraft, MIT/Apache) | ⬜ |
 | 1.0 | Validation report, user guide, signed installer | ⬜ |
 
@@ -697,6 +721,8 @@ Order when it starts: 1, 2, 3, 7 first (useful with outside layout tools too); 4
 - **0.7.30 built (2026-12-28).** `solve.rs` dynamic subdivision (`find`, `own_f`, `divisible`, `subs`, `ends_of`), `Results.divided`; worked test rewritten (12 m span: auto against 16 by hand within 3 %, 16 against the fixed–fixed beam within 2 %); bench 52; `validation.rs` and a test; Tauri `validation_report(date)`; dump has `validation_report`. Window: Save the validation report in Help › Verification (`.vreport`), the divided line on Modes (`.mdivided`), help (modes, verification), basis row for natural modes. Two window checks.
 
 - **0.8.0 built (2026-12-28).** Milestone. Review by a separate reviewer of `git diff 9af9a6e b6cd4cb`: one bug (Loop copied `sif` to the bends, confirmed by a scratch test), three risks (component kind change, jacket bend, hot-load base by case order), one nit; all but the nit fixed, with the worked test `your_own_factors_stay_with_their_component`. README line "Basis and validation". Next on the roadmap: 1.0 (user guide, signed installer, validation of every analysis type) and the Later backlog; the owner chooses.
+
+- **Plan (2026-12-28).** The owner: "we don't jump to 1.0"; the instruments modules shown as Planned had no numbered plan (my miss: they were one backlog line). Planned in 0.8.x with the owner: instruments 0.8.1–0.8.8, hydraulics 0.8.9–0.8.14, storage tanks 0.8.15–0.8.18, GRP 0.8.19–0.8.22, then more with the owner. CI: macOS left out (owner), known limits brought up to 0.8.0.
 
 ## 5. Known limits (0.8.0)
 

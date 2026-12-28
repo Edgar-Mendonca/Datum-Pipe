@@ -110,7 +110,7 @@ pub fn basis(m: &Model) -> Basis {
         format!("bend pressure correction {}; pressure elongation {}", if s.bend_pressure { "on" } else { "off" }, if s.pressure_elongation { "on (operating cases)" } else { "off" }),
     ));
     rows.push(row("Branch section modulus", if s.branch_ze { "effective, Ze = π r₂² Ts" } else { "of the branch pipe" }));
-    rows.push(row("Elastic modulus", "the cold (installed) modulus for every case: forces and reactions in operating cases are not corrected to the hot modulus"));
+    rows.push(row("Elastic modulus", "the installed modulus for every case; the operating support loads are also given at the hot modulus (the thermal part times Em/Ea of the pipe at the support)"));
 
     let used: std::collections::HashSet<u32> = m.elements.iter().map(|e| e.material).chain(m.jackets.iter().map(|j| j.material)).collect();
     let mut notes = vec![];

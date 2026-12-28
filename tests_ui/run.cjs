@@ -1526,6 +1526,16 @@ const shots = process.env.SHOTS;
     const toastText = (await p.textContent("body")) ?? "";
     check("your own SIF and its source go to the bend's element; a factor under 1 is refused", o1?.Set?.item?.Element?.sif?.ii === 2.5 && o2?.Set?.item?.Element?.sif?.source === "Test report" && !!(await p.$(".sifk")) && toastText.includes("from 1 to 100"), JSON.stringify([o1?.Set?.item?.Element?.sif, o2?.Set?.item?.Element?.sif])); }
 
+  // 0.7.29: the operating support loads at the hot modulus, from the engine, under the case's own.
+  { await open("lbend"); await p.waitForTimeout(700);
+    const h = (fix.results.lbend.hot ?? [])[0];
+    const ope = fix.results.lbend.cases.find(c => c.id === h?.case);
+    await p.keyboard.press("Control+p"); await p.waitForFunction(() => document.querySelectorAll(".pprev .ppage").length > 0, null, { timeout: 30000 }); await p.waitForTimeout(1500);
+    const txt = (await p.$$eval(".pprev .hottbl", els => els.map(e => e.textContent).join(" | "))) ?? "";
+    const head = (await p.textContent(".pprev")) ?? "";
+    check("support loads show the operating case at the hot modulus with Em/Ea", !!h && h.ratio < 1 && head.includes(`${ope?.name} at the hot modulus`) && txt.includes(String(+h.ratio.toPrecision(4))), txt.slice(0, 160));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(200); }
+
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();
   console.log(failed ? `\n${failed} UI check(s) failed` : "\nAll UI checks passed");

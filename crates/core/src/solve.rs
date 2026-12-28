@@ -43,6 +43,20 @@ pub struct Reaction {
     pub f: [f64; 6],
 }
 
+/// A support's load in an operating case with the hot modulus (0.7.29): the installed state's load
+/// plus the thermal part (operating less installed) times Em/Ea, the modulus at the case's
+/// temperature over the installed one, of the pipe at the support (the code's reaction equation
+/// with no cold spring factor: a cold spring is in the analysis itself).
+#[derive(Clone, Debug, Serialize)]
+pub struct HotLoad {
+    pub support: u32,
+    pub node: u32,
+    /// The operating case.
+    pub case: u32,
+    pub ratio: f64,
+    pub f: [f64; 6],
+}
+
 /// The loads a nozzle carries from the pipe, in the nozzle's axes: axial (along the nozzle) and
 /// the two directions across it, and the resultants with their checks.
 #[derive(Clone, Debug, Serialize)]
@@ -176,6 +190,8 @@ pub struct JointMove {
 pub struct Results {
     /// 0.7.27: what the analysis was calculated with and where its data came from.
     pub basis: crate::basis::Basis,
+    /// 0.7.29: the operating support loads with the hot modulus.
+    pub hot: Vec<HotLoad>,
     /// 0.7.24: elements whose code stresses were not checked, and why.
     pub unchecked: Vec<Unchecked>,
     /// 0.7.26: the allowable range's factor f the checks used (the window shows this one).
@@ -2860,6 +2876,30 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }).collect();
         }
     }
+    // 0.7.29: the operating support loads with the hot modulus. The analysis uses the installed
+    // modulus, so a thermal load is as stiff as the cold pipe; hot, the pipe is softer by Em/Ea.
+    let mut hot = vec![];
+    for (ci, c) in cases.iter().enumerate() {
+        let Recipe::Sum { t: n, wind: false, seis: false, relief: false, neg: false, .. } = c.recipe else { continue };
+        if c.kind != CaseKind::Ope || n == 0 || n as usize > N_OPE || results[ci].spectrum || results[ci].status == "not settled" {
+            continue;
+        }
+        // The installed state its expansion range starts from (SUS, or COLD with a cold spring).
+        let Some(bi) = cases.iter().find_map(|x| match x.recipe { Recipe::Range { a, b } if x.kind == CaseKind::Exp && a == c.id => cases.iter().position(|y| y.id == b), _ => None }) else { continue };
+        for r in &results[ci].reactions {
+            let Some(&pt) = g.node_point.get(&r.node) else { continue };
+            let ends: Vec<f64> = g.segs.iter().enumerate().filter(|(_, s)| (s.a == pt || s.b == pt) && !s.jacket).filter_map(|(i, _)| {
+                let mat = m.material(parts[i].mat)?;
+                (parts[i].e_cold > 0.0).then(|| interp(&mat.e, parts[i].t[n as usize - 1]) / parts[i].e_cold)
+            }).collect();
+            if ends.is_empty() {
+                continue;
+            }
+            let ratio = ends.iter().sum::<f64>() / ends.len() as f64;
+            let base = results[bi].reactions.iter().find(|x| x.support == r.support).map_or([0.0; 6], |x| x.f);
+            hot.push(HotLoad { support: r.support, node: r.node, case: c.id, ratio, f: std::array::from_fn(|k| base[k] + (r.f[k] - base[k]) * ratio) });
+        }
+    }
     let mut stats = stats;
     stats.ms = t0.elapsed().as_secs_f64() * 1e3;
     let sifs = parts.iter().map(|p| p.sif).collect();
@@ -2869,7 +2909,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     if !unchecked.is_empty() {
         warnings.push(format!("The code stresses of {} {} were not checked (the stress summary lists them): their cases are incomplete, not passes.", unchecked.iter().map(|u| u.element).collect::<std::collections::HashSet<_>>().len(), if unchecked.len() == 1 { "element" } else { "elements" }));
     }
-    Ok(Results { basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
+    Ok(Results { hot, basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
 }
 
 /// The reactions' total force and moment about the origin.

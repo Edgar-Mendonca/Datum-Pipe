@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.29 — 2026-12-28
+
+The third step towards 0.8.0: every operating case is checked with the occasional loads, and support loads are given at the hot modulus.
+
+**Occasional loads with every operating case.** Wind, static seismic and relief valve thrust were added to operating case 1 only, so a hotter case 2, whose Sh is lower, was never checked with them. Now each operating case in use has its own (OPE2+WIN and OCC2 WIN, and so on; case 1's keep their names), each checked against k Sh at that case's temperature.
+
+**Sustained with the hot supports, for every case.** With "Sustained, hot supports" on and one-way or gapped supports, there is a SUS-OPEn case for every operating case in use, at its pressure (case 1 only before).
+
+**Support loads at the hot modulus.** The analysis uses the installed modulus, so thermal loads come out as stiff as the cold pipe. Under each operating case's support loads (Results and the report), a second table gives them at the hot modulus: the installed state's load plus the thermal part times Em/Ea, the modulus at the case's temperature over the installed one, of the pipe at the support. With one-way supports, gaps or friction it is an estimate, and the table says so.
+
 ## 0.7.28 — 2026-12-28
 
 The second step towards 0.8.0: stress intensification and flexibility factors of your own.

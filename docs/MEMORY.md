@@ -98,6 +98,8 @@ Units: the engine and the file use SI base units (m, kg, N, Pa, K). The engine's
 
 | Version | Decision | Why |
 | --- | --- | --- |
+| 0.7.29 | Occasional cases for every used operating case: case 1 keeps OPE1+WIN / OCC WIN (names keep ids and benchmarks), others OPEn+WIN / OCCn WIN; Sh from the hotter of the pair, as before | A hotter case was never checked with wind or seismic |
+| 0.7.29 | Hot-modulus loads as a result (`Results.hot`), not a re-solve: R = R_inst + (R_ope − R_inst) Em/Ea, Em/Ea the mean over the pipe ends at the support of E(T_n)/E_cold; installed state = the EXPn range's base (SUS or COLD); not for wind/seismic/relief sums, spectra or unsettled cases | The code's reaction equation; exact for linear supports and one temperature; labelled an estimate otherwise |
 | 0.7.28 | Overrides live on the element (`Element.sif: Option<SifOver {ii, io, k, source}>`), not a new item list: they follow copy, mirror, undo and import of the element; tees use the element with the tee at its To node; plain pipe applies at its To point (max with what is there); `over_sif` replaces each non-zero value; k only on bends; Split keeps them on the component's half (rigid parts both) | Least plumbing, nothing to keep in step |
 | 0.7.27 | 0.8.0 split into 0.7.27 (basis), 0.7.28 (SIF and k overrides with source), 0.7.29 (SUS and OCC per operating case, hot-modulus reactions), 0.7.30 (automatic span division, validation report), then 0.8.0 | Small numbered steps |
 | 0.7.27 | `basis.rs` builds the report's basis from the model (`Results.basis`); `Settings.edition` and `Material.allow_source` are free text the report quotes "as entered"; "typical" = name and allow table equal to a library entry | The window never decides what the analysis used |
@@ -339,6 +341,7 @@ Each stage is reached through small 0.x.y steps; the next minor version (0.2.0, 
 | 0.7.26 | Dynamics and safety: spectrum and harmonic in the pipe's axes, spans divided for modes, updater checksum required and unique temp folder, full-precision CSV, range factor from the engine, repaired files saved as new, wall input check, duplicate nozzles refused | ✅ |
 | 0.7.27 | The basis of the analysis: code edition, equations and material data sources in the report | ✅ |
 | 0.7.28 | Your own SIF and flexibility factors with their source | ✅ |
+| 0.7.29 | Occasional loads with every operating case; SUS-OPEn for every case; support loads at the hot modulus | ✅ |
 | 0.8.0 → | Qualified B31.3 scope: code edition in the report, material data provenance, per-component SIF and flexibility overrides with source, SUS and occasional per operating case, hot-modulus reactions, a validation report | ⬜ |
 | Later | STEP export through Datum Mesh's geometry engine (SolidCraft, MIT/Apache) | ⬜ |
 | 1.0 | Validation report, user guide, signed installer | ⬜ |
@@ -684,6 +687,8 @@ Order when it starts: 1, 2, 3, 7 first (useful with outside layout tools too); 4
 - **0.7.27 built (2026-12-28).** New container: npm ci, apt webkit2gtk/xdotool/imagemagick, cargo-deny installed. Engine: `crates/core/src/basis.rs` (rows per code, material provenance, notes) with a test; `Settings.edition`, `Material.allow_source`; `Results.basis`. Window: Code edition in Analysis settings, Source of the allowable stresses in the material dialog, report section `basis` (after Load cases; 25 sections now), basis notes in What was not checked, cover line with the edition, help. One new window check; four older checks updated for the new section.
 
 - **0.7.28 built (2026-12-28).** Engine: `SifOver`, `Element.sif`, check (0 or 1–100, k on bends only, none on joints), `over_sif` in the bend, reducer/rigid and tee paths and a pass for plain pipe at its To point; Split fix; basis row "Your own factors" and notes; bench 11 second line (tee with io = 3); worked test (bend SIF and k, split). Window: "Your SIF and flexibility" box on the element card (`.sifii`, `.sifio`, `.sifk`, `.sifsrc`), help topic `sifs`, one window check.
+
+- **0.7.29 built (2026-12-28).** `cases.rs` occasional loop over used cases and SUS-OPEn; `solve.rs` `HotLoad`, `Results.hot`; basis row on the modulus updated; worked test (OCC2 WIN against 1.33 Sh(300 °C); hot loads with g = 0 equal cold × E ratio). Window: hot table under each operating case's support loads (`.hottbl`), help on cases and hot supports, one window check (via the print preview).
 
 ## 5. Known limits (0.2.0)
 

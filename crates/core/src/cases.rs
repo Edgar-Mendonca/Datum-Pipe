@@ -12,7 +12,10 @@
 //! - With wind or static seismic in the settings: OPE1+WIN (OPE1 with the wind) and OCC WIN, the
 //!   range OPE1+WIN − OPE1 (the wind's own effect), checked as occasional; the same for seismic,
 //!   and for the relief valves' thrust (OPE1+RV, OCC RV). With the occasional loads in both
-//!   directions, also OPE1−WIN and OCC −WIN (and the same for seismic).
+//!   directions, also OPE1−WIN and OCC −WIN (and the same for seismic). 0.7.29: the same with
+//!   every other operating case used (OPE2+WIN, OCC2 WIN, …).
+//! - SUS-OPEn (when asked, with one-way or gapped supports): the sustained case with the supports
+//!   as operating case n left them, for every case used.
 
 use crate::model::{CaseKind, LoadCase, Model, Recipe, HYDRO_P, N_OPE};
 use std::collections::HashMap;
@@ -59,10 +62,14 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
     }
     // With one-way or gapped supports, and when asked: the sustained stress again with the supports
     // as operating case 1 left them (a rest lifted off by the heat carries nothing).
+    // 0.7.29: for every operating case used, at its pressure (case 1 only before).
     if m.settings.sus_ope && m.supports.iter().any(|s| s.one_way || s.gap > 0.0) {
-        let k = push(&mut out, "SUS-OPE1".into(), CaseKind::Sus, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false });
-        if let Some(c) = out.iter_mut().find(|c| c.id == k) {
-            c.states = ope[0];
+        for i in (0..N_OPE).filter(|&i| u[i]) {
+            let n = i as u8 + 1;
+            let k = push(&mut out, format!("SUS-OPE{n}"), CaseKind::Sus, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: n, wind: false, seis: false, relief: false, neg: false, cs: false });
+            if let Some(c) = out.iter_mut().find(|c| c.id == k) {
+                c.states = ope[i];
+            }
         }
     }
     let base = if cs { push(&mut out, "COLD".into(), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: true }) } else { sus };
@@ -81,16 +88,23 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
             }
         }
     }
-    // Occasional loads act with operating case 1: the case with them, and the range they add.
+    // Occasional loads act with every operating case used (0.7.29: case 1 only, so a hotter case
+    // 2 was never checked with them, against its own Sh): the case with them, and the range they
+    // add. Case 1's keep their names (OPE1+WIN, OCC WIN); the others are OPEn+WIN and OCCn WIN.
     let s = &m.settings;
     for (on, tag, wind, seis, relief) in [(s.has_wind(), "WIN", true, false, false), (s.seis.iter().any(|v| *v != 0.0), "SEIS", false, true, false), (!m.reliefs.is_empty(), "RV", false, false, true)] {
-        if on {
-            let with = push(&mut out, format!("OPE1+{tag}"), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: 1, d: 1, p: 1, wind, seis, relief, neg: false, cs });
-            push(&mut out, format!("OCC {tag}"), CaseKind::Occ, Recipe::Range { a: with, b: ope[0] });
+        if !on {
+            continue;
+        }
+        for i in (0..N_OPE).filter(|&i| u[i]) {
+            let n = i as u8 + 1;
+            let occ = if n == 1 { "OCC".to_string() } else { format!("OCC{n}") };
+            let with = push(&mut out, format!("OPE{n}+{tag}"), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: n, d: n, p: n, wind, seis, relief, neg: false, cs });
+            push(&mut out, format!("{occ} {tag}"), CaseKind::Occ, Recipe::Range { a: with, b: ope[i] });
             // Wind and seismic the other way too, when asked (one-way supports and friction make it differ).
             if s.occ_both && !relief {
-                let with = push(&mut out, format!("OPE1−{tag}"), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: 1, d: 1, p: 1, wind, seis, relief, neg: true, cs });
-                push(&mut out, format!("OCC −{tag}"), CaseKind::Occ, Recipe::Range { a: with, b: ope[0] });
+                let with = push(&mut out, format!("OPE{n}−{tag}"), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: n, d: n, p: n, wind, seis, relief, neg: true, cs });
+                push(&mut out, format!("{occ} −{tag}"), CaseKind::Occ, Recipe::Range { a: with, b: ope[i] });
             }
         }
     }

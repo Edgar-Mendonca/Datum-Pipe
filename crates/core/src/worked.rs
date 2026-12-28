@@ -1407,3 +1407,34 @@ fn your_own_sif_and_flexibility_factor_replace_the_calculated_ones() {
     bad.elements[p].sif = Some(crate::model::SifOver { ii: 0.5, ..Default::default() });
     assert!(bad.check().is_err());
 }
+
+#[test]
+fn occasional_loads_with_every_operating_case_and_hot_modulus_support_loads() {
+    // 0.7.29: with two operating cases (100 °C and 300 °C) and wind, the wind is checked with each,
+    // each against k Sh at its own temperature (case 1 only before, so the hotter case 2 with its
+    // lower Sh was never checked with the wind).
+    let mut m = crate::examples::get("lbend").unwrap();
+    m.conds[0].t = crate::model::nine(&[K0 + 100.0, K0 + 300.0], m.settings.ambient);
+    m.settings.wind_q = 800.0;
+    crate::cases::rebuild(&mut m);
+    let r = analyze(&m).unwrap();
+    let names: Vec<&str> = r.cases.iter().map(|c| c.name.as_str()).collect();
+    assert!(["OPE1+WIN", "OCC WIN", "OPE2+WIN", "OCC2 WIN"].iter().all(|n| names.contains(n)), "{names:?}");
+    let sh = |t: f64| crate::library::interp(&m.materials[0].allow, K0 + t);
+    let allow = |n: &str| case(&r, n).stresses[0].allow;
+    assert!(close(allow("OCC WIN"), 1.33 * sh(100.0), 1e-12) && close(allow("OCC2 WIN"), 1.33 * sh(300.0), 1e-12), "{} {}", allow("OCC WIN"), allow("OCC2 WIN"));
+    // Hot modulus: with no weight the installed state carries nothing, so each operating support
+    // load is the cold-modulus one times E(T)/E(21 °C).
+    let mut m = crate::examples::get("lbend").unwrap();
+    m.settings.g = 0.0;
+    let r = analyze(&m).unwrap();
+    let e = &m.materials[0].e;
+    let ratio = crate::library::interp(e, m.conds[0].t[0]) / crate::library::interp(e, m.settings.ambient);
+    let ope = case(&r, "OPE1");
+    let h = r.hot.iter().find(|h| h.case == ope.id && h.node == 10).unwrap();
+    let cold = ope.reactions.iter().find(|x| x.node == 10).unwrap().f;
+    assert!(close(h.ratio, ratio, 1e-12) && ratio < 1.0);
+    for k in 0..6 {
+        assert!((h.f[k] - cold[k] * ratio).abs() <= 1e-9 * cold[k].abs().max(1.0), "{:?} {:?}", h.f, cold);
+    }
+}

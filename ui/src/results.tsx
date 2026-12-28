@@ -202,12 +202,19 @@ export const contactText = (c: CaseResult, support: number) => [
 
 export const Supports = (p: { r: Results; c: CaseResult }) => {
   const m = () => model();
+  const hot = () => (p.r.hot ?? []).filter(h => h.case === p.c.id);
   return <>
     <p class="muted small">The force and moment each support puts on the pipe, in global axes (Y up): a rest carrying weight shows a positive FY. The support itself carries the same load the other way. One-way rests and supports with a gap show whether they are touching, open or lifted off, with the pipe's movement along them; supports with friction whether they stick or slide, with the friction force (included in the loads).</p>
     <NotValidLine c={p.c} />
     <Show when={p.c.contacts?.length && !notValid(p.c)}><p class="muted small">{p.c.name}: the supports settled after {p.c.iterations} {p.c.iterations === 1 ? "solve" : "solves"}.{p.c.status === "stabilized" ? " Some open or sliding supports kept a light stiffness of 1 N/mm so the case could be solved." : ""}</p></Show>
     <table class="tbl"><thead><tr><Th>Node</Th><Th>Support</Th><Th>Tag</Th><Th>State</Th><Th r>FX {u("force")}</Th><Th r>FY</Th><Th r>FZ</Th><Th r>MX {u("moment")}</Th><Th r>MY</Th><Th r>MZ</Th></tr></thead><tbody>
       <For each={p.c.reactions} fallback={<tr><td colSpan={10} class="muted">No supports.</td></tr>}>{x => { const s = m()?.supports.find(y => y.id === x.support); return <tr class="f" onClick={() => jump(x.node)}><td>{x.node}</td><td>{s ? supName(s.kind) : ""}</td><td>{s?.tag}</td><td>{contactText(p.c, x.support)}</td><For each={[0, 1, 2]}>{k => <td class="r">{v("force", x.f[k])}</td>}</For><For each={[3, 4, 5]}>{k => <td class="r">{v("moment", x.f[k])}</td>}</For></tr>; }}</For></tbody></table>
+    <Show when={hot().length && !notValid(p.c)}>
+      <h5 class="hotmod">{p.c.name} at the hot modulus</h5>
+      <p class="muted small">The analysis uses the installed modulus. Hot, the pipe is softer: here the installed state's load plus the thermal part (this case less the installed state) times Em/Ea, the modulus at this case's temperature over the installed one, of the pipe at the support (the code's reaction equation; a cold spring is in the analysis itself). With one-way supports, gaps or friction it is an estimate.</p>
+      <table class="tbl hottbl"><thead><tr><Th>Node</Th><Th>Support</Th><Th>Tag</Th><Th r>Em/Ea</Th><Th r>FX {u("force")}</Th><Th r>FY</Th><Th r>FZ</Th><Th r>MX {u("moment")}</Th><Th r>MY</Th><Th r>MZ</Th></tr></thead><tbody>
+        <For each={hot()}>{x => { const s = m()?.supports.find(y => y.id === x.support); return <tr class="f" onClick={() => jump(x.node)}><td>{x.node}</td><td>{s ? supName(s.kind) : ""}</td><td>{s?.tag}</td><td class="r">{num(x.ratio, 4)}</td><For each={[0, 1, 2]}>{k => <td class="r">{v("force", x.f[k])}</td>}</For><For each={[3, 4, 5]}>{k => <td class="r">{v("moment", x.f[k])}</td>}</For></tr>; }}</For></tbody></table>
+    </Show>
   </>;
 };
 

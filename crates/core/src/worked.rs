@@ -304,7 +304,7 @@ fn an_occasional_case_is_checked_against_a_third_more() {
     // 1.33 Sh and its stress the sustained stress.
     let mut m = crate::examples::get("lbend").unwrap();
     let mut cs = m.cases.clone();
-    cs.push(crate::model::LoadCase { id: 0, name: "OCC".into(), kind: crate::model::CaseKind::Occ, recipe: crate::model::Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false }, states: 0 });
+    cs.push(crate::model::LoadCase { id: 0, name: "OCC".into(), kind: crate::model::CaseKind::Occ, recipe: crate::model::Recipe::Sum { w: true, fill: crate::model::Contents::Operating, pats: vec![], t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false }, states: 0 });
     let mut d = Doc::new(m.clone());
     d.apply(Op::SetCases { cases: cs }).unwrap();
     m = d.m;
@@ -1288,7 +1288,7 @@ fn pressure_growth_follows_the_case_s_pressure() {
     c.p = crate::model::nine(&[10e6, 0.0], 0.0);
     d.apply(Op::Set { item: Item::Cond(c) }).unwrap();
     let mut cases = d.m.cases.clone();
-    let sum = |name: &str, t: u8, p: u8| crate::model::LoadCase { id: 0, name: name.into(), kind: crate::model::CaseKind::Ope, recipe: crate::model::Recipe::Sum { w: false, water: false, t, d: 0, p, wind: false, seis: false, relief: false, neg: false, cs: false }, states: 0 };
+    let sum = |name: &str, t: u8, p: u8| crate::model::LoadCase { id: 0, name: name.into(), kind: crate::model::CaseKind::Ope, recipe: crate::model::Recipe::Sum { w: false, fill: crate::model::Contents::Operating, pats: vec![], t, d: 0, p, wind: false, seis: false, relief: false, neg: false, cs: false }, states: 0 };
     cases.extend([sum("P1 only", 0, 1), sum("T1 P2", 1, 2), sum("T2 P1", 2, 1)]);
     d.apply(Op::SetCases { cases }).unwrap();
     let r = analyze(&d.m).unwrap();
@@ -1533,4 +1533,141 @@ fn your_own_factors_stay_with_their_component() {
         }
     }
     assert!(core > 0 && jack > 0, "{core} {jack}");
+}
+
+/// 6 m of 6" Sch 40 between two anchors with oil (800 kg/m³) inside and a 5 kN point load at
+/// mid-span in load pattern 1, and three cases of your own: W + F1, F1 alone, and the sustained
+/// case empty (0.8.3).
+fn patterned() -> Doc {
+    let mut d = table("patterns", &[(10, 20, 3.0, 0.0, 0.0), (20, 30, 3.0, 0.0, 0.0)]);
+    sup(&mut d, 10, SupKind::Anchor);
+    sup(&mut d, 30, SupKind::Anchor);
+    let mut p = d.m.pipes[0].clone();
+    p.fluid_rho = 800.0;
+    d.apply(Op::Set { item: Item::Pipe(p) }).unwrap();
+    d.apply(Op::Add { item: Item::Load(Load { node: 20, f: [0.0, -5000.0, 0.0], pattern: 1, ..Default::default() }), after: None }).unwrap();
+    use crate::model::{CaseKind, Contents, LoadCase, Recipe};
+    let sum = |name: &str, kind: CaseKind, w: bool, fill: Contents, pats: Vec<u8>| LoadCase { id: 0, name: name.into(), kind, recipe: Recipe::Sum { w, fill, pats, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false }, states: 0 };
+    let mut cs = d.m.cases.clone();
+    cs.push(sum("W+F1", CaseKind::Ope, true, Contents::Operating, vec![1]));
+    cs.push(sum("F1", CaseKind::Ope, false, Contents::Operating, vec![1]));
+    cs.push(sum("SUS EMPTY", CaseKind::Sus, true, Contents::Empty, vec![]));
+    d.apply(Op::SetCases { cases: cs }).unwrap();
+    d
+}
+fn fy(r: &Results, c: &str) -> f64 {
+    react(r, c, 10)[1] + react(r, c, 30)[1]
+}
+
+#[test]
+fn a_load_pattern_acts_only_in_the_cases_that_include_it() {
+    // The 5 kN of pattern 1 is not in SUS or OPE1 (they have the weight's pattern 0 only); W + F1
+    // carries 5 kN more than SUS, and F1 alone exactly 5 kN, half at each anchor by symmetry.
+    let d = patterned();
+    let r = analyze(&d.m).unwrap();
+    let p = &d.m.pipes[0];
+    let pi = std::f64::consts::PI;
+    let id = p.od - 2.0 * p.wall;
+    let w = 9.806_65 * (d.m.materials[0].rho * pi / 4.0 * (p.od * p.od - id * id) + 800.0 * pi / 4.0 * id * id);
+    assert!(close(fy(&r, "SUS"), 6.0 * w, 1e-12) && close(fy(&r, "OPE1"), 6.0 * w, 1e-12), "{}", fy(&r, "SUS"));
+    assert!(close(fy(&r, "W+F1") - fy(&r, "SUS"), 5000.0, 1e-9), "{}", fy(&r, "W+F1") - fy(&r, "SUS"));
+    assert!(close(react(&r, "F1", 10)[1], 2500.0, 1e-9) && close(react(&r, "F1", 30)[1], 2500.0, 1e-9));
+    // F1 alone: the fixed-end moments of a central load, P L / 8.
+    assert!(close(react(&r, "F1", 10)[5].abs(), 5000.0 * 6.0 / 8.0, 1e-6), "{}", react(&r, "F1", 10)[5]);
+    for c in &r.cases {
+        assert!(c.imbalance < 1e-9, "{} {}", c.name, c.imbalance);
+    }
+    // A pattern no case includes is said.
+    let mut m = d.m.clone();
+    m.cases.retain(|c| !matches!(&c.recipe, crate::model::Recipe::Sum { pats, .. } if !pats.is_empty()));
+    let r = analyze(&m).unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("load pattern F1") && w.contains("no load case")), "{:?}", r.warnings);
+}
+
+#[test]
+fn an_empty_case_carries_no_contents() {
+    // The same pipe empty: the anchors carry less by exactly the oil, ρ (π/4) d_i² L g.
+    let d = patterned();
+    let r = analyze(&d.m).unwrap();
+    let p = &d.m.pipes[0];
+    let id = p.od - 2.0 * p.wall;
+    let oil = 800.0 * std::f64::consts::PI / 4.0 * id * id * 6.0 * 9.806_65;
+    assert!(close(fy(&r, "SUS") - fy(&r, "SUS EMPTY"), oil, 1e-9), "{} {oil}", fy(&r, "SUS") - fy(&r, "SUS EMPTY"));
+    // Each anchor half of it, by symmetry.
+    assert!(close(react(&r, "SUS", 10)[1] - react(&r, "SUS EMPTY", 10)[1], oil / 2.0, 1e-9));
+}
+
+#[test]
+fn an_older_file_opens_with_the_same_results() {
+    // A file saved before load patterns and contents per case: recipes with `water` true or false
+    // and no patterns, loads without a pattern. It reads as the same model and solves the same.
+    let mut m = crate::examples::get("pump").unwrap();
+    m.settings.hydro = true;
+    m.settings.auto_cases = true;
+    let mut d = Doc::new(m);
+    d.apply(Op::RecommendCases).unwrap();
+    d.apply(Op::Add { item: Item::Load(Load { node: d.m.nodes[1].num, f: [0.0, -2000.0, 0.0], ..Default::default() }), after: None }).unwrap();
+    let m = d.m.clone();
+    assert!(m.cases.iter().any(|c| c.name == "HYD"));
+    let mut v = serde_json::to_value(&m).unwrap();
+    let mut waters = 0;
+    for c in v["cases"].as_array_mut().unwrap() {
+        let r = c["recipe"].as_object_mut().unwrap();
+        if r.get("kind").and_then(|k| k.as_str()) == Some("sum") {
+            let fill = r.remove("fill").unwrap();
+            assert!(r.remove("pats").is_none());
+            r.insert("water".into(), serde_json::Value::Bool(fill == "water"));
+            waters += (fill == "water") as usize;
+        }
+    }
+    assert_eq!(waters, 1);
+    for l in v["loads"].as_array().unwrap() {
+        assert!(l.get("pattern").is_none());
+    }
+    assert!(v.get("patterns").is_none());
+    let old = serde_json::to_string(&v).unwrap();
+    assert!(old.contains("\"water\":true") && !old.contains("\"fill\""));
+    let (back, warn) = crate::model::from_json(&old).unwrap();
+    assert!(warn.is_empty(), "{warn:?}");
+    assert_eq!(back, m);
+    let (a, b) = (analyze(&m).unwrap(), analyze(&back).unwrap());
+    for (x, y) in a.cases.iter().zip(&b.cases) {
+        assert_eq!(x.name, y.name);
+        assert_eq!(x.reactions.iter().map(|q| q.f).collect::<Vec<_>>(), y.reactions.iter().map(|q| q.f).collect::<Vec<_>>());
+    }
+    // HYD is still full of water: more load than SUS.
+    let hyd: f64 = b.cases.iter().find(|c| c.name == "HYD").unwrap().reactions.iter().map(|q| q.f[1]).sum();
+    let sus: f64 = b.cases.iter().find(|c| c.name == "SUS").unwrap().reactions.iter().map(|q| q.f[1]).sum();
+    assert!(hyd > sus);
+    // Saved again, the case says what fills it.
+    let text = crate::model::to_json(&back);
+    assert!(text.contains("\"fill\": \"water\"") && !text.contains("\"water\": true") && !text.contains("\"water\": false"));
+}
+
+#[test]
+fn a_damaged_pattern_is_repaired_and_said() {
+    // A load in pattern 12 (there are 9) goes with the weight; a case with pattern 0 in its list
+    // breaks the rules, so the cases are built again; the edit itself is refused.
+    let mut d = patterned();
+    let mut v = serde_json::to_value(&d.m).unwrap();
+    v["loads"][0]["pattern"] = 12.into();
+    let (m, warn) = crate::model::from_json(&v.to_string()).unwrap();
+    assert_eq!(m.loads[0].pattern, 0);
+    assert!(warn.iter().any(|w| w.contains("pattern 12")), "{warn:?}");
+    let mut cs = d.m.cases.clone();
+    if let crate::model::Recipe::Sum { pats, .. } = &mut cs.last_mut().unwrap().recipe {
+        *pats = vec![0];
+    }
+    assert!(d.apply(Op::SetCases { cases: cs.clone() }).is_err());
+    if let crate::model::Recipe::Sum { pats, .. } = &mut cs.last_mut().unwrap().recipe {
+        *pats = vec![2, 2];
+    }
+    assert!(d.apply(Op::SetCases { cases: cs }).is_err());
+    let mut l = d.m.loads[0].clone();
+    l.pattern = 10;
+    assert!(d.apply(Op::Set { item: Item::Load(l) }).is_err());
+    assert!(d.apply(Op::SetPatterns { list: vec!["Anchor load".into()] }).is_ok());
+    assert_eq!(d.m.pattern_name(1), "F1 Anchor load");
+    assert_eq!(d.m.pattern_name(2), "F2");
+    assert!(d.apply(Op::SetPatterns { list: vec![String::new(); 10] }).is_err());
 }

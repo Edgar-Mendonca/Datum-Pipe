@@ -9,7 +9,7 @@
 //! thermal growth, a steam turbine's nozzle criteria with its nozzle loads by statics, a
 //! flange's equivalent pressure, a relief valve's thrust at an open end, a cantilever from a
 //! flexible nozzle (springs in series), an expansion joint's rates and pressure thrust, wind that changes with height in both
-//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, a spring hanger sized over two of them, metric sizes, jacketed pipe, and the spectrum's missing mass and own spectra by direction. `run()` gives the rows of Help › Verification; the test fails on any row
+//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, a spring hanger sized over two of them, metric sizes, jacketed pipe, and the spectrum's missing mass and own spectra by direction, and load patterns and contents per load case. `run()` gives the rows of Help › Verification; the test fails on any row
 //! over its tolerance, so the report is always true for the version that runs it.
 
 use crate::doc::{Item, Op};
@@ -1695,6 +1695,34 @@ pub fn run() -> Vec<Check> {
         out.push(row(51, name, "Water: steady stress at the root over Cd q (G)", "ratio", 286.4, c.steady_root / (1.4 * q), 1e-3, src));
         out.push(row(51, name, "Water: steady stress at the step over Cd q (G)", "ratio", 137.3, c.steady_step / (1.4 * q), 1e-3, src));
     }
+    // 52. Load patterns and contents per case (0.8.3): 6 m of 6" Sch 40 between anchors with oil
+    // (800 kg/m³) inside and 5 kN down at mid-span in load pattern 1.
+    {
+        let mut d = table("Patterns", &[(10, 20, 3.0, 0.0, 0.0), (20, 30, 3.0, 0.0, 0.0)]);
+        anchor(&mut d, 10);
+        anchor(&mut d, 30);
+        let mut p = d.m.pipes[0].clone();
+        p.fluid_rho = 800.0;
+        d.apply(Op::Set { item: Item::Pipe(p.clone()) }).unwrap();
+        add(&mut d, Item::Load(Load { node: 20, f: [0.0, -5000.0, 0.0], pattern: 1, ..Default::default() }));
+        use crate::model::{CaseKind, Contents, LoadCase, Recipe};
+        let sum = |name: &str, kind: CaseKind, w: bool, fill: Contents, pats: Vec<u8>| LoadCase { id: 0, name: name.into(), kind, recipe: Recipe::Sum { w, fill, pats, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false }, states: 0 };
+        let mut cs = d.m.cases.clone();
+        cs.push(sum("W+F1", CaseKind::Ope, true, Contents::Operating, vec![1]));
+        cs.push(sum("F1", CaseKind::Ope, false, Contents::Operating, vec![1]));
+        cs.push(sum("SUS EMPTY", CaseKind::Sus, true, Contents::Empty, vec![]));
+        cs.push(sum("SUS FLOODED", CaseKind::Sus, true, Contents::Water, vec![]));
+        d.apply(Op::SetCases { cases: cs }).unwrap();
+        let r = analyze(&d.m).unwrap();
+        let fy = |c: &str| reaction(&r, c, 10)[1] + reaction(&r, c, 30)[1];
+        let bore = std::f64::consts::PI / 4.0 * (p.od - 2.0 * p.wall).powi(2) * 6.0 * 9.806_65;
+        let name = "Load patterns and contents per case";
+        out.push(row(52, name, "W + F1 minus SUS, both anchors", "force", 5000.0, fy("W+F1") - fy("SUS"), TOL, "Statics: the pattern's load P"));
+        out.push(row(52, name, "F1 alone: each anchor", "force", 2500.0, reaction(&r, "F1", 10)[1], TOL, "Statics: P/2 by symmetry"));
+        out.push(row(52, name, "F1 alone: end moment", "moment", 5000.0 * 6.0 / 8.0, reaction(&r, "F1", 10)[5].abs(), TOL, "Beam theory: P L/8"));
+        out.push(row(52, name, "SUS minus SUS empty, both anchors", "force", 800.0 * bore, fy("SUS") - fy("SUS EMPTY"), TOL, "The contents' weight ρ (π/4) dᵢ² L g"));
+        out.push(row(52, name, "Flooded minus SUS, both anchors", "force", 200.0 * bore, fy("SUS FLOODED") - fy("SUS"), TOL, "Water less the contents: (1000 − ρ) (π/4) dᵢ² L g"));
+    }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {
         let Some(m) = crate::examples::get(e.id) else { continue };
@@ -1721,7 +1749,7 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
         // Every benchmark is there (0.7.22: only 1–40 were checked, so a later one could go missing).
         let last = rows.iter().map(|r| r.bench).max().unwrap_or(0);
-        assert!(last >= 51, "the last benchmark is {last}");
+        assert!(last >= 52, "the last benchmark is {last}");
         for b in 1..=last {
             assert!(rows.iter().any(|r| r.bench == b), "benchmark {b} is missing");
         }

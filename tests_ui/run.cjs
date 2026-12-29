@@ -50,6 +50,9 @@ const shots = process.env.SHOTS;
             if (a.op.SetReport) nx.m.report = { ...a.op.SetReport.report, cases: a.op.SetReport.report.cases.filter(id => nx.m.cases.some(c => c.id === id)) };
             if (a.op.SetJackets) nx.m.jackets = a.op.SetJackets.list;
             if (a.op.Set?.item?.Pipe) nx.m.pipes = nx.m.pipes.map(q => q.id === a.op.Set.item.Pipe.id ? a.op.Set.item.Pipe : q);
+            // 0.8.3: load patterns' names, and a point load edited in place.
+            if (a.op.SetPatterns) nx.m.patterns = a.op.SetPatterns.list;
+            if (a.op.Set?.item?.Load) nx.m.loads = nx.m.loads.map(q => q.id === a.op.Set.item.Load.id ? a.op.Set.item.Load : q);
             if (a.op.SetCases) nx.m.cases = a.op.SetCases.cases.map((c, i) => ({ ...c, id: c.id || 8000 + i }));
             // 0.7.25: what an edit changed besides itself, as the engine says it.
             if (window.__applyNotes) { nx.warnings = window.__applyNotes; window.__applyNotes = null; }
@@ -902,7 +905,7 @@ const shots = process.env.SHOTS;
     const names = await p.$$eval(".dlg .tbl.cases tbody tr td:first-child input", els => els.map(e => e.value));
     // 0.7.25: every pair of operating cases (it was the hottest to the coldest alone).
     check("four cases make OPE1–4, EXP1–4 and the range between every pair", ["OPE4", "EXP4", "EXP1–2", "EXP1–3", "EXP1–4", "EXP2–3", "EXP2–4", "EXP3–4"].every(n => names.includes(n)), JSON.stringify(names));
-    const popts = await p.$$eval(".dlg .tbl.cases tbody tr:first-child td:nth-child(6) select option", os => os.map(o => [o.value, o.textContent]));
+    const popts = await p.$$eval(".dlg .tbl.cases tbody tr:first-child td:nth-child(7) select option", os => os.map(o => [o.value, o.textContent]));
     check("a case's pressure is one of the four, or the hydrotest", popts.map(o => o[0]).join(",") === "0,1,2,3,4,10" && popts.at(-1)[1] === "Hydrotest", JSON.stringify(popts));
     await p.keyboard.press("Escape"); await p.waitForTimeout(150);
     await p.click('.side button[title="Report"]'); await p.waitForTimeout(400);
@@ -1596,6 +1599,40 @@ const shots = process.env.SHOTS;
     const txt = (await p.textContent(".fstate").catch(() => "")) ?? "";
     const st = fix.fluid_state;
     check("Instruments › Fluids adds water and steam and shows the engine's state", o?.SetFluids?.list?.[0]?.kind === "water" && txt.includes(st.phase) && txt.includes(String(Math.round(st.rho))), txt.slice(0, 120)); }
+
+  // 0.8.3: load patterns of your own and contents per case: name a pattern, tick it in a case,
+  // choose a case's contents, and put a point load in the pattern.
+  { await open("lbend"); await p.waitForTimeout(300);
+    const node = fix.models.lbend.m.nodes[1].num;
+    await p.evaluate(n => { window.__cur = JSON.parse(JSON.stringify(window.__cur)); window.__cur.m.loads = [{ id: 777, node: n, f: [0, -1000, 0], m: [0, 0, 0] }]; }, node);
+    await p.click('.tabs > button:text-is("Loads")'); await p.waitForTimeout(100);
+    await p.click('.ribbon button[title="Load Cases"]'); await p.waitForTimeout(300);
+    check("Load Cases has the load patterns, none yet", ((await p.textContent(".dlg .patterns")) ?? "").includes("No patterns of your own yet") && ((await p.textContent(".dlg .tbl.cases thead")) ?? "").includes("Patterns"));
+    { const fills = await p.$$eval(".dlg .tbl.cases select.contents", els => els.map(e => [...e.options].map(o => o.textContent)));
+      check("each sum case offers W, W empty and W full of water", fills.length >= 2 && fills.every(o => o.join("|") === "—|W|W empty|W full of water"), JSON.stringify(fills)); }
+    await p.click(".dlg .addpat"); await p.waitForTimeout(250);
+    check("Add a pattern sends the patterns' names, F1 new", JSON.stringify((await lastOp())?.SetPatterns?.list) === JSON.stringify([""]), JSON.stringify(await lastOp()));
+    await p.fill(".dlg input.patname", "Anchor load"); await p.press(".dlg input.patname", "Tab"); await p.waitForTimeout(250);
+    check("a pattern's name is sent", JSON.stringify((await lastOp())?.SetPatterns?.list) === JSON.stringify(["Anchor load"]), JSON.stringify(await lastOp()));
+    const nsum = fix.models.lbend.m.cases.filter(c => c.recipe.kind === "sum").length;
+    check("every sum case has a tick for F1", (await p.$$(".dlg .tbl.cases input.pat1")).length === nsum, String(nsum));
+    await (await p.$$(".dlg .tbl.cases input.pat1"))[0].click(); await p.waitForTimeout(250);
+    { const c0 = (await lastOp())?.SetCases?.cases?.[0]; check("ticking F1 puts the pattern in the case", JSON.stringify(c0?.recipe?.pats) === "[1]" && c0?.recipe?.w === true, JSON.stringify(c0?.recipe)); }
+    check("the case says it is made of the weight and F1", ((await p.textContent(".dlg .tbl.cases tbody tr:first-child")) ?? "").includes("W + F1"));
+    await (await p.$$(".dlg .tbl.cases select.contents"))[0].selectOption("empty"); await p.waitForTimeout(250);
+    { const c0 = (await lastOp())?.SetCases?.cases?.[0]; check("choosing W empty sends the contents", c0?.recipe?.fill === "empty" && c0?.recipe?.w === true && JSON.stringify(c0?.recipe?.pats) === "[1]", JSON.stringify(c0?.recipe)); }
+    check("the case says it is empty", ((await p.textContent(".dlg .tbl.cases tbody tr:first-child")) ?? "").includes("W (empty) + F1"));
+    await (await p.$$(".dlg .tbl.cases select.contents"))[0].selectOption("water"); await p.waitForTimeout(250);
+    check("choosing W full of water sends it", (await lastOp())?.SetCases?.cases?.[0]?.recipe?.fill === "water");
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    await p.click('.ptabs button:has-text("Loads")'); await p.waitForTimeout(150);
+    check("the Loads table has a pattern column, the load with the weight", ((await p.textContent(".ptable thead")) ?? "").includes("Pattern") && (await p.$eval(".ptable select.pat", e => e.value)) === "0");
+    check("the pattern list names F1", (await p.$$eval(".ptable select.pat option", os => os.map(o => o.textContent))).includes("F1 Anchor load"));
+    await p.selectOption(".ptable select.pat", "1"); await p.waitForTimeout(250);
+    check("choosing F1 for the load sends it", (await lastOp())?.Set?.item?.Load?.pattern === 1 && (await lastOp())?.Set?.item?.Load?.id === 777, JSON.stringify(await lastOp()));
+    await p.click(".ptable tbody tr"); await p.waitForTimeout(200);
+    check("the Inspector says the load acts only in the cases with its pattern", ((await p.textContent(".insp")) ?? "").includes("in load pattern F1 Anchor load") && (await p.$eval(".insp select.pat", e => e.value)) === "1");
+    await p.click('.ptabs button:has-text("Elements")'); await p.waitForTimeout(100); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

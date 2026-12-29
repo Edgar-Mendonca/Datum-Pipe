@@ -17,7 +17,7 @@
 //! - SUS-OPEn (when asked, with one-way or gapped supports): the sustained case with the supports
 //!   as operating case n left them, for every case used.
 
-use crate::model::{CaseKind, LoadCase, Model, Recipe, HYDRO_P, N_OPE};
+use crate::model::{CaseKind, Contents, LoadCase, Model, Recipe, HYDRO_P, N_OPE};
 use std::collections::HashMap;
 
 /// Which operating cases 1–9 the model uses: a temperature away from the installed one, a pressure,
@@ -49,15 +49,15 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
     for i in 0..N_OPE {
         if u[i] {
             let n = i as u8 + 1;
-            ope[i] = push(&mut out, format!("OPE{n}"), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: n, d: n, p: n, wind: false, seis: false, relief: false, neg: false, cs });
+            ope[i] = push(&mut out, format!("OPE{n}"), CaseKind::Ope, Recipe::Sum { w: true, fill: Contents::Operating, pats: vec![], t: n, d: n, p: n, wind: false, seis: false, relief: false, neg: false, cs });
         }
     }
-    let sus = push(&mut out, "SUS".into(), CaseKind::Sus, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false });
+    let sus = push(&mut out, "SUS".into(), CaseKind::Sus, Recipe::Sum { w: true, fill: Contents::Operating, pats: vec![], t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false });
     // A sustained case for each other case whose pressures differ from case 1's.
     for i in 1..N_OPE {
         if u[i] && m.conds.iter().any(|c| c.p[i] != c.p[0]) {
             let n = i as u8 + 1;
-            push(&mut out, format!("SUS{n}"), CaseKind::Sus, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: n, wind: false, seis: false, relief: false, neg: false, cs: false });
+            push(&mut out, format!("SUS{n}"), CaseKind::Sus, Recipe::Sum { w: true, fill: Contents::Operating, pats: vec![], t: 0, d: 0, p: n, wind: false, seis: false, relief: false, neg: false, cs: false });
         }
     }
     // With one-way or gapped supports, and when asked: the sustained stress again with the supports
@@ -66,13 +66,13 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
     if m.settings.sus_ope && m.supports.iter().any(|s| s.one_way || s.gap > 0.0) {
         for i in (0..N_OPE).filter(|&i| u[i]) {
             let n = i as u8 + 1;
-            let k = push(&mut out, format!("SUS-OPE{n}"), CaseKind::Sus, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: n, wind: false, seis: false, relief: false, neg: false, cs: false });
+            let k = push(&mut out, format!("SUS-OPE{n}"), CaseKind::Sus, Recipe::Sum { w: true, fill: Contents::Operating, pats: vec![], t: 0, d: 0, p: n, wind: false, seis: false, relief: false, neg: false, cs: false });
             if let Some(c) = out.iter_mut().find(|c| c.id == k) {
                 c.states = ope[i];
             }
         }
     }
-    let base = if cs { push(&mut out, "COLD".into(), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: true }) } else { sus };
+    let base = if cs { push(&mut out, "COLD".into(), CaseKind::Ope, Recipe::Sum { w: true, fill: Contents::Operating, pats: vec![], t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: true }) } else { sus };
     for i in 0..N_OPE {
         if u[i] {
             push(&mut out, format!("EXP{}", i + 1), CaseKind::Exp, Recipe::Range { a: ope[i], b: base });
@@ -99,17 +99,17 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
         for i in (0..N_OPE).filter(|&i| u[i]) {
             let n = i as u8 + 1;
             let occ = if n == 1 { "OCC".to_string() } else { format!("OCC{n}") };
-            let with = push(&mut out, format!("OPE{n}+{tag}"), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: n, d: n, p: n, wind, seis, relief, neg: false, cs });
+            let with = push(&mut out, format!("OPE{n}+{tag}"), CaseKind::Ope, Recipe::Sum { w: true, fill: Contents::Operating, pats: vec![], t: n, d: n, p: n, wind, seis, relief, neg: false, cs });
             push(&mut out, format!("{occ} {tag}"), CaseKind::Occ, Recipe::Range { a: with, b: ope[i] });
             // Wind and seismic the other way too, when asked (one-way supports and friction make it differ).
             if s.occ_both && !relief {
-                let with = push(&mut out, format!("OPE{n}−{tag}"), CaseKind::Ope, Recipe::Sum { w: true, water: false, t: n, d: n, p: n, wind, seis, relief, neg: true, cs });
+                let with = push(&mut out, format!("OPE{n}−{tag}"), CaseKind::Ope, Recipe::Sum { w: true, fill: Contents::Operating, pats: vec![], t: n, d: n, p: n, wind, seis, relief, neg: true, cs });
                 push(&mut out, format!("{occ} −{tag}"), CaseKind::Occ, Recipe::Range { a: with, b: ope[i] });
             }
         }
     }
     if m.settings.hydro {
-        push(&mut out, "HYD".into(), CaseKind::Hyd, Recipe::Sum { w: true, water: true, t: 0, d: 0, p: HYDRO_P, wind: false, seis: false, relief: false, neg: false, cs });
+        push(&mut out, "HYD".into(), CaseKind::Hyd, Recipe::Sum { w: true, fill: Contents::Water, pats: vec![], t: 0, d: 0, p: HYDRO_P, wind: false, seis: false, relief: false, neg: false, cs });
     }
     out
 }

@@ -8,6 +8,7 @@ import { Load, Support, num, parseNum } from "./api";
 import { toU, fromU, unit, parseQ } from "./units";
 import { SUPPORTS } from "./cmds";
 import { Dialog } from "./ui";
+import { PatSel } from "./props";
 
 const KIND: Record<Note["kind"], string> = { note: "Note", ok: "Done", warn: "Check", edit: "Edit", solve: "Solve" };
 const hhmm = (d: Date) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -85,9 +86,10 @@ export const LoadsTable = () => {
   return (
     <div class="pbody">
       <Show when={model()?.loads.length} fallback={<p class="muted pad">No point loads. Select a node and add one from the Loads tab of the ribbon.</p>}>
-        <table class="egrid ptable"><thead><tr><th>Node</th><th class="r">FX ({unit("force")})</th><th class="r">FY</th><th class="r">FZ</th><th class="r">MX ({unit("moment")})</th><th class="r">MY</th><th class="r">MZ</th></tr></thead>
+        <table class="egrid ptable"><thead><tr><th>Node</th><th title="W: with the weight in every case; F1–F9: only in the load cases that include the pattern">Pattern</th><th class="r">FX ({unit("force")})</th><th class="r">FY</th><th class="r">FZ</th><th class="r">MX ({unit("moment")})</th><th class="r">MY</th><th class="r">MZ</th></tr></thead>
           <tbody><For each={model()!.loads}>{l => <tr classList={{ on: sel()?.kind === "load" && sel()!.id === l.id }} onClick={() => setSel({ kind: "load", id: l.id })}>
             <td><input class="mono n" value={l.node} onChange={e => { const v = parseNum(e.currentTarget.value); if (v === null || v < 1 || v % 1) { e.currentTarget.value = String(l.node); return toast("A node number is a whole number from 1."); } put(l, { node: v }); }} /></td>
+            <td><PatSel m={model()} v={l.pattern ?? 0} set={pattern => put(l, { pattern })} /></td>
             <For each={[0, 1, 2]}>{k => <QCell q="force" v={l.f[k]} set={v => put(l, { f: l.f.map((x, i) => i === k ? v : x) as Load["f"] })} />}</For>
             <For each={[0, 1, 2]}>{k => <QCell q="moment" v={l.m[k]} set={v => put(l, { m: l.m.map((x, i) => i === k ? v : x) as Load["m"] })} />}</For>
           </tr>}</For></tbody></table>

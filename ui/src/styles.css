@@ -1087,3 +1087,11 @@ textarea.paste { width: 100%; box-sizing: border-box; min-height: 160px; font: 1
 .rbdet .rbuild { max-width: 460px; }
 .rcontents ul { list-style: none; padding: 0; margin: 4px 0; }
 .rchecked ul { margin: 2px 0 6px 18px; padding: 0; }
+/* 0.8.3: a case's load patterns (a tick each) and contents; the patterns' names under the cases. */
+.tbl.cases td.pats input[type="checkbox"] { width: auto; margin: 0; }
+.tbl.cases td.pats .inline { display: flex; flex-wrap: wrap; gap: 2px 8px; max-width: 220px; }
+.tbl.cases td.pats .chk { margin-right: 0; gap: 3px; }
+.tbl.cases select.contents { min-width: 128px; }
+.dlg .patterns { margin-top: 10px; }
+.dlg .patterns input.patname { width: 240px; }
+.ptable select.pat { max-width: 150px; }

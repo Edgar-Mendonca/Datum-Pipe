@@ -34,10 +34,13 @@ export type SupKind =
   | { kind: "spring"; dir: V3; k: number } | { kind: "rotspring"; dir: V3; k: number } | { kind: "constant"; load: number } | { kind: "hanger"; k: number; cold: number };
 export interface Support { id: number; node: number; kind: SupKind; k: number; disp: [number[], number[], number[]]; tag: string; one_way: boolean; gap: number; mu: number }
 export interface Nozzle { id: number; node: number; name: string; axis: V3; allow: [number, number, number, number]; stiff?: [number, number, number, number, number]; vessel?: V3 }
-export interface Load { id: number; node: number; f: V3; m: V3 }
+/** A point load; `pattern` 0 (or absent) acts with the weight, 1–9 where a load case includes it (0.8.3). */
+export interface Load { id: number; node: number; f: V3; m: V3; pattern?: number }
+/** What fills the pipe in a case with weight (0.8.3). */
+export type Fill = "operating" | "empty" | "water";
 export type CaseKind = "sus" | "ope" | "exp" | "hyd" | "occ";
 export type ComboRule = "algebraic" | "scalar" | "srss" | "max" | "signmax" | "signmin";
-export type Recipe = { kind: "sum"; w: boolean; water: boolean; t: number; d: number; p: number; wind?: boolean; seis?: boolean; relief?: boolean; neg?: boolean; cs?: boolean } | { kind: "range"; a: number; b: number } | { kind: "combo"; rule: ComboRule; parts: { case: number; factor: number }[] };
+export type Recipe = { kind: "sum"; w: boolean; fill?: Fill; pats?: number[]; t: number; d: number; p: number; wind?: boolean; seis?: boolean; relief?: boolean; neg?: boolean; cs?: boolean } | { kind: "range"; a: number; b: number } | { kind: "combo"; rule: ComboRule; parts: { case: number; factor: number }[] };
 export interface LoadCase { id: number; name: string; kind: CaseKind; recipe: Recipe; states?: number }
 export interface Project { project: string; line: string; calc: string; by: string; checked: string; rev: string; client: string }
 export interface HarmonicLoad { node: number; f: V3; m: V3; freq: number }
@@ -54,7 +57,7 @@ export const opeCases = (m?: { settings: { n_ope?: number; ambient: number }; co
 export interface Settings { n_ope?: number; sus_ope?: boolean; ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; dir_spectra?: [[number, number][], [number, number][], [number, number][]]; missing_mass?: boolean; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number; edition?: string }
 export interface Model {
   format: number; name: string; notes: string; units: "SI" | "US"; project: Project; settings: Settings;
-  nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[]; thermowells?: Thermowell[]; fluids?: Fluid[]; jackets?: Jacket[];
+  nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; patterns?: string[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[]; thermowells?: Thermowell[]; fluids?: Fluid[]; jackets?: Jacket[];
   /** The report builder's choices (0.7.23), saved with the model. */
   report?: ReportSetup;
 }

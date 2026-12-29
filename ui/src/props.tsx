@@ -2,7 +2,7 @@
 // against temperature and allowables, with sources), line conditions (T1–T3, P1–P3, hydrotest)
 // and the load cases. Each edit goes to the engine as one operation.
 import { For, Index, Show, createSignal, createResource, createMemo, createRenderEffect, untrack, JSX } from "solid-js";
-import { Pipe, Material, Cond, LoadCase, Library, Recipe, ComboRule, N_OPE, HYDRO_P, opeCases, Check, SpringSize, Equipment, EquipKind, FlangeSpec, Relief, Soil, Jacket, SAND, V3, num, parseNum } from "./api";
+import { Pipe, Material, Cond, LoadCase, Library, Recipe, ComboRule, Model, Fill, N_OPE, HYDRO_P, opeCases, Check, SpringSize, Equipment, EquipKind, FlangeSpec, Relief, Soil, Jacket, SAND, V3, num, parseNum } from "./api";
 import { openDialog, act, call, model, toast, settled } from "./store";
 import { C } from "./cmds";
 import { Dialog, Icon } from "./ui";
@@ -202,6 +202,16 @@ export const RULES: [ComboRule, string, string][] = [
   ["signmax", "Largest value", "The largest of the values, signs counted."],
   ["signmin", "Smallest value", "The smallest of the values, signs counted."],
 ];
+/** Load patterns of your own (0.8.3): F1–F9, each with a name you give it; 0 is the weight's. */
+export const N_PAT = 9;
+export const patName = (m: Model | null | undefined, k: number) => k === 0 ? "W" : `F${k}${m?.patterns?.[k - 1]?.trim() ? ` ${m.patterns[k - 1].trim()}` : ""}`;
+/** How many patterns the window shows: those named, and any a load or a case uses. */
+export const patCount = (m: Model | null | undefined) => Math.min(N_PAT, Math.max(m?.patterns?.length ?? 0, ...(m?.loads ?? []).map(l => l.pattern ?? 0), ...(m?.cases ?? []).flatMap(c => c.recipe.kind === "sum" ? c.recipe.pats ?? [] : [])));
+/** A point load's pattern, chosen from the weight's and F1–F9 (with their names). */
+export const PatSel = (p: { m: Model | null | undefined; v: number; set: (k: number) => void; title?: string }) =>
+  <select class="pat" title={p.title ?? "The load pattern: with the weight in every case, or a pattern of your own that acts only in the load cases that include it"} onChange={e => p.set(+e.currentTarget.value)}>
+    <For each={Array.from({ length: N_PAT + 1 }, (_, k) => k)}>{k => <option value={k} selected={k === p.v}>{k === 0 ? "W (with the weight)" : patName(p.m, k)}</option>}</For></select>;
+const FILL_TEXT: Record<Fill, string> = { operating: "W", empty: "W (empty)", water: "W (full of water)" };
 export const recipeText = (c: LoadCase, all: LoadCase[]) => {
   const r = c.recipe;
   if (r.kind === "range") return `${all.find(x => x.id === r.a)?.name ?? "?"} − ${all.find(x => x.id === r.b)?.name ?? "?"}`;
@@ -212,7 +222,7 @@ export const recipeText = (c: LoadCase, all: LoadCase[]) => {
     return r.rule === "algebraic" ? body : `${RULES.find(x => x[0] === r.rule)?.[1] ?? r.rule} of ${body}`;
   }
   const st = c.states ? `; supports as ${all.find(x => x.id === c.states)?.name ?? "?"} left them` : "";
-  return [r.w ? (r.water ? "W (full of water)" : "W") : "", r.t ? `T${r.t}` : "", r.d ? `D${r.d}` : "", r.p ? (r.p === HYDRO_P ? "HP" : `P${r.p}`) : "", r.wind ? (r.neg ? "−WIN" : "WIN") : "", r.seis ? (r.neg ? "−SEIS" : "SEIS") : "", r.relief ? "RV" : "", r.cs ? "CS" : ""].filter(Boolean).join(" + ") + st || "nothing";
+  return [r.w ? FILL_TEXT[r.fill ?? "operating"] : "", ...(r.pats ?? []).map(k => `F${k}`), r.t ? `T${r.t}` : "", r.d ? `D${r.d}` : "", r.p ? (r.p === HYDRO_P ? "HP" : `P${r.p}`) : "", r.wind ? (r.neg ? "−WIN" : "WIN") : "", r.seis ? (r.neg ? "−SEIS" : "SEIS") : "", r.relief ? "RV" : "", r.cs ? "CS" : ""].filter(Boolean).join(" + ") + st || "nothing";
 };
 
 /** A combination's row (0.7.6): its rule, and its cases with their factors (only cases above it). */
@@ -220,12 +230,31 @@ const ComboEdit = (p: { c: LoadCase; before: LoadCase[]; put: (r: Recipe) => voi
   const r = () => p.c.recipe as Extract<Recipe, { kind: "combo" }>;
   const parts = (ps: { case: number; factor: number }[]) => p.put({ ...r(), parts: ps });
   return (
-    <td colSpan={7} class="comboedit">
+    <td colSpan={8} class="comboedit">
       <span class="inline"><select class="rule" title={RULES.find(x => x[0] === r().rule)?.[2]} onChange={e => p.put({ ...r(), rule: e.currentTarget.value as ComboRule })}><For each={RULES}>{x => <option value={x[0]} selected={x[0] === r().rule} title={x[2]}>{x[1]}</option>}</For></select>
         <For each={r().parts}>{(q, k) => <span class="part"><In class="mono fac" value={num(q.factor, 6)} title="Factor" onChange={numIn(v => parts(r().parts.map((x, j) => j === k() ? { ...x, factor: v } : x)), () => num(q.factor, 6))} />×<select onChange={e => parts(r().parts.map((x, j) => j === k() ? { ...x, case: +e.currentTarget.value } : x))}><For each={p.before}>{o => <option value={o.id} selected={o.id === q.case}>{o.name}</option>}</For></select><Show when={r().parts.length > 1}><button class="x" title="Take this case out" onClick={() => parts(r().parts.filter((_, j) => j !== k()))}>×</button></Show></span>}</For>
         <button class="btn sm" title="Add a case to the combination" onClick={() => { const o = p.before.find(x => !r().parts.some(q => q.case === x.id)) ?? p.before[0]; if (o) parts([...r().parts, { case: o.id, factor: 1 }]); }}>+ case</button></span>
     </td>
   );
+};
+
+/** The load patterns' names (0.8.3), under the cases. */
+const PatternsEdit = () => {
+  const names = () => model()?.patterns ?? [];
+  const n = () => patCount(model());
+  const set = (list: string[]) => act({ SetPatterns: { list } });
+  const used = (k: number) => (model()?.loads ?? []).some(l => (l.pattern ?? 0) === k) || (model()?.cases ?? []).some(c => c.recipe.kind === "sum" && (c.recipe.pats ?? []).includes(k));
+  return <div class="patterns">
+    <h4>Load patterns</h4>
+    <p class="muted small">Point loads in pattern W act with the weight in every case. A pattern of your own (F1 to F{N_PAT}) acts only in the cases that tick it, with or without the weight: OPE1 + F1, or F2 alone. Set a load's pattern in the Loads table or the Inspector.</p>
+    <Show when={n()} fallback={<p class="muted small">No patterns of your own yet.</p>}>
+      <table class="tbl"><thead><tr><th>Pattern</th><th>Name</th><th>Loads</th><th /></tr></thead><tbody>
+        <For each={Array.from({ length: n() }, (_, k) => k + 1)}>{k => <tr><td>F{k}</td><td><In class="patname" value={names()[k - 1] ?? ""} placeholder="A name" onChange={e => set(Array.from({ length: Math.max(names().length, k) }, (_, j) => j === k - 1 ? e.currentTarget.value : names()[j] ?? ""))} /></td>
+          <td class="r">{(model()?.loads ?? []).filter(l => (l.pattern ?? 0) === k).length}</td>
+          <td><Show when={k === n() && !used(k)}><button class="x" title="Remove this pattern" onClick={() => set(names().slice(0, k - 1))}>×</button></Show></td></tr>}</For></tbody></table>
+    </Show>
+    <Show when={n() < N_PAT}><p class="ibtns"><button class="btn sm addpat" onClick={() => set([...Array.from({ length: n() }, (_, j) => names()[j] ?? ""), ""])}>Add a pattern</button></p></Show>
+  </div>;
 };
 
 export const cases = () => openDialog(() => {
@@ -238,21 +267,22 @@ export const cases = () => openDialog(() => {
   return (
     <Dialog title="Load cases" wide help="cases">
       <p class="muted">{model()?.settings.auto_cases ? "Built from the model, and kept up to date as you edit. Changing a case here turns that off; adding or changing a combination does not." : "Your own load cases. Recommend builds them from the model again."}</p>
-      <div class="tscroll"><table class="tbl cases"><thead><tr><th>Name</th><th>Kind</th><th>Weight</th><th>Temperature</th><th>Displacements</th><th>Pressure</th><th>Occasional</th><th title="The cold spring pulled in">Cold spring</th><th title="A range's two cases; for a sum, whose one-way and gapped supports it is solved with">Range · supports</th><th>Made of</th><th /></tr></thead><tbody>
+      <div class="tscroll"><table class="tbl cases"><thead><tr><th>Name</th><th>Kind</th><th title="The weight, and what fills the pipe">Weight</th><th title="Load patterns of your own included in the case">Patterns</th><th>Temperature</th><th>Displacements</th><th>Pressure</th><th>Occasional</th><th title="The cold spring pulled in">Cold spring</th><th title="A range's two cases; for a sum, whose one-way and gapped supports it is solved with">Range · supports</th><th>Made of</th><th /></tr></thead><tbody>
         {/* By row, reading the case's current values (0.7.20): the cases are new objects after each
             edit, and drawn again the row lost the focus. */}
         <Index each={list()}>{(cc, n) => { const c = live(cc), i = () => n; return <tr classList={{ combo: c.recipe.kind === "combo" }}>
           <td><In value={c.name} onChange={e => reshow(e.currentTarget, put(c.id, { name: e.currentTarget.value }), () => c.name)} /></td>
           <td><select onChange={e => put(c.id, { kind: e.currentTarget.value as any })}><For each={KINDS}>{k => <option value={k[0]} selected={k[0] === c.kind}>{k[1]}</option>}</For></select></td>
           <Show when={c.recipe.kind !== "combo"} fallback={<ComboEdit c={c} before={list().slice(0, i())} put={r => put(c.id, { recipe: r })} />}>
-          <Show when={c.recipe.kind === "sum"} fallback={<><td colSpan={6} class="muted">The range between two cases</td><td>{c.recipe.kind === "range" && <span class="inline">{sel(c.recipe.a, a => putR(c, { a } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))} − {sel(c.recipe.b, b => putR(c, { b } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))}</span>}</td></>}>{_ => { const r = live(() => c.recipe as Extract<Recipe, { kind: "sum" }>); return <>
-            <td><select onChange={e => putR(c, { w: e.currentTarget.value !== "0", water: e.currentTarget.value === "2" } as any)}><option value="0" selected={!r.w}>—</option><option value="1" selected={r.w && !r.water}>W</option><option value="2" selected={r.w && r.water}>W full of water</option></select></td>
+          <Show when={c.recipe.kind === "sum"} fallback={<><td colSpan={7} class="muted">The range between two cases</td><td>{c.recipe.kind === "range" && <span class="inline">{sel(c.recipe.a, a => putR(c, { a } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))} − {sel(c.recipe.b, b => putR(c, { b } as any), list().filter(x => x.id !== c.id).map(x => [x.id, x.name]))}</span>}</td></>}>{_ => { const r = live(() => c.recipe as Extract<Recipe, { kind: "sum" }>); return <>
+            <td><select class="contents" title="The weight, with the pipe's contents, empty, or full of water (flooded, as for the hydrotest); insulation and the pipe's own weight are the same in each" onChange={e => { const v = e.currentTarget.value; putR(c, { w: v !== "none", fill: v === "none" ? "operating" : v as Fill } as any); }}><option value="none" selected={!r.w}>—</option><option value="operating" selected={r.w && (r.fill ?? "operating") === "operating"}>W</option><option value="empty" selected={r.w && r.fill === "empty"}>W empty</option><option value="water" selected={r.w && r.fill === "water"}>W full of water</option></select></td>
+            <td class="pats"><Show when={patCount(model())} fallback={<span class="muted">—</span>}><span class="inline"><For each={Array.from({ length: patCount(model()) }, (_, k) => k + 1)}>{k => <label class="chk" title={patName(model(), k)}><input type="checkbox" class={`pat${k}`} checked={(r.pats ?? []).includes(k)} onChange={e => putR(c, { pats: e.currentTarget.checked ? [...(r.pats ?? []), k].sort((a, b) => a - b) : (r.pats ?? []).filter(x => x !== k) } as any)} />F{k}</label>}</For></span></Show></td>
             <td>{sel(r.t, t => putR(c, { t } as any), n03())}</td><td>{sel(r.d, d => putR(c, { d } as any), n03())}</td><td>{sel(r.p, p => putR(c, { p } as any), [...n03(), [HYDRO_P, "Hydrotest"]])}</td>
             <td>{sel((r.wind ? 1 : 0) + (r.seis ? 2 : 0) + (r.relief ? 4 : 0) + (r.neg ? 8 : 0), o => putR(c, { wind: !!(o & 1), seis: !!(o & 2), relief: !!(o & 4), neg: !!(o & 8) } as any), [[0, "—"], [1, "Wind"], [2, "Seismic"], [3, "Wind and seismic"], [9, "Wind, reversed"], [10, "Seismic, reversed"], [11, "Both, reversed"], [4, "Relief thrust"]])}</td><td><input type="checkbox" class="cs" checked={!!r.cs} onChange={e => putR(c, { cs: e.currentTarget.checked } as any)} /></td>
             <td><select class="states" title="Solve it with the one-way and gapped supports as this case left them (a rest lifted off stays off, a closed gap holds the pipe; no friction)" onChange={e => put(c.id, { states: +e.currentTarget.value })}><option value="0" selected={!c.states}>Own supports</option><For each={list().slice(0, i()).filter(x => x.recipe.kind === "sum")}>{o => <option value={o.id} selected={o.id === c.states}>As {o.name}</option>}</For></select></td></>; }}</Show></Show>
           <td class="muted">{recipeText(c, list())}</td>
           <td><button class="x" title="Remove this case" onClick={() => set(list().filter(x => x.id !== c.id))}>×</button></td></tr>; }}</Index></tbody></table></div>
-      <p class="ibtns"><button class="btn sm" onClick={() => set([...list(), { id: 0, name: `L${list().length + 1}`, kind: "ope", recipe: { kind: "sum", w: true, water: false, t: 1, d: 1, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false } }])}>Add a case</button>
+      <p class="ibtns"><button class="btn sm" onClick={() => set([...list(), { id: 0, name: `L${list().length + 1}`, kind: "ope", recipe: { kind: "sum", w: true, fill: "operating", t: 1, d: 1, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false } }])}>Add a case</button>
         <button class="btn sm" onClick={() => { const a = list()[0], b = list()[1]; if (!a || !b) return toast("A range needs two cases."); set([...list(), { id: 0, name: `EXP${list().length + 1}`, kind: "exp", recipe: { kind: "range", a: a.id, b: b.id } }]); }}>Add a range</button>
         <button class="btn sm" title="The results of other cases, each times its factor, put together by a rule" onClick={() => {
           const l = list(); if (!l.length) return toast("A combination needs a case to combine.");
@@ -260,6 +290,7 @@ export const cases = () => openDialog(() => {
           set([...l, { id: 0, name: `COMB${l.filter(x => x.recipe.kind === "combo").length + 1}`, kind: occ ? "occ" : "sus", recipe: { kind: "combo", rule: occ ? "scalar" : "algebraic", parts: [{ case: sus.id, factor: 1 }, ...(occ ? [{ case: occ.id, factor: 1 }] : [])] } }]);
         }}>Add a combination</button>
         <button class="btn sm pri" onClick={C.recommendCases}>Recommend</button></p>
+      <PatternsEdit />
     </Dialog>
   );
 });

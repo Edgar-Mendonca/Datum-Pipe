@@ -26,7 +26,7 @@ use crate::elements::{Elem, Line, Props, Section};
 use crate::geom::{Geom, Seg, Shape};
 use crate::library::interp;
 use crate::mat::*;
-use crate::model::{CaseKind, ComboRule, Comp, JointKind, LoadCase, Model, Recipe, RigidKind, SupKind, HYDRO_P, N_OPE, RIGID};
+use crate::model::{CaseKind, ComboRule, Comp, Contents, JointKind, LoadCase, Model, Recipe, RigidKind, SupKind, HYDRO_P, N_OPE, N_PAT, RIGID};
 use crate::sparse::{Stats, System};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -363,7 +363,7 @@ pub fn analyze(m: &Model) -> Result<Results, String> {
         solve_model(&mm).map_err(|e| format!("Sizing the spring hangers: {e}"))
     };
     // 1. The hot loads: the operating weight with each hanger held rigidly (contents, no heat).
-    let r1 = run(&|_| SupKind::Restraint { dir: [0.0, 1.0, 0.0] }, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 0, wind: false, seis: false, relief: false, neg: false, cs: false })?;
+    let r1 = run(&|_| SupKind::Restraint { dir: [0.0, 1.0, 0.0] }, Recipe::Sum { w: true, fill: Contents::Operating, pats: vec![], t: 0, d: 0, p: 0, wind: false, seis: false, relief: false, neg: false, cs: false })?;
     let hot: HashMap<u32, f64> = hangers.iter().map(|&id| (id, r1.cases[0].reactions.iter().find(|x| x.support == id).map_or(0.0, |x| x.f[1]))).collect();
     // 2. The travels: each operating case used, with each hanger carrying its hot load as a constant
     // force, from the installed state (W + P1 with the cold spring pulled in, when there is one; the
@@ -373,9 +373,9 @@ pub fn analyze(m: &Model) -> Result<Results, String> {
     let constant = |id: u32| SupKind::Constant { load: hot[&id].max(0.0) };
     let mut ops = vec![];
     for &k in &used {
-        ops.push((k, run(&constant, Recipe::Sum { w: true, water: false, t: k, d: k, p: k, wind: false, seis: false, relief: false, neg: false, cs })?));
+        ops.push((k, run(&constant, Recipe::Sum { w: true, fill: Contents::Operating, pats: vec![], t: k, d: k, p: k, wind: false, seis: false, relief: false, neg: false, cs })?));
     }
-    let base = if cs { Some(run(&constant, Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: true })?) } else { None };
+    let base = if cs { Some(run(&constant, Recipe::Sum { w: true, fill: Contents::Operating, pats: vec![], t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: true })?) } else { None };
     let r2 = &ops[0].1;
     // 3. The springs.
     let mut warnings = vec![];
@@ -423,9 +423,10 @@ pub fn analyze(m: &Model) -> Result<Results, String> {
 struct Part {
     el: Elem,
     sec: (Section, Section),
-    /// Weight per length with the contents and with water (N/m, down).
+    /// Weight per length with the contents (N/m, down), and as filled each way (0.8.3), in the
+    /// order of `fill_ix`: with the contents, full of water, empty.
     w: f64,
-    w_water: f64,
+    w_fill: [f64; 3],
     /// Thermal strain in cases 1–9.
     strain: [f64; N_OPE],
     /// Pressure elongation's strain at pressures 1–9 (0 when not chosen).
@@ -491,11 +492,35 @@ pub fn weight(m: &Model, pipe: u32, rho_steel: f64, water: bool) -> f64 {
 
 /// The same with gravity g: with g = 1 it is the mass per length (kg/m).
 pub fn weight_g(m: &Model, pipe: u32, rho_steel: f64, water: bool, g: f64) -> f64 {
+    weight_fill(m, pipe, rho_steel, if water { Contents::Water } else { Contents::Operating }, g)
+}
+
+/// The density of what fills a pipe whose contents are `rho` (0.8.3).
+pub fn fill_rho(fill: Contents, rho: f64) -> f64 {
+    match fill {
+        Contents::Operating => rho,
+        Contents::Water => WATER,
+        Contents::Empty => 0.0,
+    }
+}
+
+/// The index of a filling in `Part::w_fill` and the weight loads.
+fn fill_ix(fill: Contents) -> usize {
+    match fill {
+        Contents::Operating => 0,
+        Contents::Water => 1,
+        Contents::Empty => 2,
+    }
+}
+const FILLS: [Contents; 3] = [Contents::Operating, Contents::Water, Contents::Empty];
+
+/// The weight per length filled as said, at gravity g (0.8.3).
+pub fn weight_fill(m: &Model, pipe: u32, rho_steel: f64, fill: Contents, g: f64) -> f64 {
     let Some(p) = m.pipe(pipe) else { return 0.0 };
     let pi4 = std::f64::consts::PI / 4.0;
     let id = p.od - 2.0 * p.wall;
     let metal = pi4 * (p.od * p.od - id * id) * rho_steel;
-    let fluid = pi4 * id * id * if water { WATER } else { p.fluid_rho };
+    let fluid = pi4 * id * id * fill_rho(fill, p.fluid_rho);
     let d1 = p.od + 2.0 * p.ins_t;
     let d2 = d1 + 2.0 * p.clad_t;
     let ins = pi4 * (d1 * d1 - p.od * p.od) * p.ins_rho + pi4 * (d2 * d2 - d1 * d1) * p.clad_rho;
@@ -1361,10 +1386,10 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let elem = m.elements.iter().find(|e| e.id == s.element);
         let jacketed = elem.is_some_and(|e| e.jacket != 0);
         let core_od = if s.jacket { elem.and_then(|e| m.pipe(e.pipe)).map_or(0.0, |p| p.od) } else { 0.0 };
-        let jacket_off = |water: bool, g: f64| -> f64 {
+        let jacket_off = |fill: Contents, g: f64| -> f64 {
             let pi4 = std::f64::consts::PI / 4.0;
             if s.jacket {
-                pi4 * core_od * core_od * if water { WATER } else { pipe.fluid_rho } * g
+                pi4 * core_od * core_od * fill_rho(fill, pipe.fluid_rho) * g
             } else if jacketed {
                 let d1 = pipe.od + 2.0 * pipe.ins_t;
                 let d2 = d1 + 2.0 * pipe.clad_t;
@@ -1374,23 +1399,22 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
         };
         let len = el.line.length().max(1e-9);
-        let wt = |g: f64| -> (f64, f64) {
-            let wg = |pipe: u32, rho: f64, water: bool| weight_g(m, pipe, rho, water, g);
-            let (mut w, mut ww) = (wg(s.pipe, mat.rho, false), wg(s.pipe, mat.rho, true));
+        // The weight per length filled one way (0.8.3: with the contents, full of water or empty).
+        let wt = |g: f64, fill: Contents| -> f64 {
+            let wg = |pipe: u32, rho: f64, fill: Contents| weight_fill(m, pipe, rho, fill, g);
+            let mut w = wg(s.pipe, mat.rho, fill);
             let lumped = s.rigid.map(|r| r.1).or(s.bellows.map(|b| b.mass));
             if let Some(mass) = lumped {
-                let add = mass * g / len - (wg(s.pipe, mat.rho, false) - wg(s.pipe, 0.0, false));
-                w += add;
-                ww += add;
+                // A rigid part's or a joint's own weight in place of the pipe's metal.
+                w += mass * g / len - (wg(s.pipe, mat.rho, Contents::Operating) - wg(s.pipe, 0.0, Contents::Operating));
             }
             if let Some(to) = reducer_to {
-                w = (w + wg(to, mat.rho, false)) / 2.0;
-                ww = (ww + wg(to, mat.rho, true)) / 2.0;
+                w = (w + wg(to, mat.rho, fill)) / 2.0;
             }
-            (w - jacket_off(false, g), ww - jacket_off(true, g))
+            w - jacket_off(fill, g)
         };
-        let (mut w, mut ww) = wt(m.settings.g);
-        let mass_len = wt(1.0).0 + s.extra / 9.806_65;
+        let mut w_fill = FILLS.map(|f| wt(m.settings.g, f));
+        let mass_len = wt(1.0, Contents::Operating) + s.extra / 9.806_65;
         // Flanged joints carry their own SIF (weld neck 1.0, slip-on 1.2).
         if let Some((RigidKind::Slipon, _)) = s.rigid {
             sif = [Sif { ii: 1.2, io: 1.2, k: 1.0, h: 0.0 }; 2];
@@ -1407,8 +1431,10 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         if reducer_to.is_some() || matches!(s.rigid, Some((RigidKind::Slipon, _))) || (rigid && own.is_some()) {
             sif = sif.map(|x| over_sif(own, x));
         }
-        w += s.extra;
-        ww += s.extra;
+        for x in &mut w_fill {
+            *x += s.extra;
+        }
+        let w = w_fill[0];
         let strain3: [f64; N_OPE] = std::array::from_fn(|i| strain(&mat.alpha, cond.t[i], amb));
         // Pressure elongation of straight pipe (not bends, rigid parts or reducers), when chosen. It
         // follows a case's pressure, not its temperature (0.7.25: it was added to the thermal strain,
@@ -1423,7 +1449,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             let run: f64 = g.segs.iter().filter(|x| x.element == e.id && matches!(x.shape, Shape::Straight)).map(|x| norm(sub(g.points[x.b].p, g.points[x.a].p))).sum();
             -e.cold / run.max(1e-9)
         });
-        parts.push(Part { el, sec: (secf(0.0), secf(1.0)), w, w_water: ww, strain: strain3, pstrain, cs, e_cold, mat: mat.id, corrosion: [pipe.corrosion, m.pipe(s.pipe_b).map_or(pipe.corrosion, |q| q.corrosion)], p: std::array::from_fn(|i| if i < N_OPE { cond.p[i] } else { cond.hydro }), t: cond.t, sif, plane, ze: [None; 2], over, joint, mass_len, core_od });
+        parts.push(Part { el, sec: (secf(0.0), secf(1.0)), w, w_fill, strain: strain3, pstrain, cs, e_cold, mat: mat.id, corrosion: [pipe.corrosion, m.pipe(s.pipe_b).map_or(pipe.corrosion, |q| q.corrosion)], p: std::array::from_fn(|i| if i < N_OPE { cond.p[i] } else { cond.hydro }), t: cond.t, sif, plane, ze: [None; 2], over, joint, mass_len, core_od });
     }
     // Tees: their SIF at every segment end on the tee's point.
     for t in &g.tees {
@@ -1558,8 +1584,8 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     // ---------------------------------------------------------------- basic loads
     // Weight (with the contents, or with water), the thermal loads of each case, and the spring
     // loads of the imposed displacements of each case.
-    let mut w_rhs = [vec![0.0; n], vec![0.0; n]];
-    let mut rb_w: [Vec<[f64; 6]>; 2] = [vec![[0.0; 6]; parts.len()], vec![[0.0; 6]; parts.len()]];
+    let mut w_rhs = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+    let mut rb_w: [Vec<[f64; 6]>; 3] = [vec![[0.0; 6]; parts.len()], vec![[0.0; 6]; parts.len()], vec![[0.0; 6]; parts.len()]];
     let props_of = |i: usize| (g.segs[i].pipe, g.segs[i].pipe_b, parts[i].sif[0].k, g.segs[i].rigid.is_some());
     let over_of = |i: usize| parts[i].over;
     for (i, s) in g.segs.iter().enumerate() {
@@ -1567,7 +1593,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         let secf = |x: f64| sec_at(m, pa, pb, x);
         let mat = m.material(s.material).unwrap();
         let pr = Props { sec: &secf, e: parts[i].e_cold, g: parts[i].e_cold / (2.0 * (1.0 + mat.nu)), k: if matches!(s.shape, Shape::Arc { .. }) { k } else { 1.0 }, rigid, over: over_of(i), joint: parts[i].joint };
-        for (wi, w) in [parts[i].w, parts[i].w_water].into_iter().enumerate() {
+        for (wi, w) in parts[i].w_fill.into_iter().enumerate() {
             let (la, lb, rb) = parts[i].el.loads([0.0, -w, 0.0], 0.0, &pr);
             for d in 0..6 {
                 w_rhs[wi][6 * s.a + d] += la[d];
@@ -1628,15 +1654,25 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             rb_occ[o][i] = rb;
         }
     }
-    let mut point_loads = vec![0.0; n];
+    // The point loads of each load pattern (0.8.3): 0 acts with the weight, 1–9 where a case
+    // includes them.
+    let mut point_loads = vec![vec![0.0; n]; N_PAT as usize + 1];
     for l in &m.loads {
-        if let Some(&pt) = g.node_point.get(&l.node) {
+        if let (Some(&pt), Some(pl)) = (g.node_point.get(&l.node), point_loads.get_mut(l.pattern as usize)) {
             for d in 0..3 {
-                point_loads[6 * pt + d] += l.f[d];
-                point_loads[6 * pt + 3 + d] += l.m[d];
+                pl[6 * pt + d] += l.f[d];
+                pl[6 * pt + 3 + d] += l.m[d];
             }
         }
     }
+    for k in 1..=N_PAT {
+        let included = m.cases.iter().any(|c| matches!(&c.recipe, Recipe::Sum { pats, .. } if pats.contains(&k)));
+        if !included && m.loads.iter().any(|l| l.pattern == k) {
+            warnings.push(format!("The point loads of load pattern {} are in no load case: include the pattern in a case in Load Cases to apply them.", m.pattern_name(k)));
+        }
+    }
+    // The patterns a case includes: 0 with the weight, and its own.
+    let pats_of = |w: bool, pats: &[u8]| -> Vec<usize> { w.then_some(0).into_iter().chain(pats.iter().map(|&k| k as usize).filter(|&k| (1..=N_PAT as usize).contains(&k))).collect() };
     // Untied expansion joints and slip joints: the pressure on the effective area pushes the two ends
     // apart (pressure cases 1–9 and the hydrotest). Tie rods, hinges and gimbals carry it themselves.
     let mut thrust_rhs = vec![vec![0.0; n]; N_OPE + 1];
@@ -1770,7 +1806,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     let sums: Vec<&LoadCase> = m.cases.iter().filter(|c| matches!(c.recipe, Recipe::Sum { .. })).collect();
     let mut rhs = vec![];
     for c in &sums {
-        let Recipe::Sum { w, water, t, d, p, wind, seis, relief, neg, cs } = c.recipe else { unreachable!() };
+        let Recipe::Sum { w, fill, ref pats, t, d, p, wind, seis, relief, neg, cs } = c.recipe else { unreachable!() };
         let sg = if neg { -1.0 } else { 1.0 };
         let mut f = vec![0.0; n];
         if (1..=HYDRO_P).contains(&p) {
@@ -1785,7 +1821,12 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         }
         if w {
             for i in 0..n {
-                f[i] += w_rhs[water as usize][i] + point_loads[i] + const_loads[i];
+                f[i] += w_rhs[fill_ix(fill)][i] + const_loads[i];
+            }
+        }
+        for k in pats_of(w, pats) {
+            for i in 0..n {
+                f[i] += point_loads[k][i];
             }
         }
         for (o, on) in [wind, seis].into_iter().enumerate() {
@@ -2136,12 +2177,12 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     let mut results: Vec<CaseResult> = vec![];
     for c in &m.cases {
         let r = match c.recipe {
-            Recipe::Sum { w, water, t, wind, seis, relief, p: pcase, neg, cs, .. } => {
+            Recipe::Sum { w, fill, ref pats, t, wind, seis, relief, p: pcase, neg, cs, .. } => {
                 let sg = if neg { -1.0 } else { 1.0 };
                 let k = sums.iter().position(|x| x.id == c.id).unwrap();
                 // The distributed load on each segment in this case, and its fixed-end part.
                 let q_of = |i: usize| -> (V, V, [f64; 6]) {
-                    let (mut q, mut rb) = if w { ([0.0, -(if water { parts[i].w_water } else { parts[i].w }), 0.0], rb_w[water as usize][i]) } else { ([0.0; 3], [0.0; 6]) };
+                    let (mut q, mut rb) = if w { ([0.0, -parts[i].w_fill[fill_ix(fill)], 0.0], rb_w[fill_ix(fill)][i]) } else { ([0.0; 3], [0.0; 6]) };
                     let mut dq = [0.0; 3];
                     for (o, on) in [wind, seis].into_iter().enumerate() {
                         if on {
@@ -2258,13 +2299,13 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                         applied[3 + d] += mq[d];
                     }
                 }
-                if w {
+                for pl in pats_of(w, pats).into_iter().map(|k| &point_loads[k]) {
                     for pt in 0..np {
-                        let f3 = [point_loads[6 * pt], point_loads[6 * pt + 1], point_loads[6 * pt + 2]];
+                        let f3 = [pl[6 * pt], pl[6 * pt + 1], pl[6 * pt + 2]];
                         let mo = cross(g.points[pt].p, f3);
                         for d in 0..3 {
                             applied[d] += f3[d];
-                            applied[3 + d] += point_loads[6 * pt + 3 + d] + mo[d];
+                            applied[3 + d] += pl[6 * pt + 3 + d] + mo[d];
                         }
                     }
                 }
@@ -2884,7 +2925,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     }
     // The size of the model's loads, so a case with almost no reactions (a free thermal growth) is
     // judged against the loads of the model and not against its own rounding noise.
-    let wscale = parts.iter().map(|p| p.w.abs() * p.el.line.length()).sum::<f64>() + point_loads.iter().chain(&relief_loads).chain(thrust_rhs.iter().flatten()).map(|v| v.abs()).sum::<f64>();
+    let wscale = parts.iter().map(|p| p.w.abs() * p.el.line.length()).sum::<f64>() + point_loads.iter().flatten().chain(&relief_loads).chain(thrust_rhs.iter().flatten()).map(|v| v.abs()).sum::<f64>();
     for res in &mut results {
         // Nozzle loads: what the pipe puts on the nozzle (the support reaction reversed).
         let mut at: Vec<crate::equip::NozzleAt> = vec![];

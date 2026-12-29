@@ -14,7 +14,7 @@ import { TitleBlock, version, setVersion } from "./print";
 import { fmt, unit, toU } from "./units";
 import { compName } from "./table";
 import { supName } from "./panels";
-import { recipeText } from "./props";
+import { recipeText, patName } from "./props";
 
 export type Block = () => JSX.Element;
 /** A section's title (numbered when it prints) and its blocks. */
@@ -106,7 +106,7 @@ export const ReportBody = (p: { m: Model }): Block[] => {
       <table class="tbl"><thead><tr><th>Node</th><th>Kind</th><th>Tag</th></tr></thead><tbody>
         <For each={m.supports} fallback={<tr><td colSpan={3}>No supports.</td></tr>}>{s => <tr><td>{s.node}</td><td>{supName(s.kind)}{s.k ? ` (${fmt("tstiff", s.k)})` : ""}</td><td>{s.tag}</td></tr>}</For>
         <For each={m.nozzles}>{z => <tr><td>{z.node}</td><td>Nozzle point</td><td>{z.name}</td></tr>}</For>
-        <For each={m.loads}>{l => <tr><td>{l.node}</td><td>Force {l.f.map(x => v("force", x)).join(", ")} {unit("force")}; moment {l.m.map(x => v("moment", x)).join(", ")} {unit("moment")}</td><td /></tr>}</For></tbody></table></div>,
+        <For each={m.loads}>{l => <tr><td>{l.node}</td><td>Force {l.f.map(x => v("force", x)).join(", ")} {unit("force")}; moment {l.m.map(x => v("moment", x)).join(", ")} {unit("moment")}{l.pattern ? `; load pattern ${patName(m, l.pattern)}` : ""}</td><td /></tr>}</For></tbody></table></div>,
     ...((m.soils ?? []).length ? [() => <div><h4>Soils (buried pipe)</h4>
       <table class="tbl"><thead><tr><th>Soil</th><th class="r">Depth ({unit("coord")})</th><th class="r">γ ({unit("uweight")})</th><th class="r">φ (°)</th><th class="r">c ({unit("wpress")})</th><th class="r">f</th><th class="r">α</th><th>Elements</th></tr></thead><tbody>
         <For each={m.soils}>{s => <tr><td>{s.name}</td><td class="r">{v("coord", s.depth)}</td><td class="r">{v("uweight", s.gamma)}</td><td class="r">{s.phi}</td><td class="r">{v("wpress", s.c)}</td><td class="r">{s.f}</td><td class="r">{s.alpha}</td><td>{m.elements.filter(e => e.soil === s.id).map(e => `${e.from}–${e.to}`).join(", ")}</td></tr>}</For></tbody></table>

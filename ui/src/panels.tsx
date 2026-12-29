@@ -263,7 +263,8 @@ const LoadPanel = (p: { l: Load }) => {
   const l = () => p.l;
   const put = (x: Partial<Load>) => act({ Set: { item: { Load: { ...l(), ...x } } } });
   return <>
-    <p class="iwhat"><b>Force and moment</b> at node {l().node}: sustained, acting with the weight in every case.</p>
+    <p class="iwhat"><b>Force and moment</b> at node {l().node}: {(l().pattern ?? 0) === 0 ? "sustained, acting with the weight in every case." : `in load pattern ${P.patName(model(), l().pattern!)}: acting only in the load cases that include it (Load Cases).`}</p>
+    <div class="iprow"><label>Load pattern</label><P.PatSel m={model()} v={l().pattern ?? 0} set={pattern => put({ pattern })} /></div>
     <V3In l="Force FX, FY, FZ" q="force" v={l().f} set={f => put({ f })} />
     <V3In l="Moment MX, MY, MZ" q="moment" v={l().m} set={mm => put({ m: mm })} />
     <p class="ibtns"><button class="btn sm" onClick={() => setSel({ kind: "node", id: l().node })}>Node {l().node}</button><button class="btn sm" onClick={C.del}>Delete</button></p>

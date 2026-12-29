@@ -15,6 +15,8 @@ pub const N_OPE: usize = 9;
 /// The pressure index of the hydrotest in a load case's recipe (4 before 0.7.10, now after the
 /// operating cases).
 pub const HYDRO_P: u8 = 10;
+/// The most load patterns of your own (0.8.3): F1 to F9. Pattern 0 is the weight's.
+pub const N_PAT: u8 = 9;
 /// The first operating cases' values, the rest `fill` (cases unused): `nine(&[t1, t2], ambient)`.
 pub fn nine<T: Copy>(first: &[T], fill: T) -> [T; N_OPE] {
     std::array::from_fn(|i| first.get(i).copied().unwrap_or(fill))
@@ -508,7 +510,9 @@ impl Default for Nozzle {
     }
 }
 
-/// An extra force and moment at a node, sustained (it acts in every case with weight).
+/// An extra force and moment at a node. In pattern 0 it is sustained: it acts in every case with
+/// the weight. In a pattern of your own, 1 to 9 (0.8.3), it acts only in the load cases that
+/// include that pattern.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Load {
@@ -516,11 +520,49 @@ pub struct Load {
     pub node: u32,
     pub f: [f64; 3],
     pub m: [f64; 3],
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub pattern: u8,
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
 }
 
 impl Default for Load {
     fn default() -> Self {
-        Load { id: 0, node: 10, f: [0.0, -1000.0, 0.0], m: [0.0; 3] }
+        Load { id: 0, node: 10, f: [0.0, -1000.0, 0.0], m: [0.0; 3], pattern: 0 }
+    }
+}
+
+/// What fills the pipe in a load case with weight (0.8.3): its contents as entered with the pipe
+/// (operating), nothing (empty), or water at 1000 kg/m³ (flooded, as for the hydrotest). Read from
+/// a file it also takes the older `water` true or false (true: full of water).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Contents {
+    #[default]
+    Operating,
+    Empty,
+    Water,
+}
+
+impl<'de> Deserialize<'de> for Contents {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Old(bool),
+            New(String),
+        }
+        match Raw::deserialize(d)? {
+            Raw::Old(w) => Ok(if w { Contents::Water } else { Contents::Operating }),
+            Raw::New(s) => match s.as_str() {
+                "operating" => Ok(Contents::Operating),
+                "empty" => Ok(Contents::Empty),
+                "water" => Ok(Contents::Water),
+                _ => Err(serde::de::Error::custom(format!("unknown contents \"{s}\""))),
+            },
+        }
     }
 }
 
@@ -546,13 +588,18 @@ pub enum CaseKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Recipe {
-    /// W weight (pipe, contents, insulation, extra loads, constant supports); `water` fills with
-    /// water instead of the contents; `t` thermal case 1–9 (0 none); `d` imposed displacements of
-    /// case 1–9; `p` pressure of case 1–9, or HYDRO_P (10) for the hydrotest pressure; `wind` and `seis` the
-    /// occasional wind and static seismic loads of the settings; `relief` the relief valves' thrust.
+    /// W weight (pipe, contents, insulation, the point loads of pattern 0, constant supports);
+    /// `fill` what fills the pipe (0.8.3; before, `water` true filled it with water); `pats` the
+    /// load patterns of your own it includes (1–9, with or without the weight); `t` thermal case
+    /// 1–9 (0 none); `d` imposed displacements of case 1–9; `p` pressure of case 1–9, or HYDRO_P
+    /// (10) for the hydrotest pressure; `wind` and `seis` the occasional wind and static seismic
+    /// loads of the settings; `relief` the relief valves' thrust.
     Sum {
         w: bool,
-        water: bool,
+        #[serde(default, alias = "water")]
+        fill: Contents,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pats: Vec<u8>,
         t: u8,
         d: u8,
         p: u8,
@@ -638,7 +685,7 @@ fn is_zero_u32(v: &u32) -> bool {
 
 impl Default for LoadCase {
     fn default() -> Self {
-        LoadCase { id: 0, name: "SUS".into(), kind: CaseKind::Sus, recipe: Recipe::Sum { w: true, water: false, t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false }, states: 0 }
+        LoadCase { id: 0, name: "SUS".into(), kind: CaseKind::Sus, recipe: Recipe::Sum { w: true, fill: Contents::Operating, pats: vec![], t: 0, d: 0, p: 1, wind: false, seis: false, relief: false, neg: false, cs: false }, states: 0 }
     }
 }
 
@@ -818,6 +865,9 @@ pub struct Model {
     /// Jackets for jacketed pipe (0.7.13).
     pub jackets: Vec<Jacket>,
     pub loads: Vec<Load>,
+    /// The names of the load patterns of your own (0.8.3): F1 is the first, up to F9.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<String>,
     pub cases: Vec<LoadCase>,
     /// The report builder's choices (0.7.23).
     pub report: ReportSetup,
@@ -850,6 +900,7 @@ impl Default for Model {
             fluids: vec![],
             jackets: vec![],
             loads: vec![],
+            patterns: vec![],
             cases: vec![],
             report: ReportSetup::default(),
             next: 4,
@@ -858,6 +909,17 @@ impl Default for Model {
 }
 
 impl Model {
+    /// A load pattern's name as shown (0.8.3): "F1", or "F1 Anchor load" with its name; 0 is "W".
+    pub fn pattern_name(&self, k: u8) -> String {
+        if k == 0 {
+            return "W".into();
+        }
+        match self.patterns.get(k as usize - 1).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            Some(n) => format!("F{k} {n}"),
+            None => format!("F{k}"),
+        }
+    }
+
     pub fn new() -> Model {
         let mut m = Model::default();
         crate::cases::rebuild(&mut m);
@@ -1189,10 +1251,17 @@ impl Model {
             if !nodes.contains(&l.node) || l.f.iter().chain(l.m.iter()).any(|v| !fin(*v)) {
                 return Err(format!("A load is on node {}, which is not in the model.", l.node));
             }
+            if l.pattern > N_PAT {
+                return Err(format!("The load at node {}: load patterns are numbered 0 (with the weight) to {N_PAT}.", l.node));
+            }
+        }
+        if self.patterns.len() > N_PAT as usize {
+            return Err(format!("There are at most {N_PAT} load patterns of your own."));
         }
         let cases: HashSet<u32> = self.cases.iter().map(|c| c.id).collect();
         for c in &self.cases {
             match &c.recipe {
+                Recipe::Sum { pats, .. } if pats.iter().any(|&k| k == 0 || k > N_PAT) || (1..=N_PAT).any(|k| pats.iter().filter(|&&x| x == k).count() > 1) => return Err(format!("Load case {}: it includes load patterns F1 to F{N_PAT}, each once.", c.name)),
                 Recipe::Sum { t, d, p, .. } if *t as usize > N_OPE || *d as usize > N_OPE || (*p as usize > N_OPE && *p != HYDRO_P) => return Err(format!("Load case {}: operating cases are numbered 1 to {N_OPE}.", c.name)),
                 Recipe::Range { a, b } if !cases.contains(a) || !cases.contains(b) || a == b || *a == c.id || *b == c.id => return Err(format!("Load case {}: a range needs two other load cases.", c.name)),
                 Recipe::Combo { parts, .. } if parts.is_empty() || parts.iter().any(|p| !cases.contains(&p.case) || p.case == c.id || !fin(p.factor)) => return Err(format!("Load case {}: a combination needs one or more other load cases, each with a factor.", c.name)),
@@ -1321,7 +1390,7 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
     }
     let mut v = migrate(v)?;
     let mut warn = vec![];
-    let lists = ["nodes", "elements", "pipes", "materials", "conds", "supports", "nozzles", "loads", "cases", "equipment", "flanges", "reliefs", "vessels", "soils", "thermowells", "fluids", "jackets"];
+    let lists = ["nodes", "elements", "pipes", "materials", "conds", "supports", "nozzles", "loads", "patterns", "cases", "equipment", "flanges", "reliefs", "vessels", "soils", "thermowells", "fluids", "jackets"];
     let mut keep: Vec<(String, Vec<Value>)> = vec![];
     if let Some(o) = v.as_object_mut() {
         for k in lists {
@@ -1398,6 +1467,7 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
             "supports" => m.supports = read(a, "supports", &mut warn),
             "nozzles" => m.nozzles = read(a, "nozzles", &mut warn),
             "loads" => m.loads = read(a, "loads", &mut warn),
+            "patterns" => m.patterns = read(a, "load pattern names", &mut warn),
             "cases" => m.cases = read(a, "load cases", &mut warn),
             "equipment" => m.equipment = read(a, "equipment", &mut warn),
             "flanges" => m.flanges = read(a, "flange checks", &mut warn),
@@ -1875,6 +1945,16 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         warn,
     );
     drop_said(&mut m.loads, |l| nodes.contains(&l.node) && l.f.iter().chain(l.m.iter()).all(|v| fin(*v)), |l| format!("The load at node {} was left out: {}.", l.node, if nodes.contains(&l.node) { "its force or moment is damaged".to_string() } else { not_in(l.node) }), warn);
+    for l in &mut m.loads {
+        if l.pattern > N_PAT {
+            warn.push(format!("The load at node {} was in load pattern {}, which is not made (patterns are 0 to {N_PAT}); it was put with the weight (pattern 0).", l.node, l.pattern));
+            l.pattern = 0;
+        }
+    }
+    if m.patterns.len() > N_PAT as usize {
+        warn.push(format!("The load patterns past F{N_PAT} were left out."));
+        m.patterns.truncate(N_PAT as usize);
+    }
     for s in &mut m.supports {
         let unit = |d: &mut [f64; 3]| {
             if !(d.iter().all(|v| fin(*v)) && d.iter().map(|v| v * v).sum::<f64>() > 1e-12) {

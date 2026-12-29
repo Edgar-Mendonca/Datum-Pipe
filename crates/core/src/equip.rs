@@ -86,9 +86,11 @@ impl Default for Equipment {
     }
 }
 
-/// One line of an equipment check: what, the value and its allowable (in `unit`), and the ratio.
+/// One line of an equipment check: what, the value and its allowable (in `unit`), and the ratio;
+/// `nozzle` is the nozzle point it is about (0: all the machine's nozzles together).
 #[derive(Clone, Debug, Serialize)]
 pub struct Row {
+    pub nozzle: u32,
     pub what: String,
     pub unit: &'static str,
     pub value: f64,
@@ -106,12 +108,52 @@ pub struct EquipCheck {
     pub pass: Option<bool>,
     /// What stopped the check being made in full.
     pub missing: Vec<String>,
+    /// 0.8.6: the machine's axes the loads are given in (x along the shaft, y up, z = x × y).
+    pub axes: [V; 3],
+    /// Where the allowables come from (the user's inputs, and which).
+    pub source: String,
+    /// Each of its nozzles in the model: where it is and the signed loads the pipe puts on it, in
+    /// the machine's axes, with the highest ratio of its own rows.
+    pub nozzles: Vec<EquipNozzle>,
+    /// Turbines and compressors: every nozzle's loads resolved at the reference nozzle.
+    pub combined: Option<EquipCombined>,
+    /// The highest ratio of every row (0 when nothing was checked).
+    pub ratio: f64,
+}
+
+/// A machine's nozzle in one case (0.8.6): FX FY FZ MX MY MZ in the machine's axes, signed, what
+/// the pipe puts on the nozzle.
+#[derive(Clone, Debug, Serialize)]
+pub struct EquipNozzle {
+    pub id: u32,
+    pub name: String,
+    pub node: u32,
+    pub at: V,
+    /// The nozzle's own axis (from the equipment into the pipe).
+    pub axis: V,
+    pub size: f64,
+    pub f: [f64; 6],
+    pub ratio: f64,
+}
+
+/// All the nozzles' loads resolved at the reference nozzle (0.8.6), in the machine's axes.
+#[derive(Clone, Debug, Serialize)]
+pub struct EquipCombined {
+    pub reference: u32,
+    pub name: String,
+    pub at: V,
+    pub f: [f64; 6],
+    pub ratio: f64,
 }
 
 /// What the piping puts on a nozzle (global force and moment) and where it is.
+#[derive(Clone, Debug, Default)]
 pub struct NozzleAt {
     pub id: u32,
     pub name: String,
+    /// The nozzle's node and its own axis (0.8.6, for the report).
+    pub node: u32,
+    pub axis: V,
     pub at: V,
     /// Nominal size (inches).
     pub size: f64,
@@ -127,9 +169,9 @@ pub fn axes(shaft: [f64; 3]) -> (V, V, V) {
     (x, y, cross(x, y))
 }
 
-fn row(what: String, unit: &'static str, value: f64, allow: f64) -> Row {
+fn row(nozzle: u32, what: String, unit: &'static str, value: f64, allow: f64) -> Row {
     let ratio = if allow > 0.0 { value / allow } else { 0.0 };
-    Row { what, unit, value, allow, ratio }
+    Row { nozzle, what, unit, value, allow, ratio }
 }
 
 /// Check one machine for one load case.
@@ -143,13 +185,21 @@ pub fn check(e: &Equipment, loads: &[NozzleAt]) -> EquipCheck {
     let (x, y, z) = axes(e.shaft);
     let comps = |v: V| [dot(v, x), dot(v, y), dot(v, z)];
     let k = if e.factor > 0.0 { e.factor } else { 1.0 };
+    let mut combined = None;
+    let source = match e.kind {
+        EquipKind::Turbine | EquipKind::Compressor => {
+            let c = &e.coef;
+            format!("Your inputs, filled with typical values of the published criteria (lb, ft·lb, inches): each nozzle {}F + {}M ≤ {}·De; all nozzles {}Fc + {}Mc ≤ {}·Dc, components ≤ ({})·Dc; multiplier {k}. Check them against your standard's edition.", c.single[0], c.single[1], c.single[2], c.combined[0], c.combined[1], c.combined[2], c.comp.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))
+        }
+        EquipKind::Pump => format!("Your inputs: each nozzle's allowable loads from the pump standard's table, times the multiplier {k}. Check them against your standard's edition."),
+    };
     match e.kind {
         EquipKind::Turbine | EquipKind::Compressor => {
             let c = &e.coef;
             for n in &mine {
                 let (f, mm) = (norm(n.f) / LBF, norm(n.m) / FT_LBF);
                 let de = if n.size <= c.de_cap { n.size } else { (c.de_over[0] + n.size) / c.de_over[1] };
-                rows.push(row(format!("{}: {}F + {}M ≤ {}·De (De {:.2} in)", n.name, c.single[0], c.single[1], c.single[2], de), "lb, ft·lb", c.single[0] * f + c.single[1] * mm, c.single[2] * de * k));
+                rows.push(row(n.id, format!("{}: {}F + {}M ≤ {}·De (De {:.2} in)", n.name, c.single[0], c.single[1], c.single[2], de), "lb, ft·lb", c.single[0] * f + c.single[1] * mm, c.single[2] * de * k));
             }
             if mine.len() > 1 || !mine.is_empty() {
                 let refn = mine.iter().find(|n| n.id == e.reference).or_else(|| mine.iter().max_by(|a, b| a.size.total_cmp(&b.size))).copied();
@@ -162,11 +212,12 @@ pub fn check(e: &Equipment, loads: &[NozzleAt]) -> EquipCheck {
                     let dc0 = mine.iter().map(|n| n.size * n.size).sum::<f64>().sqrt();
                     let dc = if dc0 <= c.dc_cap { dc0 } else { (c.dc_over[0] + dc0) / c.dc_over[1] };
                     let (f, mm) = (norm(fc) / LBF, norm(mc) / FT_LBF);
-                    rows.push(row(format!("All nozzles at {}: {}Fc + {}Mc ≤ {}·Dc (Dc {:.2} in)", r.name, c.combined[0], c.combined[1], c.combined[2], dc), "lb, ft·lb", c.combined[0] * f + c.combined[1] * mm, c.combined[2] * dc * k));
+                    rows.push(row(0, format!("All nozzles at {}: {}Fc + {}Mc ≤ {}·Dc (Dc {:.2} in)", r.name, c.combined[0], c.combined[1], c.combined[2], dc), "lb, ft·lb", c.combined[0] * f + c.combined[1] * mm, c.combined[2] * dc * k));
                     let (cf, cm) = (comps(fc), comps(mc));
+                    combined = Some(EquipCombined { reference: r.id, name: r.name.clone(), at: r.at, f: [cf[0], cf[1], cf[2], cm[0], cm[1], cm[2]], ratio: 0.0 });
                     for (i, name) in ["Fx", "Fy", "Fz", "Mx", "My", "Mz"].iter().enumerate() {
                         let (v, unit) = if i < 3 { (cf[i].abs() / LBF, "lb") } else { (cm[i - 3].abs() / FT_LBF, "ft·lb") };
-                        rows.push(row(format!("All nozzles: {name} ≤ {}·Dc", c.comp[i]), unit, v, c.comp[i] * dc * k));
+                        rows.push(row(0, format!("All nozzles: {name} ≤ {}·Dc", c.comp[i]), unit, v, c.comp[i] * dc * k));
                     }
                 }
             }
@@ -180,19 +231,19 @@ pub fn check(e: &Equipment, loads: &[NozzleAt]) -> EquipCheck {
                 let (cf, cm) = (comps(n.f), comps(n.m));
                 for (i, name) in ["Fx", "Fy", "Fz"].iter().enumerate() {
                     if a.f[i] > 0.0 {
-                        rows.push(row(format!("{}: {name}", n.name), "N", cf[i].abs(), a.f[i] * k));
+                        rows.push(row(n.id, format!("{}: {name}", n.name), "N", cf[i].abs(), a.f[i] * k));
                     }
                 }
                 if a.fr > 0.0 {
-                    rows.push(row(format!("{}: FR", n.name), "N", norm(n.f), a.fr * k));
+                    rows.push(row(n.id, format!("{}: FR", n.name), "N", norm(n.f), a.fr * k));
                 }
                 for (i, name) in ["Mx", "My", "Mz"].iter().enumerate() {
                     if a.m[i] > 0.0 {
-                        rows.push(row(format!("{}: {name}", n.name), "N·m", cm[i].abs(), a.m[i] * k));
+                        rows.push(row(n.id, format!("{}: {name}", n.name), "N·m", cm[i].abs(), a.m[i] * k));
                     }
                 }
                 if a.mr > 0.0 {
-                    rows.push(row(format!("{}: MR", n.name), "N·m", norm(n.m), a.mr * k));
+                    rows.push(row(n.id, format!("{}: MR", n.name), "N·m", norm(n.m), a.mr * k));
                 }
             }
         }
@@ -204,7 +255,15 @@ pub fn check(e: &Equipment, loads: &[NozzleAt]) -> EquipCheck {
     if rows.is_empty() && missing.is_empty() {
         missing.push(format!("{}: nothing to check.", e.name));
     }
-    EquipCheck { name: e.name.clone(), kind: e.kind, rows, pass, missing }
+    let top = |id: Option<u32>| rows.iter().filter(|r| id.is_none_or(|i| r.nozzle == i)).map(|r| r.ratio).fold(0.0, f64::max);
+    if let Some(c) = &mut combined {
+        c.ratio = top(Some(0));
+    }
+    let nozzles = mine.iter().map(|n| {
+        let (cf, cm) = (comps(n.f), comps(n.m));
+        EquipNozzle { id: n.id, name: n.name.clone(), node: n.node, at: n.at, axis: n.axis, size: n.size, f: [cf[0], cf[1], cf[2], cm[0], cm[1], cm[2]], ratio: top(Some(n.id)) }
+    }).collect();
+    EquipCheck { name: e.name.clone(), kind: e.kind, ratio: top(None), rows, pass, missing, axes: [x, y, z], source, nozzles, combined }
 }
 
 /// The nominal size of the pipe at a node (inches), from its library size or its diameter.
@@ -221,7 +280,7 @@ mod tests {
     #[test]
     fn the_criteria_by_hand() {
         // One 6" nozzle with 1000 lb and 2000 ft·lb: 3·1000 + 2000 = 5000 against 500·6 = 3000.
-        let n = |id, at, size, f: V, m: V| NozzleAt { id, name: format!("N{id}"), at, size, f: scale(f, LBF), m: scale(m, FT_LBF) };
+        let n = |id, at, size, f: V, m: V| NozzleAt { id, name: format!("N{id}"), at, size, f: scale(f, LBF), m: scale(m, FT_LBF), ..Default::default() };
         let e = Equipment { nozzles: vec![1], ..Default::default() };
         let c = check(&e, &[n(1, [0.0; 3], 6.0, [1000.0, 0.0, 0.0], [0.0, 2000.0, 0.0])]);
         assert!((c.rows[0].value - 5000.0).abs() < 1e-9 && (c.rows[0].allow - 3000.0).abs() < 1e-9 && c.pass == Some(false));
@@ -238,16 +297,38 @@ mod tests {
         assert!((comb.allow - 250.0 * 28.0 / 3.0).abs() < 1e-9 && (comb.value - (2.0 * 100.0 + mz)).abs() < 1e-9, "{comb:?}");
         // Pump: components against the user's table values, times the factor.
         let e = Equipment { kind: EquipKind::Pump, factor: 2.0, nozzles: vec![1], pump: vec![PumpAllow { nozzle: 1, f: [1000.0, 0.0, 0.0], ..Default::default() }], ..Default::default() };
-        let c = check(&e, &[NozzleAt { id: 1, name: "S".into(), at: [0.0; 3], size: 6.0, f: [1500.0, 0.0, 0.0], m: [0.0; 3] }]);
+        let c = check(&e, &[NozzleAt { id: 1, name: "S".into(), at: [0.0; 3], size: 6.0, f: [1500.0, 0.0, 0.0], m: [0.0; 3], ..Default::default() }]);
         assert_eq!(c.rows.len(), 1);
         assert!((c.rows[0].ratio - 0.75).abs() < 1e-12 && c.pass == Some(true));
+    }
+
+    #[test]
+    fn the_report_gives_signed_loads_in_the_machines_axes() {
+        // 0.8.6: the shaft along Z: x = (0, 0, 1), y up, z = x × y = (−1, 0, 0). A force (100, −50, 30) N
+        // on the pipe's side reads (30, −50, −100) in the machine's axes; a moment (0, 0, 20) N·m reads
+        // (20, 0, 0). Two nozzles 1 m apart along X, resolved at the first: Fc is their sum, and the
+        // second's force adds r × F = (1, 0, 0) × (0, 10, 0) = (0, 0, 10) N·m to Mc (machine x).
+        let e = Equipment { shaft: [0.0, 0.0, 1.0], nozzles: vec![1, 2], reference: 1, ..Default::default() };
+        let n1 = NozzleAt { id: 1, name: "A".into(), node: 10, at: [0.0; 3], size: 6.0, f: [100.0, -50.0, 30.0], m: [0.0, 0.0, 20.0], ..Default::default() };
+        let n2 = NozzleAt { id: 2, name: "B".into(), node: 20, at: [1.0, 0.0, 0.0], size: 6.0, f: [0.0, 10.0, 0.0], m: [0.0; 3], ..Default::default() };
+        let c = check(&e, &[n1, n2]);
+        let a = &c.nozzles[0];
+        let want = [30.0, -50.0, -100.0, 20.0, 0.0, 0.0];
+        assert!(a.node == 10 && a.f.iter().zip(want).all(|(x, y)| (x - y).abs() < 1e-9), "{:?}", a.f);
+        let k = c.combined.as_ref().unwrap();
+        let want = [30.0, -40.0, -100.0, 30.0, 0.0, 0.0];
+        assert!(k.reference == 1 && k.f.iter().zip(want).all(|(x, y)| (x - y).abs() < 1e-9), "{:?}", k.f);
+        // Each nozzle's ratio is the highest of its own rows; the machine's, the highest of all.
+        let own = |id| c.rows.iter().filter(|r| r.nozzle == id).map(|r| r.ratio).fold(0.0, f64::max);
+        assert!(a.ratio == own(1) && c.nozzles[1].ratio == own(2) && k.ratio == own(0) && c.ratio == own(1).max(own(2)).max(own(0)) && c.ratio > 0.0);
+        assert!(c.source.contains("Your inputs") && (c.axes[2][0] + 1.0).abs() < 1e-12);
     }
 
     #[test]
     fn no_criteria_is_not_a_pass() {
         // 0.7.24: a pump with no table, a turbine whose coefficients are 0, and a machine with no
         // nozzle in the model were each a pass; they are not checked, and say why.
-        let at = |id| NozzleAt { id, name: "N1".into(), at: [0.0; 3], size: 6.0, f: [1e5, 0.0, 0.0], m: [0.0; 3] };
+        let at = |id| NozzleAt { id, name: "N1".into(), at: [0.0; 3], size: 6.0, f: [1e5, 0.0, 0.0], m: [0.0; 3], ..Default::default() };
         let pump = check(&Equipment { kind: EquipKind::Pump, nozzles: vec![1], ..Default::default() }, &[at(1)]);
         assert!(pump.pass.is_none() && pump.missing[0].contains("no allowable loads"), "{:?}", pump.missing);
         let mut zero = Equipment { nozzles: vec![1], ..Default::default() };

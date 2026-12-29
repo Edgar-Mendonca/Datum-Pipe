@@ -236,6 +236,12 @@ pub struct Results {
     /// Each support's design loads over the load cases (0.7.7), and the cases they are taken from.
     pub design: Vec<DesignLoad>,
     pub design_cases: Vec<u32>,
+    /// 0.8.6: the support schedule (the loads on the steel, and the governing cases as whole cases),
+    /// over the design cases less the combinations that drop signs.
+    pub schedule: Vec<crate::schedule::ScheduleRow>,
+    pub schedule_cases: Vec<u32>,
+    /// 0.8.6: each machine's checks over the load cases, with the governing case.
+    pub machines: Vec<crate::schedule::MachineReport>,
 }
 
 /// A support's design loads (0.7.7): of each force and moment (global axes, what the support puts
@@ -3097,7 +3103,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     r[d] -= x.f[d];
                 }
             }
-            at.push(crate::equip::NozzleAt { id: zid, name: z.name.clone(), at: g.points[pt].p, size: crate::equip::size_at(m, z.node), f: [r[0], r[1], r[2]], m: [r[3], r[4], r[5]] });
+            at.push(crate::equip::NozzleAt { id: zid, name: z.name.clone(), node: z.node, axis: a, at: g.points[pt].p, size: crate::equip::size_at(m, z.node), f: [r[0], r[1], r[2]], m: [r[3], r[4], r[5]] });
             let (ax, b, cc) = axes(a);
             let f = [r[0], r[1], r[2]];
             let mm = [r[3], r[4], r[5]];
@@ -3265,11 +3271,14 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     let sifs = parts.iter().map(|p| p.sif).collect();
     let design_cases = design_cases(m, &results);
     let design = design_loads(&results, &design_cases);
+    let schedule_cases = crate::schedule::schedule_cases(&results, &design_cases);
+    let schedule = crate::schedule::support_schedule(m, &g, &results, &schedule_cases);
+    let machines = crate::schedule::machines(m, &results);
     let unchecked: Vec<Unchecked> = skipped.into_iter().map(|(element, reason, cases)| Unchecked { element, reason, cases }).collect();
     if !unchecked.is_empty() {
         warnings.push(format!("The code stresses of {} {} were not checked (the stress summary lists them): their cases are incomplete, not passes.", unchecked.iter().map(|u| u.element).collect::<std::collections::HashSet<_>>().len(), if unchecked.len() == 1 { "element" } else { "elements" }));
     }
-    Ok(Results { model_hash: String::new(), divided, hot, basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, modal_case, modal_open: modal_open.len(), moment_centre: centre, mass: mass_tot, design, design_cases })
+    Ok(Results { model_hash: String::new(), divided, hot, basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, modal_case, modal_open: modal_open.len(), moment_centre: centre, mass: mass_tot, design, design_cases, schedule, schedule_cases, machines })
 }
 
 /// The soil's loads summed as forces and moments about the point `c`.

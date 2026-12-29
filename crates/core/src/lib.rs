@@ -25,6 +25,7 @@ mod hardening;
 pub mod library;
 pub mod mat;
 pub mod relief;
+pub mod schedule;
 pub mod model;
 pub mod preflight;
 pub mod solve;

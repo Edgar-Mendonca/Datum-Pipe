@@ -306,6 +306,7 @@ const ModelPanel = () => {
     </Sec>
     <Sec t="Dynamics" h="modes">
       <div class="iprow"><label>Natural modes to find (0 = none)</label><input class="mono" value={m().settings.modes ?? 0} onChange={numIn(v => v >= 0 && v <= 200 && v % 1 === 0 && C.settings({ modes: v }), () => m().settings.modes ?? 0)} /></div>
+      <div class="iprow"><label title="The one-way rests and gapped supports the modes, the spectrum and the harmonic response are found with: all touching as installed, or as an operating case left them (a rest lifted off or a gap left open adds nothing). Friction is left out either way.">Supports in the modes</label><select class="modalstate" value={String(m().settings.modal_state ?? 0)} onChange={e => C.settings({ modal_state: +e.currentTarget.value })}><option value="0">Installed (all touching)</option><For each={Array.from({ length: Math.max(m().settings.n_ope ?? 3, m().settings.modal_state ?? 0) }, (_, i) => i + 1)}>{n => <option value={String(n)}>As operating case {n} left them</option>}</For></select></div>
       <div class="iprow"><label>Damping ratio </label><input class="mono" id="damping" value={model()!.settings.damping ?? 0.05} onChange={e => { const x = +e.currentTarget.value; if (x > 0 && x < 1) C.settings({ damping: x }); else toast("The damping ratio is between 0 and 1."); }} /></div>
       <Spectrum />
       <Harmonic />

@@ -19,7 +19,7 @@ export interface Bellows { axial: number; lateral: number; angular: number; tors
 /** The kind of expansion joint (0.7.16). */
 export type JointKind = "bellows" | "hinged" | "gimbal" | "slip";
 /** An expansion joint's movement in one case (0.7.16). */
-export interface JointMove { element: number; seg: number; kind: JointKind; axial: number; lateral: number; angle: number; friction: number }
+export interface JointMove { element: number; seg: number; kind: JointKind; axial: number; lateral: number; angle: number; friction: number; state?: "sticking" | "sliding" | "free" }
 export interface Element { id: number; from: number; to: number; d: V3; pipe: number; material: number; cond: number; comp: Comp; extra: number; cold?: number; soil?: number; jacket?: number; sif?: SifOver | null }
 /** 0.7.28: your own SIFs and a bend's flexibility factor, with their source (0 = calculated). */
 export interface SifOver { ii: number; io: number; k: number; source: string }
@@ -54,7 +54,7 @@ export const opeCases = (m?: { settings: { n_ope?: number; ambient: number }; co
   for (let i = 0; i < N_OPE; i++) if (m && (m.conds.some(c => Math.abs((c.t[i] ?? m.settings.ambient) - m.settings.ambient) > 1e-6 || (c.p[i] ?? 0) !== 0) || m.supports.some(s => (s.disp[i] ?? []).some(v => v !== 0)))) last = i + 1;
   return Array.from({ length: Math.min(N_OPE, Math.max(3, m?.settings.n_ope ?? 3, last)) }, (_, i) => i);
 };
-export interface Settings { n_ope?: number; sus_ope?: boolean; ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; dir_spectra?: [[number, number][], [number, number][], [number, number][]]; missing_mass?: boolean; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number; edition?: string }
+export interface Settings { n_ope?: number; sus_ope?: boolean; ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; modal_state?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; dir_spectra?: [[number, number][], [number, number][], [number, number][]]; missing_mass?: boolean; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number; edition?: string }
 export interface Model {
   format: number; name: string; notes: string; units: "SI" | "US"; project: Project; settings: Settings;
   nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; patterns?: string[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[]; thermowells?: Thermowell[]; fluids?: Fluid[]; jackets?: Jacket[];
@@ -103,7 +103,7 @@ export interface HotLoad { support: number; node: number; case: number; ratio: n
 /** 0.8.1: a fluid of the model, and its state from the engine (SI; pressures absolute). */
 export interface Fluid { id: number; name: string; kind: "water" | "liquid" | "gas"; rho: number; pv: number; pc: number; mu: number; m: number; k: number; z: number; source: string }
 export interface FluidState { p: number; t: number; rho: number; mu: number; phase: string; h: number; s: number; cp: number; cv: number; w: number; k: number; pv: number; tsat: number; m: number; z: number; notes: string[] }
-export interface Results { divided?: [number, number][]; hot?: HotLoad[]; basis?: Basis; range_factor?: number; unchecked?: Unchecked[]; design?: DesignLoad[]; design_cases?: number[]; geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; mass?: V3 }
+export interface Results { divided?: [number, number][]; hot?: HotLoad[]; basis?: Basis; range_factor?: number; unchecked?: Unchecked[]; design?: DesignLoad[]; design_cases?: number[]; geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; modal_case?: string; modal_open?: number; moment_centre?: V3; mass?: V3 }
 export interface Mode { n: number; freq: number; period: number; shape: Six[]; participation: V3; mass_frac: V3 }
 export interface LinkCheck { index: number; vessel: string; nozzle: string; case: string; local: Six; stress: number; allow: number; ratio: number; pass: boolean }
 export interface Check { bench: number; name: string; quantity: string; q: string; reference: number; result: number; error: number; tolerance: number; source: string; pass: boolean }

@@ -9,7 +9,7 @@
 //! thermal growth, a steam turbine's nozzle criteria with its nozzle loads by statics, a
 //! flange's equivalent pressure, a relief valve's thrust at an open end, a cantilever from a
 //! flexible nozzle (springs in series), an expansion joint's rates and pressure thrust, wind that changes with height in both
-//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, a spring hanger sized over two of them, metric sizes, jacketed pipe, and the spectrum's missing mass and own spectra by direction, and load patterns and contents per load case. `run()` gives the rows of Help › Verification; the test fails on any row
+//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, a spring hanger sized over two of them, metric sizes, jacketed pipe, and the spectrum's missing mass and own spectra by direction, and load patterns and contents per load case, the modes in an operating state, slip joints that stick or slide, a slider on friction between springs, a span with a mid-span spring, and equilibrium far from the origin. `run()` gives the rows of Help › Verification; the test fails on any row
 //! over its tolerance, so the report is always true for the version that runs it.
 
 use crate::doc::{Item, Op};
@@ -1723,6 +1723,178 @@ pub fn run() -> Vec<Check> {
         out.push(row(54, name, "SUS minus SUS empty, both anchors", "force", 800.0 * bore, fy("SUS") - fy("SUS EMPTY"), TOL, "The contents' weight ρ (π/4) dᵢ² L g"));
         out.push(row(54, name, "Flooded minus SUS, both anchors", "force", 200.0 * bore, fy("SUS FLOODED") - fy("SUS"), TOL, "Water less the contents: (1000 − ρ) (π/4) dᵢ² L g"));
     }
+    // 55 (0.8.4). The modes in an operating state. A 6 m cantilever of 6" Sch 40 in 24 elements
+    //     (anchored at 10, held across in Z at its tip), with a one-way rest under the tip. With a
+    //     50 mm gap the weight (a 31 mm sag) leaves the rest open in OPE1: in that state the modes
+    //     are the free cantilever's, λ = 1.875104 (cos λ cosh λ = −1), and exactly those of the model
+    //     without the rest. With no gap the rest touches in OPE1, and installed it is taken as
+    //     touching with the gap too: the propped cantilever's, λ = 3.926602 (tan λ = tanh λ).
+    //     f = λ²/(2π L²) √(EI/m), Euler–Bernoulli by hand; within 1 % (lumped masses, shear).
+    {
+        let name = "Modes in the operating state: a cantilever with a rest at its tip";
+        let src = "Euler–Bernoulli cantilever, free or propped at its tip, by hand";
+        let (n, len) = (24u32, 6.0);
+        let build = |rest: Option<f64>, state: u8| {
+            let rows: Vec<(u32, u32, f64, f64, f64)> = (0..n).map(|i| (10 + 10 * i, 20 + 10 * i, len / n as f64, 0.0, 0.0)).collect();
+            let tip = 10 + 10 * n;
+            let mut d = table("Modal state", &rows);
+            anchor(&mut d, 10);
+            add(&mut d, Item::Support(Support { node: tip, kind: SupKind::Restraint { dir: [0.0, 0.0, 1.0] }, ..Default::default() }));
+            if let Some(gap) = rest {
+                add(&mut d, Item::Support(Support { node: tip, kind: SupKind::Rest, one_way: true, gap, ..Default::default() }));
+            }
+            let mut s = d.m.settings.clone();
+            s.modes = 3;
+            s.modal_state = state;
+            d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+            let r = analyze(&d.m).unwrap();
+            let h = hand(&d.m);
+            // m: the analysis's own mass along the span; the anchor holds half of the first piece.
+            let k = r.divided.first().map_or(1, |x| x.1) as f64;
+            let ml = r.mass[1] / (len * (1.0 - 0.5 / (n as f64 * k)));
+            let f = |lam: f64| lam * lam / (2.0 * std::f64::consts::PI * len * len) * (h.e * h.i / ml).sqrt();
+            (r.modes.first().map_or(f64::NAN, |x| x.freq), f(1.875_104_068_712), f(3.926_602_312_048), r.modal_open)
+        };
+        let (open, free, propped, nopen) = build(Some(0.05), 1);
+        out.push(row(55, name, "Rest open in OPE1: first frequency", "freq", free, open, 0.01, src));
+        out.push(row(55, name, "Rest open in OPE1: as without the rest", "freq", build(None, 1).0, open, 1e-9, "The open support adds nothing"));
+        out.push(row(55, name, "Rest open in OPE1: supports open in the modes", "ratio", 1.0, nopen as f64, 0.0, "The weight's sag is less than the gap"));
+        let (touch, _, _, _) = build(Some(0.0), 1);
+        out.push(row(55, name, "Rest touching in OPE1: first frequency", "freq", propped, touch, 0.01, src));
+        let (inst, _, _, _) = build(Some(0.05), 0);
+        out.push(row(55, name, "Installed (all touching), gapped rest: first frequency", "freq", propped, inst, 0.01, src));
+    }
+    // 56 (0.8.4). A slip joint that sticks or slides. 6 m of 6" Sch 40 each side of a 0.3 m slip
+    //     joint between two anchors, 100 °C, no weight. Stuck, the joint is held as stiff as its
+    //     body (the link k_s = 1000 EA / 0.3 beside the joint's own flexibility c_el = 0.3/(10⁻⁶ EA)
+    //     + 0.3/(1000 EA)): F = 12.3 ε / (12/EA + 1/(k_s + 1/c_el)), ≈ E A α ΔT × 12.3/12 (as one line
+    //     whose joint body does not shorten); the sleeve holds
+    //     all of it but the little the joint's own rate takes. With a packing friction of 1.2 F it
+    //     sticks; with 0.8 F it slides, and the anchors carry F = (12.3 ε + Ff c_j)/(12/EA + c_j),
+    //     c_j = c_el (springs in series), the joint closing by 12 ε − 12 F / EA.
+    {
+        let name = "A slip joint that sticks or slides";
+        let src = "Hooke's law and statics, springs in series, by hand";
+        let run = |ff: f64| {
+            let mut d = table("Slip stick", &[(10, 20, 6.0, 0.0, 0.0), (20, 21, 0.3, 0.0, 0.0), (21, 30, 6.0, 0.0, 0.0)]);
+            let mut s = d.m.settings.clone();
+            s.g = 0.0;
+            d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+            let mut e = d.m.elements.iter().find(|e| e.to == 21).unwrap().clone();
+            e.comp = Comp::Bellows(crate::model::Bellows { axial: 0.0, lateral: 0.0, angular: 0.0, torsion: 0.0, area: 0.0, tied: false, mass: 0.0, joint: crate::model::JointKind::Slip, pin: [0.0; 3], friction: ff });
+            d.apply(Op::Set { item: Item::Element(e) }).unwrap();
+            let mut cd = d.m.conds[0].clone();
+            cd.p = [0.0; crate::model::N_OPE];
+            cd.t = [d.m.settings.ambient; crate::model::N_OPE];
+            cd.t[0] = K0 + 100.0;
+            d.apply(Op::Set { item: Item::Cond(cd) }).unwrap();
+            anchor(&mut d, 10);
+            anchor(&mut d, 30);
+            let r = analyze(&d.m).unwrap();
+            let jm = case(&r, "OPE1").joints.first().cloned();
+            (d, r, jm)
+        };
+        let (d, _, _) = run(1.0);
+        let h = hand(&d.m);
+        let ea = h.e * h.a;
+        let eps = crate::solve::strain(&d.m.materials[0].alpha, K0 + 100.0, d.m.settings.ambient);
+        let c_el = 0.3 / (1e-6 * ea) + 0.3 / (1000.0 * ea);
+        let ks = 1000.0 * ea / 0.3;
+        let stuck = 12.3 * eps / (12.0 / ea + 1.0 / (ks + 1.0 / c_el));
+        let (_, r, jm) = run(1.2 * stuck);
+        out.push(row(56, name, "Friction 1.2 F: anchor force (it sticks)", "force", stuck, -reaction(&r, "OPE1", 30)[0], 1e-6, src));
+        out.push(row(56, name, "Friction 1.2 F: as if it had no joint", "force", ea * eps * 12.3 / 12.0, -reaction(&r, "OPE1", 30)[0], 5e-5, "E A α ΔT × 12.3/12: held as one line (the joint's body does not shorten)"));
+        out.push(row(56, name, "Friction 1.2 F: the force its sleeve holds", "force", -stuck * ks / (ks + 1.0 / c_el), jm.as_ref().map_or(f64::NAN, |j| j.friction), 1e-6, src));
+        out.push(row(56, name, "Friction 1.2 F: sticking (1)", "ratio", 1.0, jm.as_ref().map_or(f64::NAN, |j| (j.state == "sticking") as u8 as f64), 0.0, "Stuck while the force is below the friction"));
+        let ff = 0.8 * stuck;
+        let (_, r, jm) = run(ff);
+        let f = (12.3 * eps + ff * c_el) / (12.0 / ea + c_el);
+        out.push(row(56, name, "Friction 0.8 F: anchor force (it slides)", "force", f, -reaction(&r, "OPE1", 30)[0], 1e-6, src));
+        out.push(row(56, name, "Friction 0.8 F: its friction, resisting its closing", "force", -ff, jm.as_ref().map_or(f64::NAN, |j| j.friction), 1e-9, "Coulomb: the friction against the movement"));
+        out.push(row(56, name, "Friction 0.8 F: its closing", "len", -(12.0 * eps - 12.0 * f / ea), jm.as_ref().map_or(f64::NAN, |j| j.axial), 1e-6, src));
+        out.push(row(56, name, "Friction 0.8 F: sliding (1)", "ratio", 1.0, jm.as_ref().map_or(f64::NAN, |j| (j.state == "sliding") as u8 as f64), 0.0, "Slides once the force is above the friction"));
+    }
+    // 57 (0.8.4). A slider on Coulomb friction between springs. A slip joint 0.3 m long anchored at
+    //     node 10: its sleeve is the slider, its axial rate k1 = 1000 N/m the spring to the ground,
+    //     its packing friction 30 N; a spring k2 = 2000 N/m along X at node 20 whose far end is
+    //     moved u (an imposed movement: 10 mm in case 2, 40 mm in case 1). The push on the slider
+    //     is k2 u − (k1 + k2) x: at u = 10 mm it is 20 N, below the friction, so it sticks (x = 0,
+    //     holding 20 N); at u = 40 mm it slides to x = (k2 u − Ff)/(k1 + k2) = 16.667 mm.
+    {
+        let name = "A slider on Coulomb friction between springs";
+        let src = "Statics with Coulomb friction, quasi-static from rest, by hand";
+        let mut d = table("Slider", &[(10, 20, 0.3, 0.0, 0.0)]);
+        let mut s = d.m.settings.clone();
+        s.g = 0.0;
+        d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+        let mut e = d.m.elements[0].clone();
+        e.comp = Comp::Bellows(crate::model::Bellows { axial: 1000.0, lateral: 0.0, angular: 0.0, torsion: 0.0, area: 0.0, tied: false, mass: 0.0, joint: crate::model::JointKind::Slip, pin: [0.0; 3], friction: 30.0 });
+        d.apply(Op::Set { item: Item::Element(e) }).unwrap();
+        anchor(&mut d, 10);
+        let mut sp = Support { node: 20, kind: SupKind::Spring { dir: [1.0, 0.0, 0.0], k: 2000.0 }, ..Default::default() };
+        sp.disp[0][0] = 0.04;
+        sp.disp[1][0] = 0.01;
+        add(&mut d, Item::Support(sp));
+        let r = analyze(&d.m).unwrap();
+        let jm = |c: &str| case(&r, c).joints.first().cloned();
+        let x1 = disp(&r, "OPE1", 20)[0];
+        out.push(row(57, name, "u = 40 mm: the slider's movement", "disp", (2000.0 * 0.04 - 30.0) / 3000.0, x1, 1e-8, src));
+        out.push(row(57, name, "u = 40 mm: the friction, against it", "force", 30.0, jm("OPE1").map_or(f64::NAN, |j| j.friction), 1e-9, src));
+        out.push(row(57, name, "u = 10 mm: the slider's movement (stuck)", "disp", 0.0, disp(&r, "OPE2", 20)[0], 1e-9, src));
+        out.push(row(57, name, "u = 10 mm: the force its packing holds", "force", 20.0, jm("OPE2").map_or(f64::NAN, |j| j.friction), 1e-8, src));
+    }
+    // 58 (0.8.4). The dynamics itself: an 8 m simply supported span of 6" Sch 40 (held across and
+    //     along at one end, across at the other, its turning about its axis held) with a spring K
+    //     up and down at mid-span, K L³/EI = 4, and held sideways there. Its lowest mode is the
+    //     symmetric one in Y, half-span z = βL/2 the first root above π/2 of
+    //     4 EI (2z/L)³ cos z + K (sin z − cos z tanh z) = 0 (continuity and the spring's shear jump;
+    //     z = 1.602063), f = (2z)²/(2π L²) √(EI/m) (Euler–Bernoulli, by hand); within 1 %.
+    {
+        let name = "A simply supported span with a spring at mid-span";
+        let mut d = table("Mid-span spring", &[(10, 20, 4.0, 0.0, 0.0), (20, 30, 4.0, 0.0, 0.0)]);
+        let h = hand(&d.m);
+        let kk = 4.0 * h.e * h.i / 512.0;
+        let r_dir = |dir: [f64; 3]| SupKind::Restraint { dir };
+        for (node, kind) in [(10, r_dir([1.0, 0.0, 0.0])), (10, r_dir([0.0, 1.0, 0.0])), (10, r_dir([0.0, 0.0, 1.0])), (10, SupKind::Rotspring { dir: [1.0, 0.0, 0.0], k: 1e12 }), (30, r_dir([0.0, 1.0, 0.0])), (30, r_dir([0.0, 0.0, 1.0])), (20, SupKind::Spring { dir: [0.0, 1.0, 0.0], k: kk }), (20, r_dir([0.0, 0.0, 1.0]))] {
+            add(&mut d, Item::Support(Support { node, kind, ..Default::default() }));
+        }
+        let mut s = d.m.settings.clone();
+        s.modes = 6;
+        d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+        let r = analyze(&d.m).unwrap();
+        let k = r.divided.first().map_or(1, |x| x.1) as f64;
+        let ml = r.mass[1] / (8.0 * (1.0 - 0.5 / k));
+        let g = |z: f64| 4.0 * h.e * h.i * (2.0 * z / 8.0).powi(3) * z.cos() + kk * (z.sin() - z.cos() * z.tanh());
+        let (mut lo, mut hi) = (std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+        for _ in 0..200 {
+            let mid = 0.5 * (lo + hi);
+            if g(mid).signum() == g(lo).signum() { lo = mid } else { hi = mid }
+        }
+        let z = 0.5 * (lo + hi);
+        let exact = (2.0 * z).powi(2) / (2.0 * std::f64::consts::PI * 64.0) * (h.e * h.i / ml).sqrt();
+        out.push(row(58, name, "Its half-span root z (K L³/EI = 4)", "ratio", 1.602_062_610_143, z, 1e-9, "The characteristic equation solved by bisection"));
+        out.push(row(58, name, "First natural frequency", "freq", exact, r.modes.first().map_or(f64::NAN, |x| x.freq), 0.01, "Euler–Bernoulli span with a mid-span spring, by hand"));
+    }
+    // 59 (0.8.4). The equilibrium check does not depend on where the model is: the pump example
+    //     moved 1000 km east and north balances as closely, with the same support loads.
+    {
+        let name = "Equilibrium 1000 km from the origin";
+        if let Some(m0) = crate::examples::get("pump") {
+            let mut m1 = m0.clone();
+            for n in &mut m1.nodes {
+                n.x += 1e6;
+                n.z -= 1e6;
+            }
+            m1.layout().unwrap();
+            if let (Ok(r0), Ok(r1)) = (analyze(&m0), analyze(&m1)) {
+                let worst = r1.cases.iter().map(|c| c.imbalance).fold(0.0, f64::max);
+                out.push(row(59, name, "Largest imbalance in any load case", "ratio", 0.0, worst, 1e-9, "Statics: Σ reactions + Σ loads = 0, about the model's centre"));
+                let big = r0.cases.iter().flat_map(|c| c.reactions.iter().map(|x| x.f.iter().map(|v| v.abs()).fold(0.0, f64::max))).fold(1.0, f64::max);
+                let diff = r0.cases.iter().zip(&r1.cases).flat_map(|(a, b)| a.reactions.iter().zip(&b.reactions).map(|(x, y)| (0..6).map(|k| (x.f[k] - y.f[k]).abs()).fold(0.0, f64::max))).fold(0.0, f64::max);
+                out.push(row(59, name, "Largest change of a support load, over the largest", "ratio", 0.0, diff / big, 1e-6, "The same model, moved"));
+            }
+        }
+    }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {
         let Some(m) = crate::examples::get(e.id) else { continue };
@@ -1749,7 +1921,7 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
         // Every benchmark is there (0.7.22: only 1–40 were checked, so a later one could go missing).
         let last = rows.iter().map(|r| r.bench).max().unwrap_or(0);
-        assert!(last >= 54, "the last benchmark is {last}");
+        assert!(last >= 59, "the last benchmark is {last}");
         for b in 1..=last {
             assert!(rows.iter().any(|r| r.bench == b), "benchmark {b} is missing");
         }

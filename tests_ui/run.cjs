@@ -521,6 +521,8 @@ const shots = process.env.SHOTS;
   await p.click('.side button[title="Results"]'); await p.waitForTimeout(200);
   await p.click('.rtabs button:text-is("Modes")'); await p.waitForTimeout(200);
   check("Results › Modes lists the steam rack's modes", (await p.$$(".rtable tbody tr")).length >= 5 && ((await p.textContent(".rtable thead")) ?? "").includes("Frequency"));
+  // 0.8.4: the modes say which support state they are for.
+  check("Results › Modes says the modes are for the installed state", ((await p.textContent(".mstate")) ?? "").includes("installed: every one-way rest and gapped support taken as touching"), await p.textContent(".mstate").catch(() => ""));
   await p.click('.rtable tbody tr:nth-child(1) button:text-is("Show")'); await p.waitForTimeout(400);
   check("Show draws mode 1 moving in the 3D view, with Stop", ((await p.textContent(".legend3d")) ?? "").includes("Mode 1") && !!(await p.$('.legend3d button:text-is("Stop")')));
   await p.click('.legend3d button:text-is("Stop")'); await p.waitForTimeout(200);
@@ -539,6 +541,23 @@ const shots = process.env.SHOTS;
   await p.click('.side button[title="Report"]'); await p.waitForTimeout(300);
   { const rep = (await p.textContent(".preport")) ?? "";
     check("the report has the dynamics input, the modes and HARM's support loads", rep.includes("Dynamics: 10 natural modes") && rep.includes("harmonic load at node 60") && rep.includes("Natural modes") && /\d+\. Support loads/.test(rep) && rep.includes("HARM, amplitudes") && !(await p.$('.preport button:text-is("Show")'))); }
+  check("the report says the modes' supports are as installed, friction left out", ((await p.textContent(".preport")) ?? "").includes("supports in the modes as installed (all touching), friction left out") && ((await p.textContent(".preport")) ?? "").includes("Support state: installed"));
+  // 0.8.4: the support state of the modes: a setting, and what the results say for an operating case.
+  await open("steam");
+  check("Dynamics offers the support state of the modes, installed for the steam rack", (await p.$eval(".insp select.modalstate", e => e.value).catch(() => "")) === "0" && (await p.$$eval(".insp select.modalstate option", os => os.map(o => o.textContent))).includes("As operating case 1 left them"));
+  await p.selectOption(".insp select.modalstate", "1"); await p.waitForTimeout(250);
+  check("choosing operating case 1 for the modes sends it", (await lastOp())?.SetSettings?.s?.modal_state === 1, JSON.stringify((await lastOp())?.SetSettings?.s?.modal_state));
+  check("… and the choice shows", (await p.$eval(".insp select.modalstate", e => e.value)) === "1");
+  await p.evaluate(() => { window.__patchResults = r => { r.modal_case = "OPE1"; r.modal_open = 2; return r; }; });
+  await p.keyboard.press("F5"); await p.waitForTimeout(400);
+  await p.click('.side button[title="Results"]'); await p.waitForTimeout(200);
+  await p.click('.rtabs button:text-is("Modes")'); await p.waitForTimeout(200);
+  check("Results › Modes says the modes are for OPE1's supports, with the open ones left out", ((await p.textContent(".mstate")) ?? "").includes("as OPE1 left them: 2 open ones add nothing"), await p.textContent(".mstate").catch(() => ""));
+  await p.click('.rtabs button:text-is("Summary")'); await p.waitForTimeout(200);
+  await p.click('.side button[title="Report"]'); await p.waitForTimeout(300);
+  { const rep = (await p.textContent(".preport")) ?? ""; check("the report says the modes are for operating case 1's supports", rep.includes("supports in the modes as operating case 1 left them") && rep.includes("as OPE1 left them: 2 open ones add nothing")); }
+  await p.evaluate(() => { window.__patchResults = null; });
+  await p.click('.side button[title="Route"]'); await p.waitForTimeout(200);
   // The harmonic load's editor: shown for the steam rack, a node that does not exist is refused, removable.
   await open("steam");
   check("Dynamics shows the steam rack's harmonic load", !!(await p.$("#harm-node")) && (await p.inputValue("#harm-node")) === "60");
@@ -1084,7 +1103,20 @@ const shots = process.env.SHOTS;
     { const t = (await p.textContent(".jtable")) ?? ""; check("Results › Expansion joints lists the slip joint's travel and friction", t.includes("Slip") && t.includes("40–41") && (await p.$$(".jtable tbody tr")).length === 1, t.slice(0, 200)); }
     await p.click('.side button[title="Report"]'); await p.waitForTimeout(400);
     check("the report has the joint movements in every case", ((await p.textContent(".preport")) ?? "").includes("Expansion joint movements") && (await p.$$(".preport .jtable tbody tr")).length >= 3);
-    { const fr = await p.$$eval(".preport .jtable tbody tr", trs => trs.map(t => [...t.children].map(c => c.textContent))); const ope = fr.find(r => r[0] === "OPE1"); check("… with the slip joint's friction resisting its closing when hot", !!ope && /^[−-]8/.test(ope[ope.length - 1] ?? ""), JSON.stringify(ope)); }
+    { const fr = await p.$$eval(".preport .jtable tbody tr", trs => trs.map(t => [...t.children].map(c => c.textContent))); const ope = fr.find(r => r[0] === "OPE1"); check("… with the slip joint's friction resisting its closing when hot", !!ope && /^[−-]8/.test(ope[ope.length - 2] ?? ""), JSON.stringify(ope));
+      // 0.8.4: whether it sticks or slides, case by case (hot, it slides; ranges have no state).
+      check("… sliding when hot", ope?.[ope.length - 1] === "sliding", JSON.stringify(ope));
+      const exp = fr.find(r => r[0] === "EXP1"); check("… and no state in a range", exp?.[exp.length - 1] === "—", JSON.stringify(exp)); }
+    await p.evaluate(() => { window.__patchResults = r => { for (const c of r.cases) for (const j of c.joints ?? []) if (c.name === "OPE1") { j.state = "sticking"; j.friction = -1234; } return r; }; });
+    await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Results"]'); await p.waitForTimeout(200);
+    await p.click('.rtabs button:text-is("Expansion joints")'); await p.waitForTimeout(200);
+    await p.click('.ctabs button:has(b:text-is("OPE1"))'); await p.waitForTimeout(200);
+    { const t = (await p.textContent(".jtable tbody")) ?? ""; check("Results › Expansion joints says a slip joint that sticks", t.includes("sticking") && ((await p.textContent(".jtable thead")) ?? "").includes("Slip") && ((await p.textContent(".page")) ?? "").includes("sticks while the force its sleeve holds is below its packing friction"), t); }
+    await p.evaluate(() => { window.__patchResults = null; });
+    await p.click('.rtabs button:text-is("Equilibrium")'); await p.waitForTimeout(200);
+    check("equilibrium says its moments are about the middle of the model", ((await p.textContent(".page")) ?? "").includes("Moments are about the middle of the model (") && !((await p.textContent(".page")) ?? "").includes("about the origin"));
+    await p.click('.rtabs button:text-is("Summary")'); await p.waitForTimeout(200);
     await p.click('.side button[title="Route"]'); await p.waitForTimeout(200); }
 
   // 0.7.19: a solve's answer is only shown for the model it was asked for. An edit made while a

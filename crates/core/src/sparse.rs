@@ -7,6 +7,10 @@ use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
 
+/// The largest answer to the mechanism probe (on the stiffness scaled to a unit diagonal) that is
+/// not a mechanism.
+const PROBE_LIMIT: f64 = 1e15;
+
 /// A symmetric system K u = f with n unknowns, built from (row, col, value) entries; repeated
 /// entries add up.
 #[derive(Default)]
@@ -102,9 +106,11 @@ impl System {
             // probe load is largest at the unknown nothing holds.
             Err(_) => return Err(mechanism(locate(m, &tri, &diag).map(|a| inv[a]))),
         };
-        // Column 0.. are the loads; the last a probe load scaled by the diagonal, whose answer is
-        // about 1 in a compact model, larger in long chains of members, and enormous when rounding
-        // hid a zero pivot (a mechanism).
+        // Column 0.. are the loads; the last a probe on the matrix scaled to a unit diagonal
+        // (D^-1/2 K D^-1/2, solved as K y = D^1/2 1 and read as D^1/2 y), whose answer is about 1 in
+        // a compact model, larger in long chains of members, and enormous when rounding hid a zero
+        // pivot (a mechanism). 0.8.4: it was K⁻¹ D 1, which changes with the units and the size of
+        // the model (rotations against translations); the scaled one does not.
         let nc = cases.len();
         let mut b = Mat::<f64>::zeros(m, nc + 1);
         for (c, (f, fixed)) in cases.iter().enumerate() {
@@ -119,13 +125,15 @@ impl System {
                 }
             }
         }
+        let sq: Vec<f64> = diag.iter().map(|d| d.sqrt()).collect();
         for i in 0..m {
-            b[(i, nc)] = diag[i];
+            b[(i, nc)] = sq[i];
         }
         let x = llt.solve(&b);
-        // A member split into n pieces answers about 3n⁴ (2.4e14 at 3 000); a singular matrix far more.
-        if (0..m).any(|i| !(x[(i, nc)].abs() < 1e15)) {
-            let worst = (0..m).max_by(|&i, &j| x[(i, nc)].abs().total_cmp(&x[(j, nc)].abs()));
+        // A member split into n pieces answers about n⁴; a singular matrix far more.
+        let probe = |i: usize| sq[i] * x[(i, nc)];
+        if (0..m).any(|i| !(probe(i).abs() < PROBE_LIMIT)) {
+            let worst = (0..m).max_by(|&i, &j| probe(i).abs().total_cmp(&probe(j).abs()));
             return Err(mechanism(worst.map(|a| inv[a])));
         }
         let mut out = vec![];
@@ -390,5 +398,52 @@ mod tests {
         assert!((u[1] - 1.0).abs() < 1e-12);
         // Nothing held: the chain floats away.
         assert!(s2.solve(&[false; 4], &[0.0; 4]).is_err());
+    }
+
+    /// A plane cantilever of n beam elements of length h (unknowns u, v, θ at each node), with the
+    /// section of a 6" pipe scaled with the length (A × s², I × s⁴), held at node 0 (all three, or
+    /// only v and θ when `free_axial`), loaded at its tip.
+    fn cantilever(n: usize, s: f64, free_axial: bool) -> Result<Vec<f64>, String> {
+        let (e, a, i, h) = (2e11, 5.6e-3 * s * s, 1.17e-5 * s.powi(4), 0.5 * s);
+        let mut k = System::new(3 * (n + 1));
+        let (ka, kb) = (e * a / h, e * i / h.powi(3));
+        for el in 0..n {
+            let d = [3 * el, 3 * el + 1, 3 * el + 2, 3 * el + 3, 3 * el + 4, 3 * el + 5];
+            let m = [
+                [ka, 0.0, 0.0, -ka, 0.0, 0.0],
+                [0.0, 12.0 * kb, 6.0 * kb * h, 0.0, -12.0 * kb, 6.0 * kb * h],
+                [0.0, 6.0 * kb * h, 4.0 * kb * h * h, 0.0, -6.0 * kb * h, 2.0 * kb * h * h],
+                [-ka, 0.0, 0.0, ka, 0.0, 0.0],
+                [0.0, -12.0 * kb, -6.0 * kb * h, 0.0, 12.0 * kb, -6.0 * kb * h],
+                [0.0, 6.0 * kb * h, 2.0 * kb * h * h, 0.0, -6.0 * kb * h, 4.0 * kb * h * h],
+            ];
+            for r in 0..6 {
+                for c in 0..6 {
+                    k.add(d[r], d[c], m[r][c]);
+                }
+            }
+        }
+        let mut held = vec![false; 3 * (n + 1)];
+        held[0] = !free_axial;
+        held[1] = true;
+        held[2] = true;
+        k.f[3 * n + 1] = -1000.0;
+        k.solve(&held, &vec![0.0; 3 * (n + 1)]).map(|x| x.0)
+    }
+
+    #[test]
+    fn the_mechanism_test_does_not_depend_on_the_scale() {
+        // 0.8.4: the probe was K⁻¹ D 1, which grows with the size of the model (its rotations
+        // against its translations); on the stiffness scaled to a unit diagonal it does not. A long
+        // chain solves at every size, with the tip's deflection P L³ / 3EI (L × s, I × s⁴: × 1/s);
+        // held only against bending, it slides along its axis at every size.
+        let n = 400;
+        let l = 0.5 * n as f64;
+        for s in [1e-3, 1.0, 1e3, 1e6] {
+            let u = cantilever(n, s, false).unwrap_or_else(|e| panic!("scale {s}: {e}"));
+            let exact = -1000.0 * (l * s).powi(3) / (3.0 * 2e11 * 1.17e-5 * s.powi(4));
+            assert!(((u[3 * n + 1] - exact) / exact).abs() < 1e-6, "scale {s}: {} {exact}", u[3 * n + 1]);
+            assert!(cantilever(n, s, true).unwrap_err().contains("without resistance"), "scale {s}");
+        }
     }
 }

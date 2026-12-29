@@ -1671,3 +1671,113 @@ fn a_damaged_pattern_is_repaired_and_said() {
     assert_eq!(d.m.pattern_name(2), "F2");
     assert!(d.apply(Op::SetPatterns { list: vec![String::new(); 10] }).is_err());
 }
+
+/// A cantilever along X held across in Z at its tip, with a one-way rest under the tip (gap g).
+fn cantilever_with_tip_rest(gap: f64, state: u8) -> Doc {
+    let rows: Vec<(u32, u32, f64, f64, f64)> = (0..12).map(|i| (10 + 10 * i, 20 + 10 * i, 0.5, 0.0, 0.0)).collect();
+    let mut d = table("tip rest", &rows);
+    sup(&mut d, 10, SupKind::Anchor);
+    sup(&mut d, 130, SupKind::Restraint { dir: [0.0, 0.0, 1.0] });
+    d.apply(Op::Add { item: Item::Support(Support { node: 130, kind: SupKind::Rest, one_way: true, gap, ..Default::default() }), after: None }).unwrap();
+    let mut s = d.m.settings.clone();
+    s.modes = 4;
+    s.modal_state = state;
+    d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+    d
+}
+
+#[test]
+fn modes_in_an_operating_state_leave_the_open_supports_out() {
+    // A 6 m cantilever sags about 31 mm under its weight: a rest 50 mm below its tip stays open in
+    // OPE1, one with no gap touches. By hand the first frequency's ratio, propped to free, is
+    // (3.926602 / 1.875104)² = 4.3851 (Euler–Bernoulli).
+    let open = analyze(&cantilever_with_tip_rest(0.05, 1).m).unwrap();
+    assert_eq!((open.modal_case.as_str(), open.modal_open), ("OPE1", 1));
+    let touch = analyze(&cantilever_with_tip_rest(0.0, 1).m).unwrap();
+    assert_eq!((touch.modal_case.as_str(), touch.modal_open), ("OPE1", 0));
+    let inst = analyze(&cantilever_with_tip_rest(0.05, 0).m).unwrap();
+    assert_eq!((inst.modal_case.as_str(), inst.modal_open), ("", 0));
+    let ratio = touch.modes[0].freq / open.modes[0].freq;
+    assert!(close(ratio, (3.926_602_312_048f64 / 1.875_104_068_712).powi(2), 0.02), "{ratio}");
+    // Installed, the gapped rest is taken as touching: as the one with no gap.
+    assert!(close(inst.modes[0].freq, touch.modes[0].freq, 1e-9));
+    // The spectrum and the harmonic response use the same modes: a harmonic load at the free
+    // cantilever's own frequency is far larger than at the propped one's.
+    let mut d = cantilever_with_tip_rest(0.05, 1);
+    let mut s = d.m.settings.clone();
+    s.harmonic = Some(crate::model::Harmonic { node: 70, f: [0.0, 100.0, 0.0], m: [0.0; 3], freq: open.modes[0].freq });
+    d.apply(Op::SetSettings { s: s.clone(), units: "SI".into() }).unwrap();
+    let hot = analyze(&d.m).unwrap();
+    s.modal_state = 0;
+    d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+    let cold = analyze(&d.m).unwrap();
+    let amp = |r: &Results| at(r, "HARM", 130)[1].abs();
+    assert!(amp(&hot) > 20.0 * amp(&cold), "{} {}", amp(&hot), amp(&cold));
+    // An operating case the model does not have: installed, with a warning.
+    let mut d = cantilever_with_tip_rest(0.05, 3);
+    let mut s = d.m.settings.clone();
+    s.auto_cases = true;
+    d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+    let r = analyze(&d.m).unwrap();
+    assert!(r.modal_case.is_empty() && r.warnings.iter().any(|w| w.contains("operating case 3")), "{:?}", r.warnings);
+    // An older file has no such setting: installed, as before.
+    let mut v: serde_json::Value = serde_json::from_str(&crate::model::to_json(&cantilever_with_tip_rest(0.05, 1).m)).unwrap();
+    v["settings"].as_object_mut().unwrap().remove("modal_state");
+    let (m2, w) = crate::model::from_json(&v.to_string()).unwrap();
+    assert!(w.is_empty() && m2.settings.modal_state == 0);
+    // Out of range is refused.
+    let mut d = cantilever_with_tip_rest(0.05, 0);
+    let mut s = d.m.settings.clone();
+    s.modal_state = 10;
+    assert!(d.apply(Op::SetSettings { s, units: "SI".into() }).is_err());
+}
+
+/// 6 m of pipe, a slip joint of 0.3 m, 6 m, a second slip joint of 0.3 m, 6 m, between anchors
+/// at 100 °C with no weight: the joints' packing friction f1 and f2.
+fn two_slip_joints(f1: f64, f2: f64) -> (Doc, Results) {
+    let mut d = table("two slips", &[(10, 20, 6.0, 0.0, 0.0), (20, 21, 0.3, 0.0, 0.0), (21, 30, 6.0, 0.0, 0.0), (30, 31, 0.3, 0.0, 0.0), (31, 40, 6.0, 0.0, 0.0)]);
+    no_g(&mut d);
+    let slip = |f: f64| Comp::Bellows(crate::model::Bellows { axial: 0.0, lateral: 0.0, angular: 0.0, torsion: 0.0, area: 0.0, tied: false, mass: 0.0, joint: crate::model::JointKind::Slip, pin: [0.0; 3], friction: f });
+    comp(&mut d, 21, slip(f1));
+    comp(&mut d, 31, slip(f2));
+    let mut c = d.m.conds[0].clone();
+    c.p = [0.0; crate::model::N_OPE];
+    c.t[0] = K0 + 100.0;
+    d.apply(Op::Set { item: Item::Cond(c) }).unwrap();
+    sup(&mut d, 10, SupKind::Anchor);
+    sup(&mut d, 40, SupKind::Anchor);
+    let r = analyze(&d.m).unwrap();
+    (d, r)
+}
+
+#[test]
+fn slip_joints_in_series_the_weaker_one_slides() {
+    // Stuck, the line would push on its anchors with about E A α ΔT (about 690 kN for 6" at
+    // 100 °C). With packing friction of 100 kN and 300 kN the force in the line can be no more than
+    // the weaker one's friction: it slides, and the other then holds 100 kN, below its 300 kN, so
+    // it sticks; the anchors carry 100 kN (plus the free-sliding joint's own millionth rate).
+    // Swapped, the other one slides: the order does not matter.
+    for (f1, f2, slides) in [(1e5, 3e5, 0usize), (3e5, 1e5, 1)] {
+        let (d, r) = two_slip_joints(f1, f2);
+        let c = case(&r, "OPE1");
+        assert_eq!(c.status, "ok");
+        let states: Vec<&str> = c.joints.iter().map(|j| j.state).collect();
+        let mut want = vec!["sticking", "sticking"];
+        want[slides] = "sliding";
+        assert_eq!(states, want);
+        let _ = &d;
+        let push = -react(&r, "OPE1", 40)[0];
+        assert!(close(push, 1e5, 1e-3), "{push}");
+        assert!(close(c.joints[slides].friction, -1e5, 1e-9));
+        // The stuck one holds the line's force (it is below its friction), resisting its closing.
+        assert!(c.joints[1 - slides].friction < 0.0 && close(-c.joints[1 - slides].friction, push, 1e-6), "{:?}", c.joints);
+        assert!(c.imbalance < 1e-9);
+        // Cold and weightless, both stick with nothing to hold; ranges say no state.
+        assert!(case(&r, "SUS").joints.iter().all(|j| j.state == "sticking" && j.friction.abs() < 1e-6));
+        assert!(case(&r, "EXP1").joints.iter().all(|j| j.state.is_empty()));
+    }
+    // Both strong enough: both stick, and the line pushes on its anchors as one line would.
+    let (_, r) = two_slip_joints(1e7, 1e7);
+    assert!(case(&r, "OPE1").joints.iter().all(|j| j.state == "sticking"));
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}

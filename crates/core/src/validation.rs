@@ -25,7 +25,7 @@ const LIMITS: &[&str] = &[
     "Branch reinforcement at tees and the pressure ratings of fittings, flanges and valves are not checked.",
     "Local stresses in vessel shells at nozzles are not calculated (the vessel nozzle's flexibility is your input).",
     "Buried pipe: the codes' own rules for restrained buried pipe are not applied.",
-    "The natural modes use lumped masses without rotary inertia; one-way supports and gaps are taken as touching, and friction is left out, in the dynamics.",
+    "The natural modes use lumped masses without rotary inertia; one-way supports and gaps are taken as touching (installed) or as the chosen operating case left them, and friction is left out, in the dynamics.",
     "The public piping benchmark problems published by nuclear regulators (whole lines with modes and spectra) are not yet in the set below; the dynamics are checked against closed-form results.",
     "Nothing here is a certification. Results must be checked by a qualified engineer against the code edition that applies to the project.",
 ];

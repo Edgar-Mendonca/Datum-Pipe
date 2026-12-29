@@ -271,6 +271,83 @@ fn speed_gate_with_friction() {
     assert!(t.elapsed().as_secs_f64() < limit, "{:?}", t.elapsed());
 }
 
+/// The model moved by `by` (every node), laid out again.
+fn moved(m: &Model, by: [f64; 3]) -> Model {
+    let mut m = m.clone();
+    for n in &mut m.nodes {
+        n.x += by[0];
+        n.y += by[1];
+        n.z += by[2];
+    }
+    m.layout().unwrap();
+    m
+}
+
+#[test]
+fn the_checks_do_not_depend_on_where_the_model_is() {
+    // The same model 1000 km away: every case balances as closely (moments are taken about the
+    // model's own centre), with the same support loads and the same contact states.
+    for id in ["pump", "steam", "slip", "buried", "relief", "hinged"] {
+        let m0 = crate::examples::get(id).unwrap();
+        let m1 = moved(&m0, [1e6, 0.0, -1e6]);
+        let (r0, r1) = (crate::solve::analyze(&m0).unwrap(), crate::solve::analyze(&m1).unwrap());
+        assert_eq!(r0.cases.len(), r1.cases.len());
+        let big = r0.cases.iter().flat_map(|c| c.reactions.iter().flat_map(|x| x.f.iter().map(|v| v.abs()))).fold(1.0, f64::max);
+        for (a, b) in r0.cases.iter().zip(&r1.cases) {
+            assert!(a.imbalance < 1e-9 && b.imbalance < 1e-9, "{id} {}: {:e} {:e}", a.name, a.imbalance, b.imbalance);
+            assert!((a.imbalance - b.imbalance).abs() < 1e-9, "{id} {}", a.name);
+            for (x, y) in a.reactions.iter().zip(&b.reactions) {
+                assert!((0..6).all(|k| (x.f[k] - y.f[k]).abs() < 1e-6 * big), "{id} {}: {:?} {:?}", a.name, x.f, y.f);
+            }
+            assert_eq!(a.contacts.iter().map(|c| c.state).collect::<Vec<_>>(), b.contacts.iter().map(|c| c.state).collect::<Vec<_>>(), "{id} {}", a.name);
+            // The moments are about the middle of the model, wherever it is.
+            for d in 3..6 {
+                assert!((a.applied[d] - b.applied[d]).abs() < 1e-6 * big * 100.0, "{id} {}", a.name);
+            }
+        }
+        assert!((0..3).all(|d| (r1.moment_centre[d] - r0.moment_centre[d] - [1e6, 0.0, -1e6][d]).abs() < 1e-6));
+    }
+}
+
+#[test]
+fn a_mechanism_is_found_at_any_scale_and_only_then() {
+    // The L-bend with every length (and the pipe's size) times 1000 and times 1/1000: it still
+    // solves (no false mechanism) and balances; with its anchors made rests it is free to slide,
+    // and that is found at every scale.
+    for s in [1e-3, 1.0, 1e3] {
+        let mut m = crate::examples::get("lbend").unwrap();
+        for e in &mut m.elements {
+            e.d = e.d.map(|v| v * s);
+            // A long-radius bend's radius comes from the nominal size, which does not scale.
+            if let Comp::Bend { .. } = e.comp {
+                e.comp = Comp::Bend { bend: model::BendKind::Custom, r: 1.5 * 0.1524 * s };
+            }
+        }
+        for p in &mut m.pipes {
+            p.od *= s;
+            p.wall *= s;
+            p.corrosion *= s;
+            p.ins_t *= s;
+            p.clad_t *= s;
+        }
+        for n in &mut m.nodes {
+            n.x *= s;
+            n.y *= s;
+            n.z *= s;
+        }
+        m.layout().unwrap();
+        let r = crate::solve::analyze(&m).unwrap_or_else(|e| panic!("scale {s}: {e}"));
+        assert!(r.cases.iter().all(|c| c.imbalance < 1e-9), "scale {s}");
+        let mut free = m.clone();
+        for sp in &mut free.supports {
+            sp.kind = SupKind::Rest;
+            sp.one_way = false;
+        }
+        let e = crate::solve::analyze(&free).unwrap_err();
+        assert!(e.contains("without resistance"), "scale {s}: {e}");
+    }
+}
+
 #[test]
 fn every_example_solves_balances_and_has_no_warnings() {
     for e in crate::examples::list() {

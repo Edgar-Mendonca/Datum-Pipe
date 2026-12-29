@@ -145,9 +145,9 @@ export const JointTable = (p: { r: Results; c?: CaseResult }) => {
   const el = (id: number) => model()?.elements.find(e => e.id === id);
   const rows = () => (p.c ? [p.c] : p.r.cases).filter(c => (c.joints ?? []).length).flatMap(c => c.joints!.map(j => ({ c, j })));
   return <Show when={rows().length} fallback={<p class="muted">{(p.r.cases.some(c => (c.joints ?? []).length)) ? "This case is a combination that drops signs, or the spectrum's: its joint movements are not one case's movements. Pick another case." : "No expansion joints. Set an element's component to an expansion joint, or a hinged, gimbal or slip joint (Properties › Components)."}</p>}>
-    <p class="muted small">The movement across each joint: its change of length (+ opening; its own growth included), the parallel offset of its ends (their mean turn taken out) and the angle between its ends. Compare them with the maker's movement limits. A slip joint's friction is the packing's force on the pipe (+ resisting its opening); a hinged or single joint has no offset of its own.</p>
-    <table class="tbl rtable jtable"><thead><tr><Show when={!p.c}><Th>Case</Th></Show><Th>Element</Th><Th>Kind</Th><Th r>Opening {u("disp")}</Th><Th r>Offset {u("disp")}</Th><Th r>Angle {u("rot")}</Th><Th r>Friction {u("force")}</Th></tr></thead><tbody>
-      <For each={rows()}>{({ c, j }) => { const e = el(j.element); return <tr><Show when={!p.c}><td>{c.name}</td></Show><td>{e ? `${e.from}–${e.to}` : ""}</td><td>{JNAME[j.kind] ?? j.kind}</td><td class="r">{v("disp", j.axial)}</td><td class="r">{v("disp", j.lateral)}</td><td class="r">{v("rot", j.angle)}</td><td class="r">{j.kind === "slip" ? v("force", j.friction) : "—"}</td></tr>; }}</For>
+    <p class="muted small">The movement across each joint: its change of length (+ opening; its own growth included), the parallel offset of its ends (their mean turn taken out) and the angle between its ends. Compare them with the maker's movement limits. A slip joint sticks while the force its sleeve holds is below its packing friction (the force shown is then the one it holds) and slides once it is above (the force is then its friction, against the movement); + resists its opening. A hinged or single joint has no offset of its own.</p>
+    <table class="tbl rtable jtable"><thead><tr><Show when={!p.c}><Th>Case</Th></Show><Th>Element</Th><Th>Kind</Th><Th r>Opening {u("disp")}</Th><Th r>Offset {u("disp")}</Th><Th r>Angle {u("rot")}</Th><Th r>Friction {u("force")}</Th><Th>Slip</Th></tr></thead><tbody>
+      <For each={rows()}>{({ c, j }) => { const e = el(j.element); return <tr><Show when={!p.c}><td>{c.name}</td></Show><td>{e ? `${e.from}–${e.to}` : ""}</td><td>{JNAME[j.kind] ?? j.kind}</td><td class="r">{v("disp", j.axial)}</td><td class="r">{v("disp", j.lateral)}</td><td class="r">{v("rot", j.angle)}</td><td class="r">{j.kind === "slip" ? v("force", j.friction) : "—"}</td><td class="jstate">{j.kind === "slip" ? (j.state ?? "—") : "—"}</td></tr>; }}</For>
     </tbody></table>
   </Show>;
 };
@@ -275,11 +275,17 @@ export const FlangeTable = (p: { c: CaseResult }) => {
   </Show>;
 };
 
+/** Which support states the modes were found in (0.8.4). */
+export const modalStateText = (r: Results) => r.modal_case
+  ? `the one-way rests and gapped supports as ${r.modal_case} left them: ${r.modal_open ? `${r.modal_open} open ${r.modal_open === 1 ? "one adds" : "ones add"} nothing, the touching ones as in that case` : "every one touching in that case"}.`
+  : "installed: every one-way rest and gapped support taken as touching.";
+
 export const ModesTable = (p: { r: Results; print?: boolean }) => {
   const list = () => p.r.modes ?? [];
   const cum = (k: number, d: number) => list().slice(0, k + 1).reduce((s, m) => s + m.mass_frac[d], 0);
   return <Show when={list().length} fallback={<p class="muted">No natural modes. Set the number to find under Dynamics in Analysis settings (select nothing on the Model view), then analyze.</p>}>
-    <p class="muted small">Natural frequencies of the piping as it stands in operation, with its contents, insulation and rigid parts as masses at the points; one-way rests and gaps taken as touching, friction left out. The effective mass of each mode is a share of the mass that moves in each direction (X {num(p.r.mass?.[0] ?? 0, 4)}, Y {num(p.r.mass?.[1] ?? 0, 4)}, Z {num(p.r.mass?.[2] ?? 0, 4)} kg).</p>
+    <p class="muted small">Natural frequencies of the piping as it stands in operation, with its contents, insulation and rigid parts as masses at the points; friction left out (at supports and in slip joints). The effective mass of each mode is a share of the mass that moves in each direction (X {num(p.r.mass?.[0] ?? 0, 4)}, Y {num(p.r.mass?.[1] ?? 0, 4)}, Z {num(p.r.mass?.[2] ?? 0, 4)} kg).</p>
+    <p class="small mstate"><b>Support state:</b> {modalStateText(p.r)}</p>
     <Show when={(p.r.divided ?? []).length}><p class="muted small mdivided">Divided for the dynamics only (0.7.30), so each span's own bending is in the modes: {(p.r.divided ?? []).map(([id, k]) => { const e = model()?.elements.find(x => x.id === id); return `${e ? `${e.from}–${e.to}` : id} into ${k}`; }).join(", ")}. The static analysis and the nodes are as you drew them.</p></Show>
     <table class="tbl rtable"><thead><tr><Th>Mode</Th><Th r>Frequency Hz</Th><Th r>Period s</Th><Th r>Mass X %</Th><Th r>Mass Y %</Th><Th r>Mass Z %</Th><Th r>Total X %</Th><Th r>Total Y %</Th><Th r>Total Z %</Th><Show when={!p.print}><th /></Show></tr></thead><tbody>
       <For each={list()}>{(m, k) => <tr><td>{m.n}</td><td class="r">{num(m.freq, 4)}</td><td class="r">{num(m.period, 4)}</td><For each={[0, 1, 2]}>{d => <td class="r">{num(100 * m.mass_frac[d], 3)}</td>}</For><For each={[0, 1, 2]}>{d => <td class="r">{num(100 * cum(k(), d), 3)}</td>}</For><Show when={!p.print}><td><button class="btn sm" title="Draw this mode moving in the 3D view" onClick={() => { setModeNo(k()); setView("model"); }}>Show</button></td></Show></tr>}</For></tbody></table>
@@ -306,7 +312,7 @@ export const Walls = (p: { r: Results }) => {
 
 export const Equilibrium = (p: { r: Results }) => (
   <>
-    <p class="muted small">For every case, the applied loads (weight, extra loads) and the support reactions are added up independently: they must balance. Moments are about the origin.</p>
+    <p class="muted small">For every case, the applied loads (weight, extra loads) and the support reactions are added up independently: they must balance. Moments are about the middle of the model{p.r.moment_centre ? ` (${p.r.moment_centre.map(x => v("len", x)).join(", ")} ${unit("len")})` : ""}, so where the model sits does not change the check.</p>
     <table class="tbl"><thead><tr><Th>Case</Th><Th r>Σ FX loads {u("force")}</Th><Th r>Σ FX reactions</Th><Th r>Σ FY loads</Th><Th r>Σ FY reactions</Th><Th r>Σ FZ loads</Th><Th r>Σ FZ reactions</Th><Th r>Σ M loads {u("moment")}</Th><Th r>Σ M reactions</Th><Th r>Imbalance</Th></tr></thead><tbody>
       <For each={p.r.cases}>{c => <tr><td>{c.name}</td><For each={[0, 1, 2]}>{k => <><td class="r">{v("force", c.applied[k])}</td><td class="r">{v("force", c.reacted[k])}</td></>}</For>
         <td class="r">{v("moment", Math.hypot(c.applied[3], c.applied[4], c.applied[5]))}</td><td class="r">{v("moment", Math.hypot(c.reacted[3], c.reacted[4], c.reacted[5]))}</td>

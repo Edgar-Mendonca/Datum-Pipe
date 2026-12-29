@@ -129,7 +129,8 @@ pub struct CaseResult {
     pub nozzles: Vec<NozzleLoad>,
     /// The code stress at every segment end (sustained, expansion range, occasional cases).
     pub stresses: Vec<Stress>,
-    /// Sum of the applied loads and of the reactions (forces, and moments about the origin).
+    /// Sum of the applied loads and of the reactions (forces, and moments about the model's centre,
+    /// `Results::moment_centre`; about the origin before 0.8.4).
     pub applied: [f64; 6],
     pub reacted: [f64; 6],
     pub imbalance: f64,
@@ -174,7 +175,8 @@ pub struct Unchecked {
 
 /// An expansion joint's movement in one case (0.7.16): the change of length across it (+ opening),
 /// the parallel offset of its ends (the ends' mean rotation taken out) and the angle between its
-/// ends (rad), and a slip joint's packing friction on the pipe (N, + resisting its opening).
+/// ends (rad), and a slip joint's packing force on the pipe (N, + resisting its opening): its
+/// friction while it slides, the force its sleeve holds while it sticks.
 #[derive(Clone, Debug, Serialize)]
 pub struct JointMove {
     pub element: u32,
@@ -184,6 +186,11 @@ pub struct JointMove {
     pub lateral: f64,
     pub angle: f64,
     pub friction: f64,
+    /// A slip joint's state in a load case (0.8.4): "sticking", "sliding" or "free" (no packing
+    /// friction, or a case solved with another's support states); "" for other joints and in
+    /// ranges and combinations.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub state: &'static str,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -214,6 +221,13 @@ pub struct Results {
     pub vessel_links: Vec<crate::vessel::LinkCheck>,
     /// Natural modes, lowest first (0.4.1).
     pub modes: Vec<Mode>,
+    /// 0.8.4: the load case whose support states the modes were found in ("" = installed: every
+    /// one-way rest and gap touching), and how many one-way or gapped supports were open in it.
+    pub modal_case: String,
+    pub modal_open: usize,
+    /// 0.8.4: the point the equilibrium check takes the moments about (the middle of the model's
+    /// extent), so where the model sits does not change it.
+    pub moment_centre: [f64; 3],
     /// The mass that moves in each direction (kg), for the participation fractions.
     pub mass: [f64; 3],
     /// Each support's design loads over the load cases (0.7.7), and the cases they are taken from.
@@ -854,6 +868,28 @@ const NI: usize = 7;
 /// (1 N/mm): only used when the case could not be solved without it.
 const K_OPEN: f64 = 1e3;
 
+/// A slip joint with packing friction (0.8.4): its ends' points, its axis, the friction (N), the
+/// stiffness that holds its sleeve while it sticks (the pipe's EA over the joint's length, times the
+/// rigid factor), and the joint body's own growth in the case being solved (its thermal strain,
+/// pressure elongation and cold spring times its length), which a stuck sleeve still lets it grow.
+#[derive(Clone, Copy)]
+struct Slip {
+    seg: usize,
+    a: usize,
+    b: usize,
+    t: V,
+    ff: f64,
+    ks: f64,
+    free: f64,
+}
+
+impl Slip {
+    /// The sleeve's own sliding (+ opening) along its axis: the ends' movement less the body's growth.
+    fn slid(&self, u: &[f64]) -> f64 {
+        (0..3).map(|d| (u[6 * self.b + d] - u[6 * self.a + d]) * self.t[d]).sum::<f64>() - self.free
+    }
+}
+
 /// One case solved with its one-way and gapped supports.
 struct CondSolve {
     u: Vec<f64>,
@@ -871,8 +907,21 @@ struct CondSolve {
     soft: bool,
     /// Per support with friction: the force on the pipe, the support's load, and its state.
     friction: Vec<(V, f64, &'static str)>,
-    /// Per soil spring: the force on the pipe and whether it has yielded.
+    /// Per soil spring: the force on the pipe and whether it has yielded; and its state (±1 elastic
+    /// on that side, ±2 yielded), for the dynamics in the operating state.
     soil: Vec<(V, bool)>,
+    sstate: Vec<i8>,
+    /// Per slip joint (0.8.4): its packing's force on the pipe (+ resisting its opening) and
+    /// whether it sticks or slides.
+    slip: Vec<(f64, &'static str)>,
+}
+
+/// A slip joint's state while a case settles: sticking (its sleeve held where it was installed), or
+/// sliding with the packing's force (+ resisting its opening).
+#[derive(Clone, Copy, PartialEq)]
+enum SlipState {
+    Stick,
+    Slide(f64),
 }
 
 /// Solve one case with its one-way and gapped supports and its friction: start touching (a one-way
@@ -880,7 +929,7 @@ struct CondSolve {
 /// is wrong (and every sliding force that moved), until none changes. If the open supports leave the
 /// piping free to move, they keep a light stiffness (K_OPEN).
 #[allow(clippy::too_many_arguments)]
-fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], conds: &[Cond], frics: &[Fric], soils: &[SoilSp], lin: &Linear, dcase: u8, locked: Option<&[i8]>) -> Result<CondSolve, String> {
+fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], conds: &[Cond], frics: &[Fric], soils: &[SoilSp], slips: &[Slip], lin: &Linear, dcase: u8, locked: Option<&[i8]>) -> Result<CondSolve, String> {
     // Locked (0.7.8): the states another case left, kept; a closed gap holds the pipe where it is.
     let mut state: Vec<i8> = match locked {
         Some(st) => st.to_vec(),
@@ -905,6 +954,10 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
     // had (a limit raised by other supports' friction must not feed itself).
     let mut nflips: Vec<u32> = vec![0; cts.len()];
     let mut one_at_a_time = false;
+    // Slip joints (0.8.4) start sticking; when their patterns repeat, one changes at a time.
+    let mut jstate: Vec<SlipState> = vec![SlipState::Stick; slips.len()];
+    let mut seen_j: Vec<Vec<bool>> = vec![vec![false; slips.len()]];
+    let mut slip_one = false;
     let u0 = |c: &Cond| if dcase > 0 { c.u0[dcase as usize - 1] } else { 0.0 };
     let gap_of = |c: &Cond| if locked.is_some() { 0.0 } else { c.gap };
     let fscale = f.iter().map(|v| v.abs()).fold(0.0, f64::max).max(1.0);
@@ -954,6 +1007,32 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
                 }
                 if s.abs() == 2 {
                     f2[6 * sp.pt + a] += sp.force(s, 0.0) * sp.dir[a];
+                }
+            }
+        }
+        // Slip joints: a sticking one holds its two ends together along its axis (a stiff link
+        // between them); a sliding one pushes them apart or together with its packing's force.
+        for (j, sl) in slips.iter().enumerate() {
+            match jstate[j] {
+                SlipState::Stick => {
+                    for a in 0..3 {
+                        for b in 0..3 {
+                            let kv = sl.ks * sl.t[a] * sl.t[b];
+                            s2.add(6 * sl.a + a, 6 * sl.a + b, kv);
+                            s2.add(6 * sl.b + a, 6 * sl.b + b, kv);
+                            s2.add(6 * sl.a + a, 6 * sl.b + b, -kv);
+                            s2.add(6 * sl.b + a, 6 * sl.a + b, -kv);
+                        }
+                        // The link's own length grows with the joint's body.
+                        f2[6 * sl.a + a] -= sl.ks * sl.free * sl.t[a];
+                        f2[6 * sl.b + a] += sl.ks * sl.free * sl.t[a];
+                    }
+                }
+                SlipState::Slide(fj) => {
+                    for d in 0..3 {
+                        f2[6 * sl.a + d] += fj * sl.t[d];
+                        f2[6 * sl.b + d] -= fj * sl.t[d];
+                    }
                 }
             }
         }
@@ -1042,6 +1121,7 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
         let used = state.clone();
         let mut changed = false;
         // Soil: the force each spring put on the pipe in this solve, and its state for the next.
+        let sstate_used = sstate.clone();
         let mut sout = Vec::with_capacity(soils.len());
         for (i, sp) in soils.iter().enumerate() {
             let v = dot(sp.dir, disp(&u, sp.pt));
@@ -1240,9 +1320,47 @@ fn solve_conditional(sys: &System, held: &[bool], f: &[f64], fixed: &[f64], cond
             }
             seen_f.push(pattern);
         }
+        // Slip joints: a sticking one slides once the force its sleeve holds is over its friction
+        // (then the friction opposes that movement); a sliding one sticks once, with its friction
+        // acting, it would move the other way (the push on it is less than the friction).
+        let mut jout = Vec::with_capacity(slips.len());
+        let mut jflips: Vec<(usize, SlipState, f64)> = vec![];
+        for (j, sl) in slips.iter().enumerate() {
+            let du = sl.slid(&u);
+            match jstate[j] {
+                SlipState::Stick => {
+                    let held_f = sl.ks * du;
+                    jout.push((held_f, "sticking"));
+                    if held_f.abs() > sl.ff + 1e-9 * fscale.max(sl.ff) {
+                        jflips.push((j, SlipState::Slide(du.signum() * sl.ff), held_f.abs() / sl.ff));
+                    }
+                }
+                SlipState::Slide(fj) => {
+                    jout.push((fj, "sliding"));
+                    if du * fj <= 0.0 {
+                        jflips.push((j, SlipState::Stick, du.abs() * sl.ks / sl.ff));
+                    }
+                }
+            }
+        }
+        if slip_one && jflips.len() > 1 {
+            let best = jflips.iter().cloned().fold(jflips[0], |a, b| if b.2 > a.2 { b } else { a });
+            jflips = vec![best];
+        }
+        for &(j, next, _) in &jflips {
+            jstate[j] = next;
+            changed = true;
+        }
+        if !jflips.is_empty() {
+            let pattern: Vec<bool> = jstate.iter().map(|x| matches!(x, SlipState::Slide(_))).collect();
+            if seen_j.contains(&pattern) {
+                slip_one = true;
+            }
+            seen_j.push(pattern);
+        }
         if !changed || iter >= MAX_ITER {
             // The states this solve used, so the loads always match it (also when it did not settle).
-            return Ok(CondSolve { u, ku, f: f2, state: used, spring_k, share, iterations: iter, stats, settled: !changed, soft, friction: fout, soil: sout });
+            return Ok(CondSolve { u, ku, f: f2, state: used, spring_k, share, iterations: iter, stats, settled: !changed, soft, friction: fout, soil: sout, sstate: sstate_used, slip: jout });
         }
     }
 }
@@ -1865,33 +1983,39 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     // each case is solved by iteration with its own support states.
     let dcases: Vec<u8> = sums.iter().map(|c| match c.recipe { Recipe::Sum { d, .. } => d, _ => 0 }).collect();
     // The cases solved with another case's support states (0.7.8): that case comes before them.
-    let locked_case: Vec<bool> = sums.iter().enumerate().map(|(k, c)| c.states != 0 && sums.iter().position(|x| x.id == c.states).is_some_and(|j| j < k) && !(conds.is_empty() && frics.is_empty() && soils.is_empty())).collect();
-    // Slip joints' packing friction (0.7.16): in the cases with temperature, a pair of forces at the
-    // joint's ends that resists its sliding, in the direction it slides when solved without them
-    // (a second solve). It is self-balancing, so the loads on the supports change but not their sum.
-    let slips: Vec<(usize, usize, usize, V, f64)> = g.segs.iter().enumerate().filter_map(|(i, s)| s.bellows.filter(|b| b.joint == JointKind::Slip && b.friction > 0.0).map(|b| (i, s.a, s.b, unit(sub(parts[i].el.line.end(), parts[i].el.line.start())), b.friction))).collect();
-    let hot: Vec<bool> = sums.iter().map(|c| matches!(c.recipe, Recipe::Sum { t, .. } if t > 0)).collect();
-    let mut slip_f: Vec<Vec<f64>> = vec![vec![0.0; slips.len()]; sums.len()];
-    let opening = |u: &[f64], a: usize, b: usize, t: V| (0..3).map(|d| (u[6 * b + d] - u[6 * a + d]) * t[d]).sum::<f64>();
-    let wlen = warnings.len();
-    let mut pass = 0;
-    let (sols, ku, rhs_f, states, springs_k, shares, iters, frout, soilout, stats) = loop {
-    warnings.truncate(wlen);
-    let out = if conds.is_empty() && frics.is_empty() && soils.is_empty() {
+    // Slip joints' packing friction (0.8.4; a second solve with the friction always sliding before):
+    // each joint sticks or slides in the contact iteration, case by case, like a support's friction.
+    let slips: Vec<Slip> = g.segs.iter().enumerate().filter_map(|(i, s)| s.bellows.filter(|b| b.joint == JointKind::Slip && b.friction > 0.0).map(|b| {
+        let (pa, pb) = (parts[i].el.line.start(), parts[i].el.line.end());
+        let l = norm(sub(pb, pa)).max(1e-9);
+        Slip { seg: i, a: s.a, b: s.b, t: unit(sub(pb, pa)), ff: b.friction, ks: parts[i].e_cold * parts[i].sec.0.a * crate::elements::RIGID_FACTOR / l, free: 0.0 }
+    })).collect();
+    let nonlin = !(conds.is_empty() && frics.is_empty() && soils.is_empty() && slips.is_empty());
+    let locked_case: Vec<bool> = sums.iter().enumerate().map(|(k, c)| c.states != 0 && sums.iter().position(|x| x.id == c.states).is_some_and(|j| j < k) && nonlin).collect();
+    let (sols, ku, rhs_f, states, springs_k, shares, iters, frout, soilout, soilst, slipout, stats) = if !nonlin {
         let (sols, stats) = sys.solve_many(&held, &rhs).map_err(|e| locate_free(e, &g))?;
         let ku: Vec<Vec<f64>> = sols.iter().map(|u| sys.mul(u)).collect();
         let n_c = sols.len();
-        (sols, ku, rhs.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), vec![vec![]; n_c], vec![vec![]; n_c], vec![vec![]; n_c], vec![1u32; n_c], vec![vec![]; n_c], vec![vec![]; n_c], stats)
+        (sols, ku, rhs.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), vec![vec![]; n_c], vec![vec![]; n_c], vec![vec![]; n_c], vec![1u32; n_c], vec![vec![]; n_c], vec![vec![]; n_c], vec![vec![]; n_c], vec![vec![]; n_c], stats)
     } else {
-        let (mut sols, mut kus, mut fs, mut sts, mut sks, mut shs, mut its, mut frs, mut sos) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+        let (mut sols, mut kus, mut fs, mut sts, mut sks, mut shs, mut its, mut frs, mut sos, mut sss, mut sls) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
         let lin = Linear { owners: &hold_owner, springs: &springs };
         let mut stats = Stats::default();
         for (k, (f, fixed)) in rhs.iter().enumerate() {
-            // A case solved with another's support states (0.7.8): those states, and no friction.
+            // A case solved with another's support states (0.7.8): those states, and no friction
+            // (at supports or in slip joints).
             let from = (sums[k].states != 0).then(|| sums.iter().position(|x| x.id == sums[k].states)).flatten().filter(|&j| j < k);
             let locked: Option<Vec<i8>> = from.map(|j| { let st: &Vec<i8> = &sts[j]; st.clone() });
             let no_fric: Vec<Fric> = vec![];
-            let cs = solve_conditional(&sys, &held, f, fixed, &conds, if locked.is_some() { &no_fric } else { &frics }, &soils, &lin, dcases[k], locked.as_deref()).map_err(|e| {
+            // Each slip joint's own growth in this case.
+            let Recipe::Sum { t, cs: cold, .. } = sums[k].recipe else { unreachable!() };
+            let slips_k: Vec<Slip> = if locked.is_some() { vec![] } else {
+                slips.iter().map(|sl| {
+                    let st = if t > 0 { parts[sl.seg].strain[t as usize - 1] } else { 0.0 } + p_grows(sums[k]).map_or(0.0, |pi| parts[sl.seg].pstrain[pi]) + if cold { parts[sl.seg].cs } else { 0.0 };
+                    Slip { free: st * parts[sl.seg].el.line.length(), ..*sl }
+                }).collect()
+            };
+            let cs = solve_conditional(&sys, &held, f, fixed, &conds, if locked.is_some() { &no_fric } else { &frics }, &soils, &slips_k, &lin, dcases[k], locked.as_deref()).map_err(|e| {
                 let e = locate_free(e, &g);
                 if e.contains("without resistance") && !e.contains(" at node ") {
                     format!("In case {}, with the one-way rests that lift off, the gaps that stay open and the supports that slide, the piping can move without resistance. Add a support that holds it both ways, such as a guide or an anchor.", sums[k].name)
@@ -1903,7 +2027,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 warnings.push(format!("In case {}, nothing but open gaps or sliding friction holds the piping in some direction: those supports were given a light stiffness of 1 N/mm so the case could be solved. Their small loads are in the support loads.", sums[k].name));
             }
             if !cs.settled {
-                warnings.push(format!("In case {} the one-way and gapped supports and friction did not settle after {MAX_ITER} solves: its results are not valid, and none of its checks is a pass. Check for supports that fight each other.", sums[k].name));
+                warnings.push(format!("In case {} the one-way and gapped supports, friction and slip joints did not settle after {MAX_ITER} solves: its results are not valid, and none of its checks is a pass. Check for supports that fight each other.", sums[k].name));
             }
             solved_as.insert(sums[k].id, if !cs.settled { "not settled" } else if cs.soft { "stabilized" } else { "ok" });
             stats.equations = cs.stats.equations;
@@ -1918,40 +2042,26 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             its.push(cs.iterations);
             frs.push(cs.friction);
             sos.push(cs.soil);
+            sss.push(cs.sstate);
+            sls.push(cs.slip);
         }
-        (sols, kus, fs, sts, sks, shs, its, frs, sos, stats)
+        (sols, kus, fs, sts, sks, shs, its, frs, sos, sss, sls, stats)
     };
-    if pass == 0 && !slips.is_empty() && hot.iter().any(|x| *x) {
-        pass = 1;
-        for (k, u) in out.0.iter().enumerate().filter(|(k, _)| hot[*k]) {
-            for (j, &(_, a, b, t, ff)) in slips.iter().enumerate() {
-                let du = opening(u, a, b, t);
-                if du.abs() < 1e-9 {
-                    continue;
-                }
-                let fj = du.signum() * ff;
-                slip_f[k][j] = fj;
-                for d in 0..3 {
-                    rhs[k].0[6 * a + d] += fj * t[d];
-                    rhs[k].0[6 * b + d] -= fj * t[d];
-                }
-            }
-        }
-        continue;
-    }
-    break out;
-    };
-    for (k, u) in sols.iter().enumerate() {
-        for (j, &(i, a, b, t, _)) in slips.iter().enumerate() {
-            if slip_f[k][j] != 0.0 && opening(u, a, b, t) * slip_f[k][j] <= 0.0 {
-                let el = m.elements.iter().find(|e| e.id == g.segs[i].element);
-                warnings.push(format!("In case {} the slip joint {} sticks: its packing friction is more than the force that moves it. It was taken as sliding, so its friction there is the most it could be: check the loads on its anchors.", sums[k].name, el.map_or(String::new(), |e| format!("{}–{}", e.from, e.to))));
-            }
-        }
-    }
     // ---------------------------------------------------------------- natural modes
     // Lumped masses: each segment's mass split between its ends (translations only); one-way rests
-    // and gaps taken as touching, friction left out; hangers and springs as they are.
+    // and gaps taken as touching (installed) or as the chosen operating case left them (0.8.4),
+    // friction left out (at supports and in slip joints); hangers and springs as they are.
+    let modal_n = m.settings.modal_state;
+    let modal_k: Option<usize> = (modal_n > 0).then(|| {
+        let ok = |c: &&LoadCase| c.kind == CaseKind::Ope && c.states == 0 && matches!(c.recipe, Recipe::Sum { t, d, wind: false, seis: false, relief: false, neg: false, .. } if t == modal_n && d == modal_n);
+        sums.iter().position(|c| ok(c) && c.name == format!("OPE{modal_n}")).or_else(|| sums.iter().position(ok))
+    }).flatten();
+    if m.settings.modes > 0 && modal_n > 0 && modal_k.is_none() {
+        warnings.push(format!("The modes were asked for in operating case {modal_n}, but no load case is that operating case: they are for the installed state (every one-way rest and gap touching)."));
+    }
+    let modal_case = modal_k.map_or(String::new(), |k| sums[k].name.clone());
+    // The supports open in that state: they add nothing to the dynamic stiffness.
+    let modal_open: Vec<usize> = modal_k.map_or(vec![], |k| (0..conds.len()).filter(|&i| states[k].get(i) == Some(&0)).collect());
     let (mut modes, mut mass_tot) = (vec![], [0.0; 3]);
     let mut dyn_sys = System::new(n);
     // The lumped mass of every unknown (kept for the missing-mass correction).
@@ -1974,16 +2084,24 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
         }
         dyn_sys.k = sys.k.clone();
-        // Soil: its elastic stiffness (the stiffer side for up and down).
-        for sp in &soils {
-            let kk = sp.k[0].max(sp.k[1]);
+        // Soil: its elastic stiffness (installed: the stiffer side for up and down; in an operating
+        // state, the side the case pressed it to, also where it yielded, since a small movement
+        // about a yielded state unloads elastically).
+        for (j, sp) in soils.iter().enumerate() {
+            let kk = match modal_k.and_then(|k| soilst[k].get(j).copied()) {
+                Some(st) => sp.k[if st > 0 { 0 } else { 1 }],
+                None => sp.k[0].max(sp.k[1]),
+            };
             for i in 0..3 {
                 for j in 0..3 {
                     dyn_sys.add(6 * sp.pt + i, 6 * sp.pt + j, kk * sp.dir[i] * sp.dir[j]);
                 }
             }
         }
-        for cd in &conds {
+        for (i, cd) in conds.iter().enumerate() {
+            if modal_open.contains(&i) {
+                continue;
+            }
             let kk = if cd.k == 0.0 { RIGID } else { cd.k };
             for i in 0..3 {
                 for j in 0..3 {
@@ -2013,7 +2131,24 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
             Ok((out, sh))
         };
-        (modes, shapes) = find(&dyn_sys, &held_d, &mass, &mass_tot)?;
+        (modes, shapes) = match find(&dyn_sys, &held_d, &mass, &mass_tot) {
+            Ok(x) => x,
+            // In an operating state the open supports can leave the piping free to move: they keep
+            // the light stiffness (1 N/mm), as in a case solved that way.
+            Err(e) if e.contains("without resistance") && !modal_open.is_empty() => {
+                for &i in &modal_open {
+                    let cd = &conds[i];
+                    for a in 0..3 {
+                        for b in 0..3 {
+                            dyn_sys.add(6 * cd.pt + a, 6 * cd.pt + b, K_OPEN * cd.dir[a] * cd.dir[b]);
+                        }
+                    }
+                }
+                warnings.push(format!("In the support state of {modal_case}, the open supports leave the piping free to move in some direction: they were given a light stiffness of 1 N/mm for the modes, so the lowest modes may be that movement."));
+                find(&dyn_sys, &held_d, &mass, &mass_tot)?
+            }
+            Err(e) => return Err(e),
+        };
         // 0.7.26: the masses are lumped at the points, so a straight span between two points
         // cannot bend in a mode faster than its own lowest bending frequency (pinned at both ends,
         // π/2 √(EI/m)/L²). Where that is below the highest frequency the analysis needs, the span
@@ -2167,6 +2302,19 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         }
     };
     // ---------------------------------------------------------------- results per case
+    // 0.8.4: the moments of the equilibrium check are taken about the middle of the model's extent
+    // (they were about the origin, so a model far from it hid a real moment imbalance).
+    let centre: V = {
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in &g.points {
+            for d in 0..3 {
+                lo[d] = lo[d].min(p.p[d]);
+                hi[d] = hi[d].max(p.p[d]);
+            }
+        }
+        if g.points.is_empty() { [0.0; 3] } else { std::array::from_fn(|d| 0.5 * (lo[d] + hi[d])) }
+    };
+    let at = |p: V| sub(p, centre);
     let mut by_id: HashMap<u32, CaseResult> = HashMap::new();
     let mut raw: HashMap<u32, Vec<[[f64; 6]; 2]>> = HashMap::new();
     // 0.7.25: the forces inside each straight pipe at fixed points (every eighth of its length), so a
@@ -2280,18 +2428,18 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 for (i, p) in parts.iter().enumerate() {
                     let (q, dq, _) = q_of(i);
                     let l = p.el.line.length();
-                    let mut mq = cross(p.el.line.pint(0.0, l), q);
+                    let mut mq = cross(sub(p.el.line.pint(0.0, l), scale(centre, l)), q);
                     let mut fq = scale(q, l);
                     // A load changing along a straight pipe (wind with height): its own resultant,
                     // ∫ dq τ/L dτ = dq L/2, and moment ∫ (a + t τ) × dq τ/L dτ = (a L/2 + t L²/3) × dq.
                     if dq != [0.0; 3] {
-                        let (a, t) = (p.el.line.start(), unit(sub(p.el.line.end(), p.el.line.start())));
+                        let (a, t) = (at(p.el.line.start()), unit(sub(p.el.line.end(), p.el.line.start())));
                         if matches!(p.el.line, crate::elements::Line::Straight { .. }) {
                             fq = add(fq, scale(dq, l / 2.0));
                             mq = add(mq, cross(add(scale(a, l / 2.0), scale(t, l * l / 3.0)), dq));
                         } else {
                             fq = add(fq, scale(dq, l / 2.0));
-                            mq = add(mq, cross(p.el.line.pint(0.0, l), scale(dq, 0.5)));
+                            mq = add(mq, cross(sub(p.el.line.pint(0.0, l), scale(centre, l)), scale(dq, 0.5)));
                         }
                     }
                     for d in 0..3 {
@@ -2302,7 +2450,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 for pl in pats_of(w, pats).into_iter().map(|k| &point_loads[k]) {
                     for pt in 0..np {
                         let f3 = [pl[6 * pt], pl[6 * pt + 1], pl[6 * pt + 2]];
-                        let mo = cross(g.points[pt].p, f3);
+                        let mo = cross(at(g.points[pt].p), f3);
                         for d in 0..3 {
                             applied[d] += f3[d];
                             applied[3 + d] += pl[6 * pt + 3 + d] + mo[d];
@@ -2313,7 +2461,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     for pt in 0..np {
                         let tr = &thrust_rhs[pcase as usize - 1];
                         let f3 = [tr[6 * pt], tr[6 * pt + 1], tr[6 * pt + 2]];
-                        let mo = cross(g.points[pt].p, f3);
+                        let mo = cross(at(g.points[pt].p), f3);
                         for d in 0..3 {
                             applied[d] += f3[d];
                             applied[3 + d] += mo[d];
@@ -2323,7 +2471,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 if relief {
                     for pt in 0..np {
                         let f3 = [relief_loads[6 * pt], relief_loads[6 * pt + 1], relief_loads[6 * pt + 2]];
-                        let mo = cross(g.points[pt].p, f3);
+                        let mo = cross(at(g.points[pt].p), f3);
                         for d in 0..3 {
                             applied[d] += f3[d];
                             applied[3 + d] += mo[d];
@@ -2342,7 +2490,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                         None => soil.push(crate::soil::SoilLoad { element: sp.element, node: g.points[sp.pt].node, point: sp.pt, force: fv, yielded: y }),
                     }
                 }
-                let reacted = add6(sum_reactions(&g, &reactions), soil_sum(&g, &soil));
+                let reacted = add6(sum_reactions(&g, &reactions, centre), soil_sum(&g, &soil, centre));
                 let (mut raw_glob, cr) = (glob.clone(), CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts, iterations: iters[k], friction, equipment: vec![], flanges: vec![], spectrum: false, combined: false, soil, joints: vec![], status: "ok", unchecked: 0 });
                 raw.insert(c.id, std::mem::take(&mut raw_glob));
                 cr
@@ -2362,7 +2510,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 }).collect();
                 let applied: [f64; 6] = std::array::from_fn(|d| ra.applied[d] - rb.applied[d]);
                 let soil: Vec<crate::soil::SoilLoad> = ra.soil.iter().zip(&rb.soil).map(|(x, y)| crate::soil::SoilLoad { force: sub(x.force, y.force), yielded: x.yielded || y.yielded, ..x.clone() }).collect();
-                let reacted = add6(sum_reactions(&g, &reactions), soil_sum(&g, &soil));
+                let reacted = add6(sum_reactions(&g, &reactions, centre), soil_sum(&g, &soil, centre));
                 raw.insert(c.id, glob);
                 CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: false, combined: false, soil, joints: vec![], status: "ok", unchecked: 0 }
             }
@@ -2405,7 +2553,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 let reactions: Vec<Reaction> = rs[0].0.reactions.iter().map(|x| Reaction { support: x.support, node: x.node, f: std::array::from_fn(|d| comb(&|r, _| r.reactions.iter().find(|y| y.support == x.support).map_or(0.0, |y| y.f[d]))) }).collect();
                 let applied: [f64; 6] = std::array::from_fn(|d| comb(&|r, _| r.applied[d]));
                 let soil: Vec<crate::soil::SoilLoad> = rs[0].0.soil.iter().enumerate().map(|(i, x)| crate::soil::SoilLoad { force: std::array::from_fn(|d| comb(&|r, _| r.soil.get(i).map_or(0.0, |y| y.force[d]))), yielded: rs.iter().any(|(r, _, _)| r.soil.get(i).is_some_and(|y| y.yielded)), ..x.clone() }).collect();
-                let reacted = add6(sum_reactions(&g, &reactions), soil_sum(&g, &soil));
+                let reacted = add6(sum_reactions(&g, &reactions, centre), soil_sum(&g, &soil, centre));
                 raw.insert(c.id, glob);
                 CaseResult { id: c.id, name: c.name.clone(), kind: c.kind, disp, forces: vec![], reactions, nozzles: vec![], stresses: vec![], applied, reacted, imbalance: 0.0, worst: None, contacts: vec![], iterations: 0, friction: vec![], equipment: vec![], flanges: vec![], spectrum: false, combined: rule != ComboRule::Algebraic, soil, joints: vec![], status: "ok", unchecked: 0 }
             }
@@ -2957,7 +3105,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             res.nozzles.push(NozzleLoad { nozzle: zid, node: z.node, local, shear, bending, ratios, pass: checked.then(|| ratios.iter().all(|r| *r <= 1.0)) });
         }
         // A combined spectrum's values have no signs: equilibrium does not apply to it.
-        res.imbalance = if res.spectrum || res.combined { 0.0 } else { imbalance(&g, res, wscale) };
+        res.imbalance = if res.spectrum || res.combined { 0.0 } else { imbalance(&g, res, wscale, centre) };
         // Rotating equipment: in the cases that are loads (not ranges between two cases).
         if m.cases.iter().any(|c| c.id == res.id && matches!(c.recipe, Recipe::Sum { .. })) {
             res.equipment = m.equipment.iter().map(|e| crate::equip::check(e, &at)).collect();
@@ -3059,7 +3207,8 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 let mean = scale(add(ta, tb), 0.5);
                 let rel = sub(du, cross(mean, sub(pb, pa)));
                 let dth = sub(tb, ta);
-                let j = slips.iter().position(|x| x.0 == i);
+                let j = slips.iter().position(|x| x.seg == i);
+                let slip = match (k, j) { (Some(k), Some(j)) => slipout[k].get(j).copied().unwrap_or((0.0, "free")), (_, Some(_)) => (0.0, ""), _ => (0.0, if s.bellows.is_some_and(|b| b.joint == JointKind::Slip) && k.is_some() { "free" } else { "" }) };
                 JointMove {
                     element: s.element,
                     seg: i,
@@ -3067,7 +3216,8 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     axial: dot(t, du),
                     lateral: norm(sub(rel, scale(t, dot(rel, t)))),
                     angle: norm(sub(dth, scale(t, dot(dth, t)))),
-                    friction: match (k, j) { (Some(k), Some(j)) => slip_f[k][j], _ => 0.0 },
+                    friction: slip.0,
+                    state: slip.1,
                 }
             }).collect();
         }
@@ -3110,15 +3260,14 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     if !unchecked.is_empty() {
         warnings.push(format!("The code stresses of {} {} were not checked (the stress summary lists them): their cases are incomplete, not passes.", unchecked.iter().map(|u| u.element).collect::<std::collections::HashSet<_>>().len(), if unchecked.len() == 1 { "element" } else { "elements" }));
     }
-    Ok(Results { divided, hot, basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, mass: mass_tot, design, design_cases })
+    Ok(Results { divided, hot, basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, modal_case, modal_open: modal_open.len(), moment_centre: centre, mass: mass_tot, design, design_cases })
 }
 
-/// The reactions' total force and moment about the origin.
-/// The soil's loads summed as forces and moments about the origin.
-fn soil_sum(g: &Geom, soil: &[crate::soil::SoilLoad]) -> [f64; 6] {
+/// The soil's loads summed as forces and moments about the point `c`.
+fn soil_sum(g: &Geom, soil: &[crate::soil::SoilLoad], c: V) -> [f64; 6] {
     let mut s = [0.0; 6];
     for x in soil {
-        let mo = cross(g.points[x.point].p, x.force);
+        let mo = cross(sub(g.points[x.point].p, c), x.force);
         for d in 0..3 {
             s[d] += x.force[d];
             s[3 + d] += mo[d];
@@ -3131,12 +3280,13 @@ fn add6(a: [f64; 6], b: [f64; 6]) -> [f64; 6] {
     std::array::from_fn(|i| a[i] + b[i])
 }
 
-fn sum_reactions(g: &Geom, r: &[Reaction]) -> [f64; 6] {
+/// The reactions' total force and moment about the point `c`.
+fn sum_reactions(g: &Geom, r: &[Reaction], c: V) -> [f64; 6] {
     let mut s = [0.0; 6];
     for x in r {
         let Some(&pt) = g.node_point.get(&x.node) else { continue };
         let f = [x.f[0], x.f[1], x.f[2]];
-        let mo = cross(g.points[pt].p, f);
+        let mo = cross(sub(g.points[pt].p, c), f);
         for d in 0..3 {
             s[d] += f[d];
             s[3 + d] += x.f[3 + d] + mo[d];
@@ -3145,14 +3295,46 @@ fn sum_reactions(g: &Geom, r: &[Reaction]) -> [f64; 6] {
     s
 }
 
-/// The equilibrium check: the largest imbalance of the forces, and of the moments (against the
-/// forces times the model's size), relative to the size of the loads (or of the reactions when
+/// The equilibrium check: the largest imbalance of the forces, and of the moments about the
+/// model's centre (against the forces times the model's size about it), relative to the size of the loads (or of the reactions when
 /// nothing is applied, as in a thermal case), and never less than the model's weight or 1 N.
-fn imbalance(g: &Geom, r: &CaseResult, wscale: f64) -> f64 {
+fn imbalance(g: &Geom, r: &CaseResult, wscale: f64, centre: V) -> f64 {
     let scale_f = r.applied[..3].iter().map(|v| v.abs()).sum::<f64>().max(r.reactions.iter().map(|x| x.f[..3].iter().map(|v| v.abs()).sum::<f64>()).sum::<f64>()).max(wscale).max(1.0);
-    let reach = g.points.iter().map(|p| norm(p.p)).fold(1.0, f64::max);
+    // The model's own size about its centre (0.8.4: the distance from the origin, at least 1 m).
+    let reach = g.points.iter().map(|p| norm(sub(p.p, centre))).fold(0.0, f64::max);
+    let reach = if reach > 0.0 { reach } else { 1.0 };
     let scale_m = (scale_f * reach).max(r.reactions.iter().map(|x| x.f[3..].iter().map(|v| v.abs()).sum::<f64>()).sum::<f64>());
     let df = (0..3).map(|d| (r.applied[d] + r.reacted[d]).abs()).fold(0.0, f64::max) / scale_f.max(1e-300);
     let dm = (3..6).map(|d| (r.applied[d] + r.reacted[d]).abs()).fold(0.0, f64::max) / scale_m.max(1e-300);
     df.max(dm)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_moment_imbalance_shows_however_far_the_model_is_from_the_origin() {
+        // A couple missing from the balance (as a solver mistake would leave) of a thousandth of the
+        // loads times a metre. About the origin it was judged against the loads times the distance
+        // from the origin, so 1000 km away it was hidden; about the model's centre it shows the same
+        // wherever the model is.
+        let m0 = crate::examples::get("lbend").unwrap();
+        let mut seen = vec![];
+        for by in [0.0, 1e6] {
+            let mut m = m0.clone();
+            for n in &mut m.nodes {
+                n.x += by;
+                n.z += by;
+            }
+            m.layout().unwrap();
+            let r = super::analyze(&m).unwrap();
+            let mut c = r.cases.iter().find(|c| c.name == "SUS").unwrap().clone();
+            assert!(super::imbalance(&r.geom, &c, 0.0, r.moment_centre) < 1e-9);
+            let f: f64 = c.applied[..3].iter().map(|v| v.abs()).sum();
+            c.applied[4] += 1e-3 * f;
+            let x = super::imbalance(&r.geom, &c, 0.0, r.moment_centre);
+            assert!(x > 1e-6, "{by}: {x:e}");
+            seen.push(x);
+        }
+        assert!((seen[0] - seen[1]).abs() < 1e-9 * seen[0], "{seen:?}");
+    }
 }

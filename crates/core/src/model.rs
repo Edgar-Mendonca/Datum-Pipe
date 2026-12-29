@@ -751,6 +751,11 @@ pub struct Settings {
     pub occ_both: bool,
     /// The number of natural modes to find (0.4.1); 0 = none.
     pub modes: u32,
+    /// The support states the natural modes (and the spectrum and harmonic response with them)
+    /// are found in: 0 = installed (every one-way rest and gapped support touching, as before); 1–9
+    /// = as that operating case's solve left them (an open support adds nothing). Friction is left
+    /// out either way.
+    pub modal_state: u8,
     /// Response spectrum (0.4.3): rows of (frequency in Hz, acceleration in g) in rising
     /// frequency, the factor on it in X, Y and Z (0 = not in that direction), and the damping ratio
     /// for combining the modes.
@@ -814,7 +819,7 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, n_ope: 3, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, dir_spectra: Default::default(), missing_mass: false, harmonic: None, springs: typical_springs(), variability: 0.25, edition: String::new() }
+        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, n_ope: 3, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, modal_state: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, dir_spectra: Default::default(), missing_mass: false, harmonic: None, springs: typical_springs(), variability: 0.25, edition: String::new() }
     }
 }
 
@@ -1044,6 +1049,9 @@ impl Model {
         }
         if s.modes > 200 {
             return Err("Up to 200 natural modes.".into());
+        }
+        if s.modal_state as usize > N_OPE {
+            return Err("The modes are found in the installed state or in operating case 1 to 9.".into());
         }
         if let Some(h) = &s.harmonic {
             if !(h.freq >= 0.0 && fin(h.freq)) || !h.f.iter().chain(&h.m).all(|v| fin(*v)) || !self.nodes.iter().any(|n| n.num == h.node) {
@@ -1901,6 +1909,10 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
     if m.settings.modes > 200 {
         m.settings.modes = 200;
         warn.push("The number of modes was over 200; 200 is used.".into());
+    }
+    if m.settings.modal_state as usize > N_OPE {
+        m.settings.modal_state = 0;
+        warn.push("The support state for the modes was damaged; the installed state is used.".into());
     }
     // Three to nine operating cases shown (the window also shows every case that is used).
     m.settings.n_ope = m.settings.n_ope.clamp(3, N_OPE as u8);

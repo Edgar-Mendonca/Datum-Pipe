@@ -8,9 +8,14 @@
 //! rest unless the name says anchor, guide or stop). Anything else with end points is read as
 //! pipe and listed in the warnings. Pipes are nominal sizes of the library at Std wall; materials,
 //! conditions and supports are for the user to check.
+//!
+//! 0.8.7: the import also gives its reconciliation (`Reconcile`): the counts of each kind of part
+//! in the file and in the model, the pipe length in each, every change from the file with its line,
+//! and what the file does not carry. The window shows it as a preview before the model is made.
 
 use crate::geom::bend_radius;
 use crate::model::{BendKind, Comp, Element, Model, Node, Pipe, RigidKind, SupKind, Support, TeeKind};
+use serde::Serialize;
 use std::collections::HashMap;
 
 type P3 = [f64; 3];
@@ -62,6 +67,8 @@ fn support_kind(label: &str) -> SupKind {
 
 struct Component {
     kind: String,
+    /// The file's line the component starts on (from 1).
+    line: usize,
     attrs: Vec<(String, Vec<String>)>,
 }
 
@@ -75,13 +82,57 @@ impl Component {
     fn text(&self, key: &str) -> String {
         self.first(key).map(|v| v.join(" ")).unwrap_or_default()
     }
+    /// "VALVE at line 12".
+    fn at(&self) -> String {
+        format!("{} at line {}", self.kind, self.line)
+    }
+}
+
+/// One row of the import's counts (0.8.7): how many of one kind of part the file has and how many
+/// the model has. `file` is None where the file has no count to set beside the model's (elements:
+/// an elbow becomes two, a tee three, and a support inside a pipe splits it).
+#[derive(Clone, Debug, Serialize)]
+pub struct Count {
+    pub what: &'static str,
+    pub file: Option<usize>,
+    pub model: usize,
+    pub differs: bool,
+}
+
+/// One thing the import did that differs from the file, or that the file does not give (0.8.7):
+/// its group ("Left out", "Sizes", …), the line of the file it is about (0: the whole file) and
+/// what was done, in words.
+#[derive(Clone, Debug, Serialize)]
+pub struct Change {
+    pub group: &'static str,
+    pub line: usize,
+    pub text: String,
+}
+
+/// The import's reconciliation (0.8.7): what was read against what was built, and every change.
+/// `changes` are the differences from what the file says (parts left out or read as another part,
+/// bores taken as a size, ends joined, parts combined or split, approximations); `assumed` is what
+/// the file does not carry and the import filled in (wall thickness, material, conditions, the
+/// support kinds read from their names).
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Reconcile {
+    pub components: usize,
+    pub counts: Vec<Count>,
+    /// The pipe's total centre-line length in the file and in the model (m).
+    pub length_file: f64,
+    pub length_model: f64,
+    pub length_differs: bool,
+    pub changes: Vec<Change>,
+    pub assumed: Vec<Change>,
 }
 
 /// What the import made of the file, besides the model: everything it could not read as given.
 pub struct Imported {
     pub model: Model,
+    /// Every change and the missing supports, in words (`report.changes` and the supports note).
     pub warnings: Vec<String>,
     pub components: usize,
+    pub report: Reconcile,
 }
 
 fn num(s: &str) -> Option<f64> {
@@ -98,12 +149,43 @@ fn dot(a: P3, b: P3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// Read a piping component file into a new model.
+/// "PIPE at line 5", or "lines 5, 9 and 12" for several.
+fn at_lines(at: &[(String, usize)]) -> String {
+    match at {
+        [(k, l)] => format!("{k} at line {l}"),
+        _ => {
+            let ls: Vec<String> = at.iter().take(6).map(|x| x.1.to_string()).collect();
+            let more = if at.len() > 6 { format!(" and {} more", at.len() - 6) } else { String::new() };
+            format!("lines {}{more}", ls.join(", "))
+        }
+    }
+}
+
+/// A number as the file would write it: no trailing zeros.
+fn short(v: f64) -> String {
+    let s = format!("{v:.2}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.into() }
+}
+
+const BENDS: &[&str] = &["ELBOW", "BEND", "PULLED-BEND"];
+const OLETS: &[&str] = &["OLET", "WELDOLET", "SOCKOLET", "THREDOLET"];
+fn is_tee(k: &str) -> bool {
+    k == "TEE" || k.starts_with("TEE-") || k == "CROSS"
+}
+fn is_support(k: &str) -> bool {
+    k.starts_with("SUPPORT")
+}
+fn is_other_rigid(k: &str) -> bool {
+    k.starts_with("INSTRUMENT") || k.starts_with("FILTER") || k.starts_with("TRAP") || k.starts_with("MISC")
+}
+
+/// Read a piping component file into a new model, with its reconciliation.
 pub fn pcf(text: &str) -> Result<Imported, String> {
     // ---------------------------------------------------------------- the lines
     let mut header: Vec<(String, Vec<String>)> = vec![];
     let mut comps: Vec<Component> = vec![];
-    for raw in text.lines() {
+    for (i, raw) in text.lines().enumerate() {
         if raw.trim().is_empty() {
             continue;
         }
@@ -119,16 +201,16 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
         } else if key.contains("UNITS") || key.ends_with("-FILES") || key == "PIPELINE-REFERENCE" || key.starts_with("PROJECT") || key.starts_with("AREA") || key.starts_with("DATE") || key.starts_with("REVISION") {
             header.push((key, rest));
         } else {
-            comps.push(Component { kind: key, attrs: vec![] });
+            comps.push(Component { kind: key, line: i + 1, attrs: vec![] });
         }
     }
     let head = |k: &str| header.iter().find(|h| h.0 == k).map(|h| h.1.join(" ").to_uppercase());
     let inch = |v: Option<String>| v.is_some_and(|s| s.starts_with("INCH"));
     // Millimetres, inches or metres (0.7.21: metres were read as millimetres).
-    let coord = match head("UNITS-CO-ORDS") {
-        Some(u) if u.starts_with("INCH") => 0.0254,
-        Some(u) if u.starts_with("MET") || u == "M" => 1.0,
-        _ => 0.001,
+    let (coord, cunit) = match head("UNITS-CO-ORDS") {
+        Some(u) if u.starts_with("INCH") => (0.0254, "in"),
+        Some(u) if u.starts_with("MET") || u == "M" => (1.0, "m"),
+        _ => (0.001, "mm"),
     };
     let bore_in = inch(head("UNITS-BORE"));
     let lbs = head("UNITS-WEIGHT").is_some_and(|s| s.starts_with("LB"));
@@ -138,12 +220,25 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
     }
 
     // ---------------------------------------------------------------- points, bores and nodes
-    let mut warnings: Vec<String> = vec![];
+    let mut changes: Vec<Change> = vec![];
+    let mut assumed: Vec<Change> = vec![];
+    let say = |v: &mut Vec<Change>, group: &'static str, line: usize, text: String| v.push(Change { group, line, text });
+    if head("UNITS-CO-ORDS").is_none() {
+        say(&mut changes, "Units", 0, "The file gives no UNITS-CO-ORDS line: coordinates read in millimetres.".into());
+    }
+    if head("UNITS-BORE").is_none() {
+        say(&mut changes, "Units", 0, "The file gives no UNITS-BORE line: bores read in millimetres.".into());
+    }
+    if head("UNITS-WEIGHT").is_none() && comps.iter().any(|c| c.first("WEIGHT").is_some()) {
+        say(&mut changes, "Units", 0, "The file gives no UNITS-WEIGHT line: weights read in kilograms.".into());
+    }
     let point = |v: &[String]| -> Option<(P3, f64)> {
         let (x, y, z) = (num(v.first()?)?, num(v.get(1)?)?, num(v.get(2)?)?);
         let bore = v.get(3).and_then(|b| num(b)).unwrap_or(0.0);
         Some(([x * coord, z * coord, -y * coord], bore))
     };
+    // A point in the file's own axes and units, for the messages.
+    let fpt = |p: P3| format!("({}, {}, {}) {cunit}", short(p[0] / coord), short(-p[2] / coord), short(p[1] / coord));
     let mut nodes: Vec<P3> = vec![];
     let node_at = |p: P3, nodes: &mut Vec<P3>| -> usize {
         if let Some(i) = nodes.iter().position(|q| len(sub(*q, p)) < 1e-3) {
@@ -152,52 +247,87 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
         nodes.push(p);
         nodes.len() - 1
     };
-    // Bores read as an outside diameter or the nearest size, and bores with no size: said once each.
-    let guessed: std::cell::RefCell<std::collections::BTreeMap<String, String>> = Default::default();
-    let unmatched: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
+    // Each bore not taken as given, said once with every component it is on (in file order).
+    let sizes: std::cell::RefCell<Vec<(String, Vec<(String, usize)>)>> = Default::default();
     let unit = if bore_in { "\"" } else { " mm" };
-    let nps_of = |bore: f64| -> Option<&'static str> {
+    let nominal_of = |n: &str| if bore_in { crate::library::nps_inches(n).unwrap_or(0.0) } else { MM_NPS.iter().find(|x| x.1 == n).map_or(0.0, |x| x.0) };
+    // The size of a bore, or `fallback` (the size before it) when none matches; None: 6" is used.
+    let nps_of = |bore: f64, c: &Component, fallback: Option<&'static str>| -> Option<&'static str> {
         let r = size_of(bore, bore_in);
-        match r {
-            Some((n, 1)) => { guessed.borrow_mut().insert(format!("{bore}{unit}"), format!("{n}\" (read as its outside diameter)")); }
-            Some((n, 2)) => { guessed.borrow_mut().insert(format!("{bore}{unit}"), format!("{n}\" (the nearest size)")); }
-            None if bore > 0.0 => { unmatched.borrow_mut().insert(format!("{bore}{unit}")); }
-            _ => {}
+        let b = short(bore);
+        let fb = match fallback { Some(f) => format!("the size before it, {f}\", is used"), None => "no size comes before it, so 6\" is used".into() };
+        let key = match r {
+            Some((n, 0)) if (nominal_of(n) - bore).abs() > 1e-9 * bore.abs().max(1.0) => Some(format!("Bore {b}{unit} ({{at}}): taken as the nominal size {n}\" ({}{unit}).", short(nominal_of(n)))),
+            Some((n, 1)) => Some(format!("Bore {b}{unit} ({{at}}): not a nominal size; read as an outside diameter: {n}\" ({:.1} mm).", od_of(n) * 1000.0)),
+            Some((n, 2)) => Some(format!("Bore {b}{unit} ({{at}}): no size within 3 %: the nearest, {n}\" ({}{unit}), is used.", short(nominal_of(n)))),
+            None if bore > 0.0 => Some(format!("Bore {b}{unit} ({{at}}): no pipe size matches it: {fb}.")),
+            None => Some(format!("No bore given ({{at}}): {fb}.")),
+            _ => None,
+        };
+        if let Some(k) = key {
+            let mut s = sizes.borrow_mut();
+            let at = (c.kind.clone(), c.line);
+            match s.iter_mut().find(|x| x.0 == k) {
+                Some(x) => if !x.1.contains(&at) { x.1.push(at) },
+                None => s.push((k, vec![at])),
+            }
         }
-        r.map(|x| x.0)
+        r.map(|x| x.0).or(fallback)
     };
 
-    // A straight piece between two nodes, with what sits on it.
+    // A straight piece between two nodes, with what sits on it and the component it came from.
     struct Piece {
         a: usize,
         b: usize,
         nps: Option<&'static str>,
         to_nps: Option<&'static str>,
         rigid: Option<(RigidKind, f64)>,
+        src: usize,
     }
     let mut pieces: Vec<Piece> = vec![];
-    let mut bends: Vec<(usize, f64)> = vec![];
-    let mut tees: Vec<(usize, TeeKind)> = vec![];
-    let mut sups: Vec<(usize, SupKind, String)> = vec![];
-    let mut crosses = 0usize;
-    let mut unknown: HashMap<String, usize> = HashMap::new();
+    let mut bends: Vec<(usize, f64, usize)> = vec![];
+    let mut tees: Vec<(usize, TeeKind, usize)> = vec![];
+    let mut sups: Vec<(usize, SupKind, String, usize)> = vec![];
+    // Components with no coordinates, by kind (said once a kind).
+    let mut unread: Vec<(String, Vec<(String, usize)>)> = vec![];
     let mut last_nps: Option<&'static str> = None;
-    for c in &comps {
+    // The file's own counts: connection points (end and branch points) and the centre-line length.
+    let mut ends_file: Vec<(P3, usize)> = vec![];
+    let mut length_file = 0.0;
+    for (ci, c) in comps.iter().enumerate() {
         let ends: Vec<(P3, f64)> = c.all("END-POINT").iter().filter_map(|v| point(v)).collect();
         let centre = c.first("CENTRE-POINT").and_then(|v| point(v));
         let branch = c.first("BRANCH1-POINT").and_then(|v| point(v));
-        let weight = c.first("WEIGHT").and_then(|v| v.first()).and_then(|w| num(w)).map(|w| if lbs { w * 0.453_592_37 } else { w }).unwrap_or(0.0);
-        let mut nps = |b: f64| { let n = nps_of(b).or(last_nps); if n.is_some() { last_nps = n; } n };
+        let branch2 = c.first("BRANCH2-POINT").and_then(|v| point(v));
+        let weight = c.first("WEIGHT").and_then(|v| v.first()).and_then(|w| num(w)).map(|w| if lbs { w * 0.453_592_37 } else { w });
         let k = c.kind.as_str();
+        if !is_support(k) {
+            for p in ends.iter().chain(branch.iter()).chain(branch2.iter()) {
+                match ends_file.iter_mut().find(|q| len(sub(q.0, p.0)) < 1e-3) {
+                    Some(q) => q.1 += 1,
+                    None => ends_file.push((p.0, 1)),
+                }
+            }
+            length_file += match (ends.len(), centre) {
+                (2, Some((cp, _))) if BENDS.contains(&k) || is_tee(k) => len(sub(cp, ends[0].0)) + len(sub(ends[1].0, cp)) + branch.iter().chain(branch2.iter()).map(|b| len(sub(b.0, cp))).sum::<f64>(),
+                (2, _) => len(sub(ends[1].0, ends[0].0)),
+                (_, Some((cp, _))) => branch.iter().chain(branch2.iter()).map(|b| len(sub(b.0, cp))).sum::<f64>() + ends.iter().map(|e| len(sub(e.0, cp))).sum::<f64>(),
+                _ => 0.0,
+            };
+        }
+        let mut nps = |b: f64| { let n = nps_of(b, c, last_nps); if n.is_some() { last_nps = n; } n };
         match k {
-            _ if k == "SUPPORT" || k.starts_with("SUPPORT") => {
-                let Some((p, _)) = c.first("CO-ORDS").and_then(|v| point(v)) else { continue };
+            _ if is_support(k) => {
+                let Some((p, _)) = c.first("CO-ORDS").and_then(|v| point(v)) else {
+                    say(&mut changes, "Left out", c.line, format!("{}: no coordinates that can be read: left out.", c.at()));
+                    continue;
+                };
                 let label = format!("{} {}", c.text("SKEY"), c.text("NAME")).to_uppercase();
                 let kind = support_kind(&label);
                 let n = node_at(p, &mut nodes);
-                sups.push((n, kind, c.text("NAME")));
+                sups.push((n, kind, c.text("NAME"), ci));
             }
-            "ELBOW" | "BEND" | "PULLED-BEND" if ends.len() == 2 && centre.is_some() => {
+            _ if BENDS.contains(&k) && ends.len() == 2 && centre.is_some() => {
                 let corner = centre.unwrap().0;
                 let (u, v) = (sub(corner, ends[0].0), sub(ends[1].0, corner));
                 let (lu, lv) = (len(u), len(v));
@@ -205,85 +335,101 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
                 let n0 = nps(ends[0].1);
                 let (a, m, b) = (node_at(ends[0].0, &mut nodes), node_at(corner, &mut nodes), node_at(ends[1].0, &mut nodes));
                 if cos > 0.9999 || lu < 1e-6 || lv < 1e-6 {
-                    pieces.push(Piece { a, b, nps: n0, to_nps: None, rigid: None });
+                    say(&mut changes, "Read as another part", c.line, format!("{}: its ends and centre point are in line: read as straight pipe.", c.at()));
+                    pieces.push(Piece { a, b, nps: n0, to_nps: None, rigid: None, src: ci });
                 } else {
                     // The radius from the shorter tangent (0.7.21: from their mean, a file's rounding left
                     // one leg too short for the bend, and the whole model would not build).
                     let half = 0.5 * cos.clamp(-1.0, 1.0).acos();
-                    bends.push((m, lu.min(lv) / half.tan()));
-                    pieces.push(Piece { a, b: m, nps: n0, to_nps: None, rigid: None });
-                    pieces.push(Piece { a: m, b, nps: n0, to_nps: None, rigid: None });
+                    if (lu - lv).abs() > 1e-4 {
+                        say(&mut changes, "Bends and tees", c.line, format!("{}: tangents of {} and {} {cunit}: the radius is taken from the shorter.", c.at(), short(lu / coord), short(lv / coord)));
+                    }
+                    bends.push((m, lu.min(lv) / half.tan(), ci));
+                    pieces.push(Piece { a, b: m, nps: n0, to_nps: None, rigid: None, src: ci });
+                    pieces.push(Piece { a: m, b, nps: n0, to_nps: None, rigid: None, src: ci });
                 }
             }
-            _ if (k == "TEE" || k.starts_with("TEE-") || k == "CROSS") && ends.len() == 2 && centre.is_some() => {
+            _ if is_tee(k) && ends.len() == 2 && centre.is_some() => {
                 let ctr = centre.unwrap().0;
                 let n0 = nps(ends[0].1);
                 let m = node_at(ctr, &mut nodes);
                 for e in &ends {
                     let a = node_at(e.0, &mut nodes);
-                    pieces.push(Piece { a, b: m, nps: n0, to_nps: None, rigid: None });
+                    pieces.push(Piece { a, b: m, nps: n0, to_nps: None, rigid: None, src: ci });
                 }
                 if let Some((bp, bb)) = branch {
                     let b = node_at(bp, &mut nodes);
-                    pieces.push(Piece { a: m, b, nps: nps_of(bb).or(n0), to_nps: None, rigid: None });
+                    pieces.push(Piece { a: m, b, nps: nps_of(bb, c, n0), to_nps: None, rigid: None, src: ci });
+                } else {
+                    say(&mut changes, "Bends and tees", c.line, format!("{}: no branch point: the tee is at its centre with no branch from it.", c.at()));
                 }
                 // A cross's second branch (0.7.21: it was left out without a word).
-                if let Some((bp, bb)) = c.first("BRANCH2-POINT").and_then(|v| point(v)) {
+                if let Some((bp, bb)) = branch2 {
                     let b = node_at(bp, &mut nodes);
-                    pieces.push(Piece { a: m, b, nps: nps_of(bb).or(n0), to_nps: None, rigid: None });
-                    crosses += 1;
+                    pieces.push(Piece { a: m, b, nps: nps_of(bb, c, n0), to_nps: None, rigid: None, src: ci });
+                    say(&mut changes, "Bends and tees", c.line, format!("{}: read as a tee with both branches; check its stress intensification.", c.at()));
                 }
-                tees.push((m, if k == "TEE-SET-ON" { TeeKind::Fabricated } else { TeeKind::Welding }));
+                tees.push((m, if k == "TEE-SET-ON" { TeeKind::Fabricated } else { TeeKind::Welding }, ci));
             }
-            "OLET" | "WELDOLET" | "SOCKOLET" | "THREDOLET" if centre.is_some() && branch.is_some() => {
+            _ if OLETS.contains(&k) && centre.is_some() && branch.is_some() => {
                 let (ctr, (bp, bb)) = (centre.unwrap().0, branch.unwrap());
                 let (m, b) = (node_at(ctr, &mut nodes), node_at(bp, &mut nodes));
-                pieces.push(Piece { a: m, b, nps: nps_of(bb).or(last_nps), to_nps: None, rigid: None });
-                tees.push((m, TeeKind::Fabricated));
+                pieces.push(Piece { a: m, b, nps: nps_of(bb, c, last_nps), to_nps: None, rigid: None, src: ci });
+                say(&mut changes, "Bends and tees", c.line, format!("{}: modelled as a fabricated tee; check its stress intensification.", c.at()));
+                tees.push((m, TeeKind::Fabricated, ci));
             }
             _ if k.starts_with("REDUCER") && ends.len() == 2 => {
                 let (a, b) = (node_at(ends[0].0, &mut nodes), node_at(ends[1].0, &mut nodes));
                 let n0 = nps(ends[0].1);
-                let n1 = nps_of(ends[1].1);
+                let n1 = nps_of(ends[1].1, c, None);
                 if n1.is_some() {
                     last_nps = n1;
                 }
-                pieces.push(Piece { a, b, nps: n0, to_nps: n1.filter(|x| Some(*x) != n0), rigid: None });
+                let to = n1.filter(|x| Some(*x) != n0);
+                if to.is_none() {
+                    say(&mut changes, "Reducers", c.line, format!("{}: both ends take the same size ({}\"): read as pipe.", c.at(), n0.unwrap_or("6")));
+                } else if k.contains("ECC") {
+                    say(&mut changes, "Reducers", c.line, format!("{}: an eccentric reducer, modelled as concentric (along the line between its ends).", c.at()));
+                }
+                pieces.push(Piece { a, b, nps: n0, to_nps: to, rigid: None, src: ci });
             }
             _ if ends.len() == 2 => {
                 let (a, b) = (node_at(ends[0].0, &mut nodes), node_at(ends[1].0, &mut nodes));
                 let n0 = nps(ends[0].1);
                 let rigid = if k.starts_with("VALVE") {
-                    Some((RigidKind::Valve, weight))
+                    Some(RigidKind::Valve)
                 } else if k.starts_with("FLANGE") {
-                    Some((RigidKind::Flange, weight))
+                    Some(RigidKind::Flange)
                 } else if k.starts_with("PIPE") || matches!(k, "COUPLING" | "UNION" | "GASKET" | "WELD" | "BOLT") {
                     None
-                } else if k.starts_with("INSTRUMENT") || k.starts_with("FILTER") || k.starts_with("TRAP") || k.starts_with("MISC") {
-                    Some((RigidKind::Rigid, weight))
+                } else if is_other_rigid(k) {
+                    Some(RigidKind::Rigid)
                 } else {
-                    *unknown.entry(c.kind.clone()).or_default() += 1;
+                    let why = if BENDS.contains(&k) { "an elbow with no centre point" } else if is_tee(k) || OLETS.contains(&k) { "a tee or olet with no centre or branch point" } else { "a component type the import does not know" };
+                    say(&mut changes, "Read as another part", c.line, format!("{}: {why}, read as plain pipe between its two ends.", c.at()));
                     None
                 };
-                pieces.push(Piece { a, b, nps: n0, to_nps: None, rigid });
+                if rigid.is_some() && weight.is_none() {
+                    say(&mut changes, "Weights", c.line, format!("{}: no weight given: a rigid part with no weight of its own.", c.at()));
+                }
+                pieces.push(Piece { a, b, nps: n0, to_nps: None, rigid: rigid.map(|r| (r, weight.unwrap_or(0.0))), src: ci });
             }
             _ if !ends.is_empty() || centre.is_some() => {
-                *unknown.entry(c.kind.clone()).or_default() += 1;
+                let known = k.starts_with("PIPE") || k.starts_with("VALVE") || k.starts_with("FLANGE") || k.starts_with("REDUCER") || BENDS.contains(&k) || is_tee(k) || OLETS.contains(&k) || is_other_rigid(k);
+                let why = if known { "not enough end, centre or branch points could be read" } else { "a component type the import does not know, without two end points" };
+                say(&mut changes, "Left out", c.line, format!("{}: {why}: left out.", c.at()));
             }
-            _ => {}
+            _ => match unread.iter_mut().find(|u| u.0 == c.kind) {
+                Some(u) => u.1.push((c.kind.clone(), c.line)),
+                None => unread.push((c.kind.clone(), vec![(c.kind.clone(), c.line)])),
+            },
         }
     }
-    for (k, n) in &unknown {
-        warnings.push(format!("{n} × {k}: read as plain pipe where it has two ends, otherwise left out."));
+    for (k, at) in &unread {
+        say(&mut changes, "Left out", at[0].1, format!("{k} ({}): no coordinates, not read.", at_lines(at).trim_start_matches(&format!("{k} at "))));
     }
-    if crosses > 0 {
-        warnings.push(format!("{crosses} × CROSS: read as a tee with both branches; check its stress intensification."));
-    }
-    for (b, n) in guessed.borrow().iter() {
-        warnings.push(format!("The bore {b} is not a nominal size: {n} is used."));
-    }
-    if !unmatched.borrow().is_empty() {
-        warnings.push(format!("No pipe size matches the bores {}: those parts take the size before them.", unmatched.borrow().iter().cloned().collect::<Vec<_>>().join(", ")));
+    for (k, at) in sizes.borrow().iter() {
+        say(&mut changes, "Sizes", at[0].1, k.replace("{at}", &at_lines(at)));
     }
     // Ends left a little apart by the file's rounding are joined (0.7.21: a gap of over 1 mm cut
     // the line in two without a word): an end that only one piece reaches, within 6 mm of another
@@ -301,7 +447,11 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
             }
             let near = (0..nodes.len()).filter(|&j| j != i && count[j] > 0 && !moved.contains_key(&j)).map(|j| (j, len(sub(nodes[j], nodes[i])))).filter(|x| x.1 < 6e-3).min_by(|a, b| a.1.total_cmp(&b.1));
             if let Some((j, d)) = near {
-                warnings.push(format!("Two ends {:.1} mm apart at ({:.0}, {:.0}, {:.0}) mm were joined.", d * 1e3, nodes[j][0] * 1e3, nodes[j][1] * 1e3, nodes[j][2] * 1e3));
+                let mine = pieces.iter().find(|p| p.a == i || p.b == i).map(|p| p.src);
+                let other = pieces.iter().find(|p| p.a == j || p.b == j).map(|p| p.src);
+                let (Some(mine), Some(other)) = (mine, other) else { continue };
+                let (cm, co) = (&comps[mine], &comps[other]);
+                say(&mut changes, "Joined", cm.line, format!("The end of {} at {} was moved {} mm to join {} at {}.", cm.at(), fpt(nodes[i]), short(d * 1e3), co.at(), fpt(nodes[j])));
                 moved.insert(i, j);
             }
         }
@@ -320,10 +470,16 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
         }
     }
     // Zero-length pieces (a gasket at one point) are dropped; supports and olets on a piece split it.
-    pieces.retain(|p| p.a != p.b && len(sub(nodes[p.b], nodes[p.a])) >= 1e-4);
+    pieces.retain(|p| {
+        let keep = p.a != p.b && len(sub(nodes[p.b], nodes[p.a])) >= 1e-4;
+        if !keep {
+            let c = &comps[p.src];
+            changes.push(Change { group: "Left out", line: c.line, text: format!("{}: no length (its ends are at one point): left out.", c.at()) });
+        }
+        keep
+    });
     // Two parts on the same two points (a flange and an instrument over one length) are one
     // element, rigid with both weights (0.7.21: the import stopped on "two elements between nodes").
-    let mut doubled = 0;
     let mut k = 0;
     while k < pieces.len() {
         let (a, b) = (pieces[k].a.min(pieces[k].b), pieces[k].a.max(pieces[k].b));
@@ -335,18 +491,17 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
                 (None, Some(r)) => Some(r),
                 (r, None) => r,
             };
-            doubled += 1;
+            let (cq, cp) = (&comps[q.src], &comps[p.src]);
+            let what = match q.rigid { Some((_, w)) => format!("one rigid element with both weights ({} kg)", short(w)), None => "one element".into() };
+            changes.push(Change { group: "Combined", line: cp.line, text: format!("{} and {} lie between the same two points: {what}.", cq.at(), cp.at()) });
         } else {
             k += 1;
         }
     }
-    if doubled > 0 {
-        warnings.push(format!("{doubled} parts lay over another part between the same two points: each pair is one element, with both weights."));
-    }
     let splits: Vec<usize> = sups.iter().map(|s| s.0).chain(tees.iter().map(|t| t.0)).collect();
     // A point inside a piece always splits it, even when another piece (an olet's branch) already
     // starts there (found by the 0.2.0 review: the branch was left unconnected).
-    for &n in &splits {
+    for (si, &n) in splits.iter().enumerate() {
         let touches = pieces.iter().any(|p| p.a == n || p.b == n);
         let q = nodes[n];
         if let Some(i) = pieces.iter().position(|p| {
@@ -358,10 +513,15 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
             // The two parts take the piece's place, so the table keeps the file's order (0.7.21).
             let p = pieces.remove(i);
             let share = len(sub(q, nodes[p.a])) / len(sub(nodes[p.b], nodes[p.a])).max(1e-12);
-            pieces.insert(i, Piece { a: n, b: p.b, nps: p.nps, to_nps: None, rigid: p.rigid.map(|r| (r.0, r.1 * (1.0 - share))) });
-            pieces.insert(i, Piece { a: p.a, b: n, nps: p.nps, to_nps: None, rigid: p.rigid.map(|r| (r.0, r.1 * share)) });
+            if p.rigid.is_some() {
+                let c = &comps[p.src];
+                changes.push(Change { group: "Split", line: c.line, text: format!("{}: a support or branch at {} lies on it: two rigid elements, its weight shared by length.", c.at(), fpt(q)) });
+            }
+            pieces.insert(i, Piece { a: n, b: p.b, nps: p.nps, to_nps: None, rigid: p.rigid.map(|r| (r.0, r.1 * (1.0 - share))), src: p.src });
+            pieces.insert(i, Piece { a: p.a, b: n, nps: p.nps, to_nps: None, rigid: p.rigid.map(|r| (r.0, r.1 * share)), src: p.src });
         } else if !touches {
-            warnings.push(format!("A support or branch at ({:.0}, {:.0}, {:.0}) mm is not on the piping: left out.", q[0] * 1e3, q[1] * 1e3, q[2] * 1e3));
+            let c = &comps[if si < sups.len() { sups[si].3 } else { tees[si - sups.len()].2 }];
+            changes.push(Change { group: "Left out", line: c.line, text: format!("{}: at {}, not on the piping: left out.", c.at(), fpt(q)) });
         }
     }
     if pieces.is_empty() {
@@ -401,9 +561,6 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
         pipe_of.insert(key, pid);
         pid
     };
-    if pieces.iter().any(|p| p.nps.is_none()) {
-        warnings.push("Some components had no bore that matches a library size: they use 6\" Std.".into());
-    }
     let num_of = |i: usize| 10 * (i as u32 + 1);
     let (mat, cond) = (m.materials[0].id, m.conds[0].id);
     for p in &pieces {
@@ -429,14 +586,14 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
         e.comp = comp;
         true
     };
-    for &(n, r) in &bends {
+    for &(n, r, ci) in &bends {
         if !mark(n, Comp::Bend { bend: BendKind::Custom, r }, &mut m) {
-            warnings.push(format!("The bend at node {} could not be placed.", num_of(n)));
+            say(&mut changes, "Bends and tees", comps[ci].line, format!("{}: the bend at node {} could not be placed (no plain pipe ends there): left as straight pipe.", comps[ci].at(), num_of(n)));
         }
     }
-    for &(n, kind) in &tees {
+    for &(n, kind, ci) in &tees {
         if !mark(n, Comp::Tee { tee: kind, pad: 0.0 }, &mut m) {
-            warnings.push(format!("The tee at node {} could not be placed.", num_of(n)));
+            say(&mut changes, "Bends and tees", comps[ci].line, format!("{}: the tee at node {} could not be placed (no plain pipe ends there): no tee there.", comps[ci].at(), num_of(n)));
         }
     }
     let used: std::collections::HashSet<u32> = m.elements.iter().flat_map(|e| [e.from, e.to]).collect();
@@ -445,10 +602,18 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
             m.nodes.push(Node { num: num_of(i), x: p[0], y: p[1], z: p[2] });
         }
     }
-    for (n, kind, tag) in &sups {
+    // The support kinds read from their names, said once a kind.
+    let mut kinds: Vec<(&'static str, Vec<String>)> = vec![];
+    for (n, kind, tag, ci) in &sups {
         if used.contains(&num_of(*n)) {
             let one_way = *kind == SupKind::Rest;
             m.supports.push(Support { id: id(), node: num_of(*n), kind: kind.clone(), tag: tag.clone(), one_way, ..Default::default() });
+            let w = match kind { SupKind::Anchor => "anchors", SupKind::Guide => "guides", SupKind::Linestop => "line stops", SupKind::Hanger { .. } => "spring hangers, to be sized by the analysis", _ => "one-way rests (the name gives no other kind)" };
+            let t = if tag.is_empty() { format!("line {}", comps[*ci].line) } else { tag.clone() };
+            match kinds.iter_mut().find(|x| x.0 == w) {
+                Some(x) => x.1.push(t),
+                None => kinds.push((w, vec![t])),
+            }
         }
     }
     m.next = next;
@@ -457,7 +622,7 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
         if let Comp::Bend { bend, r } = &e.comp {
             let r = bend_radius(&m, *bend, *r, e.pipe);
             if r <= 0.0 || !r.is_finite() {
-                warnings.push(format!("The bend at node {} has no usable radius.", e.to));
+                say(&mut changes, "Bends and tees", 0, format!("The bend at node {} has no usable radius.", e.to));
             }
         }
     }
@@ -465,10 +630,50 @@ pub fn pcf(text: &str) -> Result<Imported, String> {
     m.fix_ids();
     m.layout()?;
     m.check().map_err(|e| format!("The imported piping is not a valid model: {e}"))?;
+
+    // ---------------------------------------------------------------- what the file does not give
+    for p in &m.pipes {
+        say(&mut assumed, "Not in the file", 0, format!("{}\" pipe: no schedule in the file, {} wall ({} mm) assumed.", p.nps, if crate::library::pipe(&p.nps, "STD").is_some() { "Std" } else { "3/8\"" }, short(p.wall * 1000.0)));
+    }
+    say(&mut assumed, "Not in the file", 0, format!("Material: {} for every element (the file's materials are not read).", m.materials[0].name));
+    say(&mut assumed, "Not in the file", 0, format!("Line conditions: \"{}\" for every element, at the installed temperature and no pressure: set the temperatures and pressures.", m.conds[0].name));
+    for (w, tags) in &kinds {
+        let shown: Vec<&str> = tags.iter().take(8).map(|s| s.as_str()).collect();
+        let more = if tags.len() > 8 { format!(" and {} more", tags.len() - 8) } else { String::new() };
+        say(&mut assumed, "Supports", 0, format!("{} read as {w} from their names: {}{more}.", tags.len(), shown.join(", ")));
+    }
+    if m.supports.is_empty() {
+        say(&mut assumed, "Supports", 0, "The file has no supports: add anchors and supports before analysing.".into());
+    }
+
+    // ---------------------------------------------------------------- the counts
+    let fc = |f: &dyn Fn(&str) -> bool| comps.iter().filter(|c| f(&c.kind)).count();
+    let mc = |f: &dyn Fn(&Comp) -> bool| m.elements.iter().filter(|e| f(&e.comp)).count();
+    let row = |what: &'static str, file: usize, model: usize| Count { what, file: Some(file), model, differs: file != model };
+    let mut touch: HashMap<u32, usize> = HashMap::new();
+    for e in &m.elements {
+        *touch.entry(e.from).or_default() += 1;
+        *touch.entry(e.to).or_default() += 1;
+    }
+    let counts = vec![
+        Count { what: "Elements", file: None, model: m.elements.len(), differs: false },
+        row("Elbows and bends", fc(&|k| BENDS.contains(&k)), mc(&|c| matches!(c, Comp::Bend { .. }))),
+        row("Tees, crosses and olets", fc(&|k| is_tee(k) || OLETS.contains(&k)), mc(&|c| matches!(c, Comp::Tee { .. }))),
+        row("Reducers", fc(&|k| k.starts_with("REDUCER")), mc(&|c| matches!(c, Comp::Reducer { .. }))),
+        row("Valves", fc(&|k| k.starts_with("VALVE")), mc(&|c| matches!(c, Comp::Rigid { rigid: RigidKind::Valve, .. }))),
+        row("Flanges", fc(&|k| k.starts_with("FLANGE")), mc(&|c| matches!(c, Comp::Rigid { rigid: RigidKind::Flange, .. }))),
+        row("Other in-line items", fc(&is_other_rigid), mc(&|c| matches!(c, Comp::Rigid { rigid: RigidKind::Rigid, .. }))),
+        row("Supports", fc(&is_support), m.supports.len()),
+        row("Open ends", ends_file.iter().filter(|e| e.1 == 1).count(), touch.values().filter(|&&n| n == 1).count()),
+    ];
+    let length_model: f64 = m.elements.iter().map(|e| len(e.d)).sum();
+    changes.sort_by_key(|c| c.line);
+    let mut warnings: Vec<String> = changes.iter().map(|c| c.text.clone()).collect();
     if m.supports.is_empty() {
         warnings.push("The file has no supports: add anchors and supports before analysing.".into());
     }
-    Ok(Imported { model: m, warnings, components: comps.len() })
+    let report = Reconcile { components: comps.len(), counts, length_file, length_model, length_differs: (length_file - length_model).abs() > 5e-4, changes, assumed };
+    Ok(Imported { model: m, warnings, components: comps.len(), report })
 }
 
 #[cfg(test)]
@@ -656,7 +861,7 @@ SUPPORT
         let r = pcf(&file(&body)).unwrap_or_else(|e| panic!("{e}"));
         let m = &r.model;
         assert!(m.elements.iter().any(|e| matches!(e.comp, Comp::Rigid { mass, .. } if (mass - 25.0).abs() < 1e-9)));
-        assert!(r.warnings.iter().any(|w| w.contains("1.6 mm apart")), "{:?}", r.warnings);
+        assert!(r.warnings.iter().any(|w| w.contains("moved 1.6 mm")), "{:?}", r.warnings);
         let kind = |tag: &str| m.supports.iter().find(|s| s.tag == tag).map(|s| s.kind.clone());
         assert_eq!(kind("STANCHION-1"), Some(SupKind::Rest));
         assert_eq!(kind("BRANCH SHOE"), Some(SupKind::Rest));
@@ -678,5 +883,101 @@ SUPPORT
         let c = r.model.nodes.iter().find(|n| (n.x - 1.15).abs() < 1e-9).unwrap().num;
         assert_eq!(r.model.elements.iter().filter(|e| e.from == c || e.to == c).count(), 4);
         assert!(r.warnings.iter().any(|w| w.contains("CROSS")));
+    }
+
+    /// 0.8.7: the preview's counts as (what, file, model, differs).
+    fn counts(r: &Reconcile) -> Vec<(&'static str, Option<usize>, usize, bool)> {
+        r.counts.iter().map(|c| (c.what, c.file, c.model, c.differs)).collect()
+    }
+
+    #[test]
+    fn a_clean_file_has_no_changes_and_its_counts_agree() {
+        let r = pcf(SAMPLE).unwrap();
+        let rep = &r.report;
+        assert!(rep.changes.is_empty(), "{:?}", rep.changes);
+        assert_eq!(rep.components, 11);
+        assert_eq!(counts(rep), vec![
+            ("Elements", None, r.model.elements.len(), false),
+            ("Elbows and bends", Some(1), 1, false),
+            ("Tees, crosses and olets", Some(1), 1, false),
+            ("Reducers", Some(1), 1, false),
+            ("Valves", Some(1), 1, false),
+            ("Flanges", Some(0), 0, false),
+            ("Other in-line items", Some(0), 0, false),
+            ("Supports", Some(4), 4, false),
+            ("Open ends", Some(3), 3, false),
+        ]);
+        // 3 + 2 × 0.2286 + 1.7714 + 0.3 (tee run) + 0.15 + 1.85 (branch) + 0.15 + 0.3 m.
+        assert!((rep.length_file - 7.9786).abs() < 1e-9 && (rep.length_model - 7.9786).abs() < 1e-9 && !rep.length_differs, "{} {}", rep.length_file, rep.length_model);
+        // What the file does not carry is said, apart from the changes.
+        let a: Vec<&str> = rep.assumed.iter().map(|c| c.text.as_str()).collect();
+        assert!(a.contains(&"6\" pipe: no schedule in the file, Std wall (7.11 mm) assumed.") && a.contains(&"4\" pipe: no schedule in the file, Std wall (6.02 mm) assumed."), "{a:?}");
+        assert!(a.contains(&"3 read as anchors from their names: ANCHOR-1, ANC-2, ANC-3.") && a.contains(&"1 read as one-way rests (the name gives no other kind) from their names: PS-1."), "{a:?}");
+    }
+
+    #[test]
+    fn every_change_the_import_makes_is_listed_with_its_line() {
+        // An unknown component type, a bore that is an outside diameter, a 3.2 mm gap, and no schedule.
+        let f = "UNITS-BORE MM\nUNITS-CO-ORDS MM\nUNITS-WEIGHT KGS\nPIPELINE-REFERENCE ODD-1\nPIPE\n    END-POINT 0 0 0 168.0\n    END-POINT 3000 0 0 168.0\nWIDGET\n    END-POINT 3000 0 0 150\n    END-POINT 3500 0 0 150\nPIPE\n    END-POINT 3503.2 0 0 150\n    END-POINT 6000 0 0 150\nSUPPORT\n    CO-ORDS 0 0 0 0\n    NAME ANC-1\nSUPPORT\n    CO-ORDS 6000 0 0 0\n    NAME ANC-2\n";
+        let r = pcf(f).unwrap();
+        let rep = &r.report;
+        let ch: Vec<(&str, usize, &str)> = rep.changes.iter().map(|c| (c.group, c.line, c.text.as_str())).collect();
+        assert_eq!(ch, vec![
+            ("Sizes", 5, "Bore 168 mm (PIPE at line 5): not a nominal size; read as an outside diameter: 6\" (168.3 mm)."),
+            ("Read as another part", 8, "WIDGET at line 8: a component type the import does not know, read as plain pipe between its two ends."),
+            ("Joined", 8, "The end of WIDGET at line 8 at (3500, 0, 0) mm was moved 3.2 mm to join PIPE at line 11 at (3503.2, 0, 0) mm."),
+        ]);
+        assert_eq!(r.warnings, rep.changes.iter().map(|c| c.text.clone()).collect::<Vec<_>>());
+        assert_eq!(counts(rep), vec![
+            ("Elements", None, 3, false),
+            ("Elbows and bends", Some(0), 0, false),
+            ("Tees, crosses and olets", Some(0), 0, false),
+            ("Reducers", Some(0), 0, false),
+            ("Valves", Some(0), 0, false),
+            ("Flanges", Some(0), 0, false),
+            ("Other in-line items", Some(0), 0, false),
+            ("Supports", Some(2), 2, false),
+            // The gap's two ends are joined.
+            ("Open ends", Some(4), 2, true),
+        ]);
+        assert!((rep.length_file - 5.9968).abs() < 1e-9 && (rep.length_model - 6.0).abs() < 1e-9 && rep.length_differs);
+        let a: Vec<&str> = rep.assumed.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(a, vec![
+            "6\" pipe: no schedule in the file, Std wall (7.11 mm) assumed.",
+            "Material: Carbon steel, seamless pipe (A106 Gr B type) for every element (the file's materials are not read).",
+            "Line conditions: \"Operating\" for every element, at the installed temperature and no pressure: set the temperatures and pressures.",
+            "2 read as anchors from their names: ANC-1, ANC-2.",
+        ]);
+    }
+
+    #[test]
+    fn parts_left_out_combined_split_and_approximated_are_listed() {
+        let body = [
+            "PIPE\n    END-POINT 0 0 0 150\n    END-POINT 1000 0 0 150\n".to_string(),
+            // A valve with no weight, with a support in its middle.
+            "VALVE\n    END-POINT 1000 0 0 150\n    END-POINT 1400 0 0 150\n".to_string(),
+            "SUPPORT\n    CO-ORDS 1200 0 0 0\n    NAME PS-2\n".to_string(),
+            "GASKET\n    END-POINT 1400 0 0 150\n    END-POINT 1400 0 0 150\n".to_string(),
+            "REDUCER-ECCENTRIC\n    END-POINT 1400 0 0 150\n    END-POINT 1600 0 0 100\n".to_string(),
+            "PIPE\n    END-POINT 1600 0 0 100\n    END-POINT 3000 0 0 100\n".to_string(),
+            // Only one end that can be read; a support with no coordinates; a block with none.
+            "PIPE\n    END-POINT 3000 0 0 100\n    END-POINT x 0 0 100\n".to_string(),
+            "SUPPORT\n    NAME LOST\n".to_string(),
+            "MATERIALS\nITEM-CODE A\n    DESCRIPTION PIPE\nITEM-CODE B\n".to_string(),
+        ].concat();
+        let r = pcf(&file(&body)).unwrap();
+        let t: Vec<&str> = r.report.changes.iter().map(|c| c.text.as_str()).collect();
+        let has = |s: &str| t.iter().any(|x| x.contains(s));
+        assert!(has("VALVE at line 6: no weight given"), "{t:?}");
+        assert!(has("VALVE at line 6: a support or branch at (1200, 0, 0) mm lies on it: two rigid elements"), "{t:?}");
+        assert!(has("GASKET at line 12: no length"), "{t:?}");
+        assert!(has("REDUCER-ECCENTRIC at line 15: an eccentric reducer, modelled as concentric"), "{t:?}");
+        assert!(has("PIPE at line 21: not enough end, centre or branch points could be read: left out."), "{t:?}");
+        assert!(has("SUPPORT at line 24: no coordinates that can be read: left out."), "{t:?}");
+        assert!(t.contains(&"MATERIALS (line 26): no coordinates, not read.") && t.contains(&"ITEM-CODE (lines 27, 29): no coordinates, not read."), "{t:?}");
+        let c = counts(&r.report);
+        assert!(c.contains(&("Valves", Some(1), 2, true)) && c.contains(&("Reducers", Some(1), 1, false)) && c.contains(&("Supports", Some(3), 2, true)), "{c:?}");
+        // In file order.
+        assert!(r.report.changes.windows(2).all(|w| w[0].line <= w[1].line));
     }
 }

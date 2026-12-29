@@ -9,6 +9,7 @@ pub mod basis;
 pub mod bench;
 pub mod cases;
 pub mod code;
+pub mod compare;
 pub mod doc;
 pub mod elements;
 pub mod equip;

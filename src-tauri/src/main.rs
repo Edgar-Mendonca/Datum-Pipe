@@ -47,6 +47,8 @@ struct App {
     opts: Options,
     /// The last analysis's results (0.8.6), for the workbook; written only for the model they are of.
     last: Option<solve::Results>,
+    /// A .pcf import waiting for the window's Import (0.8.7), with its file's name.
+    pending: Option<(datum_core::import::Imported, String)>,
 }
 
 struct St(Mutex<App>);
@@ -252,20 +254,58 @@ async fn open(app: AppHandle, st: State<'_, St>, path: Option<String>) -> R<Opti
     Ok(Some(o))
 }
 
-/// File › Import: a plain-text piping component file (.pcf) as a new, unsaved model.
+/// What a .pcf import would make (0.8.7): the file's name and the import's reconciliation. The
+/// model waits in the shell until the window says Import.
+#[derive(Serialize)]
+struct PcfPreview {
+    file: String,
+    report: datum_core::import::Reconcile,
+}
+
+/// File › Import, first step (0.8.7): reads a plain-text piping component file (.pcf) and imports
+/// it, but keeps the model aside: nothing changes until `import_pcf`.
 #[tauri::command]
-async fn import_pcf(app: AppHandle, st: State<'_, St>, path: Option<String>) -> R<Option<Out>> {
+async fn preview_pcf(app: AppHandle, st: State<'_, St>, path: Option<String>) -> R<Option<PcfPreview>> {
     let Some(path) = path.map(PathBuf::from).or_else(|| pick(&app, "Piping component file", &["pcf", "PCF", "txt"])) else { return Ok(None) };
     let bytes = std::fs::read(&path).map_err(|e| format!("Could not open {}: {e}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
     let r = datum_core::import::pcf(&text)?;
+    let file = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let report = r.report.clone();
+    st.lock().pending = Some((r, file.clone()));
+    Ok(Some(PcfPreview { file, report }))
+}
+
+/// File › Import, second step: the previewed model as a new, unsaved model.
+#[tauri::command]
+fn import_pcf(app: AppHandle, st: State<St>) -> R<Out> {
     let mut a = st.lock();
+    let (r, file) = a.pending.take().ok_or("Nothing to import: choose the file again.")?;
     leave(&app, &a);
     a.doc = Doc::new(r.model);
     a.doc.mark_unsaved();
     let mut o = out(&a);
-    o.warnings = std::iter::once(format!("Imported {} components from {}: check the schedules (Std wall), the material, the line conditions and the supports.", r.components, path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default())).chain(r.warnings).collect();
-    Ok(Some(o))
+    let n = r.report.changes.len();
+    let changes = match n { 0 => "no changes from the file".to_string(), 1 => "1 change from the file, listed in Messages".into(), n => format!("{n} changes from the file, listed in Messages") };
+    o.warnings = std::iter::once(format!("Imported {} components from {file} with {changes}: check the schedules (Std wall), the material, the line conditions and the supports.", r.components)).chain(r.warnings).collect();
+    Ok(o)
+}
+
+/// Compare with another model (0.8.7): reads a .dpipe file and compares the open model with it,
+/// inputs and (when both analyse) results. Runs off the window's thread.
+#[tauri::command]
+async fn compare_with(app: AppHandle, st: State<'_, St>, path: Option<String>) -> R<Option<datum_core::compare::Comparison>> {
+    let Some(path) = path.map(PathBuf::from).or_else(|| pick(&app, "Datum Pipe model", &["dpipe"])) else { return Ok(None) };
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("Could not open {}: {e}", path.display()))?;
+    let (b, warnings) = model::from_json(&text)?;
+    let a = st.lock().doc.m.clone();
+    let file = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let mut c = tauri::async_runtime::spawn_blocking(move || datum_core::compare::compare(&a, &b)).await.map_err(|e| e.to_string())?;
+    c.file = file;
+    if !warnings.is_empty() {
+        c.notes.insert(0, format!("The other file was damaged or older and was mended on reading ({} changes): it is compared as mended.", warnings.len()));
+    }
+    Ok(Some(c))
 }
 
 /// The open model's thermowells, checked (0.7.9).
@@ -535,7 +575,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let opts: Options = options_file(app.handle()).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-            let a = App { doc: Doc::new(Model::new()), opts, last: None };
+            let a = App { doc: Doc::new(Model::new()), opts, last: None, pending: None };
             let m = fresh(&a, Model::new());
             app.manage(St(Mutex::new(App { doc: Doc::new(m), ..a })));
             Ok(())
@@ -551,7 +591,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            state, apply, history, examples_list, new_model, library, unit_table, analyze, verification, isometric, open, import_pcf, export_pcf, vessel_check, thermowell_check, export_iso, save, save_file,
+            state, apply, history, examples_list, new_model, library, unit_table, analyze, verification, isometric, open, preview_pcf, import_pcf, compare_with, export_pcf, vessel_check, thermowell_check, export_iso, save, save_file,
             options, set_options, autosave, recovery, recover, recent, startup_file, open_url, version, quit, check_update, install_update, validation_report, fluid_state, export_xlsx
         ])
         .run(tauri::generate_context!())

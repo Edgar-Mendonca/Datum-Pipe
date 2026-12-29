@@ -29,7 +29,24 @@ fn main() {
     let big = examples::big(160);
     models.insert("big".into(), out(&big));
     results.insert("big".into(), serde_json::to_value(solve::analyze(&big).expect("big")).unwrap());
+    // 0.8.7: the .pcf import's preview for a clean file and one with oddities, the model the odd one
+    // makes, and a comparison of the L-bend with a hotter copy whose cycles and one support changed.
+    let clean = datum_core::import::pcf(include_str!("../../../docs/examples/6-P-101.pcf")).expect("sample");
+    let odd = datum_core::import::pcf(ODD).expect("odd");
+    let mut odd_out = out(&odd.model);
+    odd_out["warnings"] = json!(std::iter::once(format!("Imported {} components from odd.pcf with {} changes from the file, listed in Messages: check the schedules (Std wall), the material, the line conditions and the supports.", odd.components, odd.report.changes.len())).chain(odd.warnings.clone()).collect::<Vec<_>>());
+    odd_out["dirty"] = json!(true);
+    let lb = examples::get("lbend").unwrap();
+    let mut hot = lb.clone();
+    hot.conds[0].t[0] = datum_core::model::K0 + 300.0;
+    hot.settings.cycles = 20000.0;
+    hot.supports[1].tag = "A-30 rev B".into();
+    let mut cmp = datum_core::compare::compare(&lb, &hot);
+    cmp.file = "L-bend hot.dpipe".into();
     let fix = json!({
+        "pcf_preview": { "clean": { "file": "6-P-101.pcf", "report": clean.report }, "odd": { "file": "odd.pcf", "report": odd.report } },
+        "pcf_import": odd_out,
+        "comparison": cmp,
         "examples_list": examples::list(),
         "models": models,
         "results": results,
@@ -44,3 +61,7 @@ fn main() {
     });
     println!("{}", serde_json::to_string(&fix).unwrap());
 }
+
+/// A file with an unknown component, an outside diameter for a bore, a 3.2 mm gap and an eccentric
+/// reducer (the UI checks of the import preview).
+const ODD: &str = "UNITS-BORE MM\nUNITS-CO-ORDS MM\nUNITS-WEIGHT KGS\nPIPELINE-REFERENCE ODD-1\nPIPE\n    END-POINT 0 0 0 168.0\n    END-POINT 3000 0 0 168.0\nWIDGET\n    END-POINT 3000 0 0 150\n    END-POINT 3500 0 0 150\nPIPE\n    END-POINT 3503.2 0 0 150\n    END-POINT 6000 0 0 150\nREDUCER-ECCENTRIC\n    END-POINT 6000 0 0 150\n    END-POINT 6200 0 0 100\nPIPE\n    END-POINT 6200 0 0 100\n    END-POINT 8000 0 0 100\nSUPPORT\n    CO-ORDS 0 0 0 0\n    NAME ANC-1\nSUPPORT\n    CO-ORDS 8000 0 0 0\n    NAME ANC-2\n";

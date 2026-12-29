@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "datum-core"
-version = "0.8.6"
+version = "0.8.7"
 dependencies = [
  "acadrust",
  "faer",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "datum-pipe"
-version = "0.8.6"
+version = "0.8.7"
 dependencies = [
  "chrono",
  "datum-core",

@@ -25,7 +25,8 @@
   ],
   "highlights": [
     "An element table that draws the piping in 3D as you type: true diameters, insulation, bends, tees, reducers, valves, flanges and support symbols",
-    "Import of plain-text piping component files (.pcf) from design tools",
+    "Import of plain-text piping component files (.pcf) from design tools, previewed with every change it makes",
+    "Compare two models: what changed in the inputs and in the results",
     "Pipe sizes ½\" to 24\" in every schedule, five piping materials with properties against temperature and their sources, and your own sizes and materials",
     "Anchors, one-way rests, guides, line stops and restraints with gaps and friction, skewed restraints, springs, spring hangers sized from your spring table, constant-force supports and imposed equipment movements",
     "Load cases built for you: sustained, operating, expansion range, hydrotest, and wind and static seismic as occasional cases",
@@ -763,11 +764,20 @@
       ]
     },
     {
-      "v": "0.8.7–0.8.9",
+      "v": "0.8.7",
+      "title": "Import preview, Compare With…",
+      "when": "Done",
+      "items": [
+        "Every change a .pcf import makes, with its line, before the model is made",
+        "Two models compared: input differences largest first, stress ratios, pass and fail, loads and movements"
+      ]
+    },
+    {
+      "v": "0.8.8–0.8.9",
       "title": "What the audit left open",
       "when": "Next",
       "items": [
-        "A .pcf import preview; comparing two models; external pressure, the pressure test and thick-wall pipe; reviewed"
+        "External pressure, the pressure test and thick-wall pipe; reviewed"
       ]
     },
     {

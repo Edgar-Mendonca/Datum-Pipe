@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.7 — 2026-12-29
+
+Know what an import changed, and see what changed between two models.
+
+**Import preview.** File › Import now shows what a .pcf file would make before anything is created:
+- **Counts:** elbows and bends, tees, crosses and olets, reducers, valves, flanges, other in-line items, supports and open ends, in the file and in the model, with the rows that differ highlighted, and the pipe length in each.
+- **Changes:** every change the import makes, grouped by kind, each with its line in the file: parts left out, parts read as another part, bores not taken exactly as given, ends joined across a small gap (with the distance), parts combined or split, eccentric reducers modelled as concentric, olets modelled as fabricated tees, bends with unequal tangents, rigid parts with no weight, a missing UNITS line. A file read exactly as given says "No changes".
+- **Assumed:** what the file does not carry: the wall (Std) per size, the material, the line conditions and the kind of each support read from its name.
+
+Import makes the model, and every change is also written to Messages, one line each. Cancel leaves the open model as it was.
+
+**Compare With….** Analyze › Compare › Compare With… compares the open model with another .dpipe file. It is also on File › Export and in Tell Me.
+- **Inputs:** every difference, largest first, in display units: elements (matched by their two nodes), supports (matched by node and tag, so a support that moved shows as moved), line conditions, pipes, materials and their allowables, settings, load cases, nozzles, point loads and the other items. Filter by kind or search.
+- **Results:** both models are analysed. For each case with the same name: the highest stress ratio before and after and where, the points that changed between pass and fail, each support's and nozzle's largest load change, and the largest changes of movement. Cases in only one model are named, and if either model cannot be analysed the comparison says why.
+
+The open model is never changed by a comparison.
+
 ## 0.8.6 — 2026-12-29
 
 Deliverables for the civil team and the machinery vendor, and an Excel workbook.

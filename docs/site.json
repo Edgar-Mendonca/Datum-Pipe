@@ -736,11 +736,19 @@
       ]
     },
     {
-      "v": "0.8.4–0.8.9",
+      "v": "0.8.4",
+      "title": "Dynamics in operation, slip joints, scale-free checks",
+      "when": "Done",
+      "items": [
+        "Natural modes with the supports as an operating case left them",
+        "Slip joints that stick or slide; mechanism and equilibrium checks that do not depend on scale or position"
+      ]
+    },
+    {
+      "v": "0.8.5–0.8.9",
       "title": "What the audit left open",
       "when": "Next",
       "items": [
-        "Dynamics in the operating state; slip joints that stick or slide",
         "A status strip, a pre-flight check, reports marked draft when stale; support schedule, equipment report, .xlsx",
         "A .pcf import preview; comparing two models; external pressure, the pressure test and thick-wall pipe; reviewed"
       ]

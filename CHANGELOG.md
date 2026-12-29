@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.4 — 2026-12-29
+
+Dynamics in the operating state, slip joints that stick or slide, and checks that do not depend on where the model is.
+
+**Dynamics in the operating state.** The natural modes took every one-way rest and gapped support as touching, so a rest that lifts off in operation was wrongly stiff in the modes, the spectrum and the harmonic response. A new setting under Dynamics chooses the support state: installed (as before, the default) or as an operating case left them. Open supports then add nothing, and soil springs take the side that case pressed them to. Friction stays out. Results › Modes and the report say which state the modes are for, and how many supports were open.
+
+**Slip joints that stick or slide.** A slip joint was solved as sliding, with a warning when it would stick. Now the contact solver decides: the joint sticks while the force through it is below its packing friction, and slides with the friction against its movement when above. Results › Expansion joints shows sticking or sliding in each case. Models with slip joints can see lower anchor loads in their cold cases (a sustained case can now stick against the pressure thrust).
+
+**Checks that do not depend on scale or position.** The mechanism test is now relative to the model's own stiffness, so it gives the same answer whatever the units or the model's size. The equilibrium check takes moments about the middle of the model, not the origin, so a model far from the origin is judged the same. Equilibrium's moment totals now read about that point.
+
+**Verification.** Five new benchmarks:
+- 55: a cantilever with a tip rest, open or touching in the chosen state (free and propped cantilever frequencies).
+- 56: a slip joint between anchors that sticks or slides by statics.
+- 57: a slider on Coulomb friction between springs.
+- 58: a beam with a mid-span spring against its closed-form frequency.
+- 59: a model moved 1000 km giving the same results.
+
 ## 0.8.3 — 2026-12-29
 
 Load patterns of your own, and contents per load case.

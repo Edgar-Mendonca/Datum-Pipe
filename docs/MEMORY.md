@@ -98,6 +98,7 @@ Units: the engine and the file use SI base units (m, kg, N, Pa, K). The engine's
 
 | Version | Decision | Why |
 | --- | --- | --- |
+| 0.8.4 | `Settings.modal_state` (0 installed, default; n = as OPEn left the supports: open ones add nothing, soils on their pressed side with elastic stiffness, friction out; K_OPEN if open ones leave a mechanism). Slip joints inside `solve_conditional` (`Slip`, `SlipState`): start sticking (a link k = E A RIGID_FACTOR / L along the axis, the body still growing), slide when the held force exceeds the friction, back to stick when it would reverse; every sum case from the installed state; SUS-OPE cases free. Mechanism probe on D^-½ K D^-½ (`PROBE_LIMIT` 1e15); equilibrium moments about the middle of the model's extent (`Results.moment_centre`) | The audit's dynamics, slip-joint and scale findings |
 | 0.8.3 | `Load.pattern` (0 = with the weight, 1–9 = Fk, `N_PAT`), `Model.patterns` names, `Recipe::Sum { fill: Contents (operating/empty/water), pats }`; `fill` reads the old `water` boolean (alias and custom Deserialize), so old files need no migration; `Part.w_fill[3]`, point loads per pattern; no automatic empty case; imposed movements stay per operating case | The audit's load-pattern finding, with old files unchanged |
 | plan | Newer-edition fitting factors (B31J) stay the user's inputs (0.7.28's override box, with source): not built from the research, whose equations came from a commercial program's help text and were partly uncertain. External pressure the vessel code's way takes its chart values (A, B) as inputs; the app adds a collapse screening from the classical and plastic-collapse equations (research file 11). Research files stay out of the repo (some cite unofficial copies of paid standards); equations are cited by standard and clause only | The owner's choice, 2026-12-29 |
 | 0.8.2 | A nozzle's connection (`solve::nozzle_holders`): the anchors at its point; with none, the rigid restraints; springs, hangers, constant and rotational springs never; empty = not checked. Repair names every change (`model::say_all`, `drop_said`, `cap`: 20 a kind). Linked thermowells: every element at the node × every used case, governing = a fail, then the largest ratio, then the largest sum; only pressure and density vary by case (the well's own velocity, E, S, Sf apply to all) | The audit's nozzle, repair and thermowell findings |
@@ -357,8 +358,8 @@ Each stage is reached through small 0.x.y steps; the next minor version (0.2.0, 
 | 0.8.1 | Instruments: fluid data for every module: liquid, gas or steam at the flowing state (density, viscosity, k, Z, molar mass; gas density from P, T, M, Z; water and steam from the IAPWS-IF97 equations) | ✅ |
 | 0.8.2 | Audit leftovers: a nozzle's loads from its own connection when supports share its node; a repaired file lists every change; linked thermowells over every operating case | ✅ |
 | 0.8.3 | Audit leftovers: load patterns of your own (forces, movements, weights by case) and contents per case (empty, operating, flooded, test) | ✅ |
-| 0.8.4 → | Audit leftovers: dynamics in the operating state (gaps as the case found them); slip joints that stick or slide in the contact solver; a mechanism and residual check that does not depend on scale | ⬜ |
-| 0.8.5 | Audit leftovers: an analysis status strip; a pre-flight check that highlights each problem; reports marked draft when stale or incomplete, with the model's hash | ⬜ |
+| 0.8.4 | Audit leftovers: dynamics in the operating state (gaps as the case found them); slip joints that stick or slide in the contact solver; a mechanism and residual check that does not depend on scale | ✅ |
+| 0.8.5 → | Audit leftovers: an analysis status strip; a pre-flight check that highlights each problem; reports marked draft when stale or incomplete, with the model's hash | ⬜ |
 | 0.8.6 | Audit leftovers: a support schedule for the civil team (loads on the steel, simultaneous vectors); a rotating equipment report; .xlsx export | ⬜ |
 | 0.8.7 | Audit leftovers: a .pcf import preview with every change reconciled; comparing two models | ⬜ |
 | 0.8.8 | Audit leftovers: piping under external pressure (vacuum, a jacket's core), the pressure test check, thick-wall pipe (needs the owner's research files 11 and 12) | ⬜ |
@@ -744,11 +745,13 @@ Order when it starts: 1, 2, 3, 7 first (useful with outside layout tools too); 4
 
 - **0.8.3 built (2026-12-29).** A helper built it in a worktree (commit cherry-picked); its benchmark was numbered 52, already taken by 0.7.30's divided span, so the lead renumbered it 54. Model, solve (`weight_fill`, `fill_rho`, `fill_ix`, per-pattern point loads), `Op::SetPatterns`, Load Cases dialog (contents choice, pattern ticks, `PatternsEdit`), Loads table and Inspector pattern, report, help; four worked tests (pattern acts only where ticked, empty case, an older file's identical results, repair); 15 window checks. Lead reran: 156 + 2 tests, 442 window checks, clippy, deny, perf; real app (Load Cases dialog). The owner chose to keep newer-edition fitting factors as inputs.
 
+- **0.8.4 built (2026-12-29).** A helper built it in a worktree from research file 15 (re-derived; the lead re-derived bench 58's root 1.6020626 independently). Benchmarks 55–59; worked, hardening, sparse and solve tests; 13 window checks. Lead reran: 162 + 2 tests, 453 window checks, clippy, deny, perf (7); real app (steam: Modes' support state line, Equilibrium about the middle).
+
 ## 5. Known limits (0.8.0)
 
 - One-way supports are rests only (+Y); a guide or restraint with a gap acts both ways.
 - Friction is the same in every direction across a support (no separate coefficients), and is path-independent: each case slides from the installed position.
-- Each case finds its own support states; SUS-OPEn (0.7.8, every case from 0.7.29) checks the sustained stress with an operating case's states when asked.
+- Natural modes: support state installed by default or as an operating case left them (0.8.4). Each case finds its own support states; SUS-OPEn (0.7.8, every case from 0.7.29) checks the sustained stress with an operating case's states when asked.
 - No pressure thrust on straight pipe from bends (only bellows). Wind has no shielding and acts on a bend's chord; seismic is one static vector (both directions as an option, no per-axis cases); occasional loads act with every operating case used (0.7.29).
 - The deformed shape moves arcs' vertices by the chord-interpolated displacement (fine to 45° per arc segment; bends are split in two).
 - Bends' pressure opening (Bourdon effect of curved pipe) is not modelled; pressure elongation is for straight pipe only and off by default.

@@ -6,8 +6,9 @@ import { results, stale, notValid, nozzleNotChecked, stressAt } from "./rstate";
 import { CaseResult } from "./api";
 import { Dialog } from "./ui";
 import { toU, unit } from "./units";
+import { analysisState, draftNow } from "./status";
 
-const REPORTS: [string, string][] = [["stress", "Code stresses"], ["disp", "Movements"], ["support", "Support loads"], ["design", "Design support loads (all load cases)"], ["nozzle", "Nozzle loads"]];
+const REPORTS: [string, string][] = [["stress", "Code stresses"], ["disp", "Movements"], ["support", "Support loads"], ["schedule", "Support schedule (all load cases)"], ["design", "Design support loads (all load cases)"], ["nozzle", "Nozzle loads"], ["equipment", "Equipment checks (all load cases)"]];
 
 /** One CSV cell: quoted when it needs to be, and never read as a formula (a leading = + - @ is
  *  kept as text, FAMILY's formula guard). */
@@ -57,6 +58,30 @@ export const toCsv = (cases: number[], reports: string[]): string => {
       lines.push(row([tag(d.support), d.node, `Resultant force (${unit("force")})`, toU("force", d.force), cn(d.force_case), "", ""]), row([tag(d.support), d.node, `Resultant moment (${unit("moment")})`, toU("moment", d.moment), cn(d.moment_case), "", ""]));
     }
   }
+  if (reports.includes("schedule") && (r.schedule ?? []).length) {
+    const cn = (id: number) => { const c = r.cases.find(x => x.id === id); return c ? (notValid(c) ? `${c.name} (NOT VALID)` : c.name) : ""; };
+    const gw: Record<string, string> = { down: "Governs: largest load down", uplift: "Governs: largest uplift", horizontal: "Governs: largest horizontal load", axial: "Governs: largest load along the pipe", moment: "Governs: largest moment" };
+    lines.push("", row([`Support schedule (the loads on the steel: what the pipe puts on each support, the support loads with the sign reversed, global axes, Y up; each governing row is one whole case; over the load cases ${(r.schedule_cases ?? []).map(cn).join(", ")})`]),
+      row(["Support", "Node", "Kind", `X (${unit("coord")})`, "Y", "Z", "Listed as", "Case", "Governing value", `FX on the steel (${unit("force")})`, "FY", "FZ", `MX (${unit("moment")})`, "MY", "MZ", "Contact", "Friction"]));
+    for (const x of r.schedule ?? []) {
+      const at = x.at.map(c => toU("coord", c));
+      for (const [what, val, l] of [...x.governs.map(g => [gw[g.what], g.what === "moment" ? toU("moment", g.value) : toU("force", g.value), g.load] as const), ...x.loads.map(l => ["Case", "", l] as const)])
+        lines.push(row([x.tag, x.node, x.kind, ...at, what, cn(l.case), val, ...[0, 1, 2].map(k => toU("force", l.f[k])), ...[3, 4, 5].map(k => toU("moment", l.f[k])), l.contact, l.friction ? `${l.friction} (μ ${l.mu})` : ""]));
+    }
+  }
+  if (reports.includes("equipment") && (r.machines ?? []).length) {
+    lines.push("", row(["Equipment checks (each nozzle's loads from the pipe in the machine's axes: x along the shaft, y up, z across; every check with its allowable; the allowables are your inputs)"]),
+      row(["Equipment", "Case", "Governs", "Row", "Nozzle", "Node", `FX (${unit("force")})`, "FY", "FZ", `MX (${unit("moment")})`, "MY", "MZ", "Check", "Value", "Allowable", "Unit", "Ratio", "Result"]));
+    for (const q of r.machines ?? []) for (const c of r.cases.filter(x => q.cases.includes(x.id))) {
+      const e = c.equipment?.[q.index]; if (!e || e.name !== q.name) continue;
+      const gov = c.id === q.governs ? "governs" : "";
+      for (const n of e.nozzles ?? []) lines.push(row([q.name, cn(c), gov, "Nozzle loads", n.name, n.node, ...[0, 1, 2].map(k => toU("force", n.f[k])), ...[3, 4, 5].map(k => toU("moment", n.f[k])), "", "", "", "", n.ratio, verdict(c, n.pass ?? null)]));
+      if (e.combined) lines.push(row([q.name, cn(c), gov, "All nozzles at the reference", e.combined.name, "", ...[0, 1, 2].map(k => toU("force", e.combined!.f[k])), ...[3, 4, 5].map(k => toU("moment", e.combined!.f[k])), "", "", "", "", e.combined.ratio, verdict(c, e.combined.pass ?? null)]));
+      for (const x of e.rows) { const q2 = x.unit === "N" ? "force" : x.unit === "N·m" ? "moment" : null;
+        lines.push(row([q.name, cn(c), gov, "Check", x.nozzle ? (e.nozzles ?? []).find(n => n.id === x.nozzle)?.name ?? "" : "All nozzles", "", "", "", "", "", "", "", x.what, q2 ? toU(q2, x.value) : x.value, q2 ? toU(q2, x.allow) : x.allow, q2 ? unit(q2) : x.unit, x.ratio, x.pass === null || x.pass === undefined ? (notValid(c) ? "NOT VALID" : "NOT CHECKED") : verdict(c, x.pass)])); }
+      for (const w of e.missing ?? []) lines.push(row([q.name, cn(c), gov, "Not checked", "", "", "", "", "", "", "", "", w, "", "", "", "", "NOT CHECKED"]));
+    }
+  }
   if (reports.includes("nozzle")) {
     lines.push("", row(["Nozzle loads (in the nozzle's axes)"]), row(["Case", "Nozzle", "Node", `Axial (${unit("force")})`, "Shear", `Torsion (${unit("moment")})`, "Bending", "Result"]));
     for (const c of chosen) for (const z of c.nozzles) lines.push(row([cn(c), zname(z.nozzle), z.node, toU("force", z.local[0]), toU("force", z.shear), toU("moment", z.local[3]), toU("moment", z.bending), nozzleNotChecked(c, z) && !notValid(c) ? "NOT CHECKED" : verdict(c, z.pass)]));
@@ -79,9 +104,20 @@ export const outputDialog = () => {
       if (path) { toast("Saved the results as a spreadsheet file (CSV): it opens in Excel.", true); closeDialog(); }
       return false;
     };
+    // 0.8.6: the workbook is written by the shell from the engine's results (the window gives the
+    // status it shows, the draft reasons, and the cases and tables chosen), then saved here.
+    const saveXlsx = async () => {
+      if (stale()) { toast("The model changed since this analysis: press F5, then save the workbook."); return; }
+      if (!cases().length || !reps().length) { toast("Choose at least one case and one report."); return; }
+      const data = await call<string>("export_xlsx", { info: { status: analysisState().label, why: draftNow().why, cases: cases(), sheets: reps() } });
+      if (!data) return;
+      const path = await call<string | null>("save_file", { name: `${model()?.name || "piping"} results.xlsx`, data });
+      if (path) { toast("Saved the results as an Excel workbook (.xlsx): a sheet for each table.", true); closeDialog(); }
+    };
     return (
-      <Dialog title="Output: cases and reports" ok={save} okText="Save as a spreadsheet" okOff={stale()} okTitle={stale() ? "The results are out of date: press F5 to analyze again first" : undefined} help="results">
-        <p class="muted">Tick the load cases and the reports; they are written as one spreadsheet file (CSV, which Excel opens) in the units shown.</p>
+      <Dialog title="Output: cases and reports" ok={save} okText="Save as a spreadsheet" okOff={stale()} okTitle={stale() ? "The results are out of date: press F5 to analyze again first" : undefined} help="results"
+        extra={<button class="btn xlsx" disabled={stale()} title="An Excel workbook: a first sheet with the model, its hash and the analysis status, then a sheet for each report ticked" onClick={saveXlsx}>Save as an Excel workbook (.xlsx)</button>}>
+        <p class="muted">Tick the load cases and the reports; they are written as one spreadsheet file (CSV, which Excel opens), or as an Excel workbook with a sheet for each report, in the units shown.</p>
         {stale() && <p class="warnline outstale">The model changed since this analysis, so these results are out of date and cannot be saved. Press F5 to analyze again, then save.</p>}
         <div class="outgrid">
           <div><b class="cap">Load cases</b><For each={r.cases}>{c => <label class="chk"><input type="checkbox" checked={cases().includes(c.id)} onChange={() => setCases(flip(cases(), c.id))} />{c.name}</label>}</For>

@@ -45,6 +45,8 @@ impl Default for Options {
 struct App {
     doc: Doc,
     opts: Options,
+    /// The last analysis's results (0.8.6), for the workbook; written only for the model they are of.
+    last: Option<solve::Results>,
 }
 
 struct St(Mutex<App>);
@@ -156,7 +158,23 @@ fn new_model(app: AppHandle, st: State<St>, example: Option<String>) -> R<Out> {
 #[tauri::command]
 async fn analyze(st: State<'_, St>) -> R<solve::Results> {
     let m = st.lock().doc.m.clone();
-    tauri::async_runtime::spawn_blocking(move || solve::analyze(&m)).await.map_err(|e| e.to_string())?
+    let r = tauri::async_runtime::spawn_blocking(move || solve::analyze(&m)).await.map_err(|e| e.to_string())??;
+    st.lock().last = Some(r.clone());
+    Ok(r)
+}
+
+/// The results as an .xlsx workbook (0.8.6), as a data URL for the window's save dialog: the last
+/// analysis's, only while it is still of the open model. The window gives its analysis status and
+/// the cases and tables chosen; the date is now.
+#[tauri::command]
+async fn export_xlsx(st: State<'_, St>, info: datum_core::xlsx::Info) -> R<String> {
+    let (m, r) = {
+        let a = st.lock();
+        let r = a.last.clone().filter(|r| r.model_hash == model::model_hash(&a.doc.m)).ok_or("The model changed since this analysis, or it has not been analysed: press F5, then save the workbook.")?;
+        (a.doc.m.clone(), r)
+    };
+    let info = datum_core::xlsx::Info { date: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(), ..info };
+    tauri::async_runtime::spawn_blocking(move || datum_core::xlsx::export(&m, &r, &info).map(|b| datum_core::xlsx::data_url(&b))).await.map_err(|e| e.to_string())?
 }
 
 /// The isometric drawing of the open model, at most `per_sheet` elements a sheet (0: one sheet).
@@ -517,7 +535,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let opts: Options = options_file(app.handle()).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-            let a = App { doc: Doc::new(Model::new()), opts };
+            let a = App { doc: Doc::new(Model::new()), opts, last: None };
             let m = fresh(&a, Model::new());
             app.manage(St(Mutex::new(App { doc: Doc::new(m), ..a })));
             Ok(())
@@ -534,7 +552,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             state, apply, history, examples_list, new_model, library, unit_table, analyze, verification, isometric, open, import_pcf, export_pcf, vessel_check, thermowell_check, export_iso, save, save_file,
-            options, set_options, autosave, recovery, recover, recent, startup_file, open_url, version, quit, check_update, install_update, validation_report, fluid_state
+            options, set_options, autosave, recovery, recover, recent, startup_file, open_url, version, quit, check_update, install_update, validation_report, fluid_state, export_xlsx
         ])
         .run(tauri::generate_context!())
         .expect("Datum Pipe failed to start");

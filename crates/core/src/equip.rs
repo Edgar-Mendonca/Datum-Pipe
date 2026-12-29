@@ -96,6 +96,8 @@ pub struct Row {
     pub value: f64,
     pub allow: f64,
     pub ratio: f64,
+    /// 0.8.6: this row's verdict; none when it has no allowable.
+    pub pass: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -134,6 +136,8 @@ pub struct EquipNozzle {
     pub size: f64,
     pub f: [f64; 6],
     pub ratio: f64,
+    /// Its own rows' verdict: FAIL when one fails, PASS when every one passes, none otherwise.
+    pub pass: Option<bool>,
 }
 
 /// All the nozzles' loads resolved at the reference nozzle (0.8.6), in the machine's axes.
@@ -144,6 +148,7 @@ pub struct EquipCombined {
     pub at: V,
     pub f: [f64; 6],
     pub ratio: f64,
+    pub pass: Option<bool>,
 }
 
 /// What the piping puts on a nozzle (global force and moment) and where it is.
@@ -171,7 +176,8 @@ pub fn axes(shaft: [f64; 3]) -> (V, V, V) {
 
 fn row(nozzle: u32, what: String, unit: &'static str, value: f64, allow: f64) -> Row {
     let ratio = if allow > 0.0 { value / allow } else { 0.0 };
-    Row { nozzle, what, unit, value, allow, ratio }
+    let pass = (allow > 0.0 && allow.is_finite()).then_some(ratio <= 1.0 + 1e-12);
+    Row { nozzle, what, unit, value, allow, ratio, pass }
 }
 
 /// Check one machine for one load case.
@@ -214,7 +220,7 @@ pub fn check(e: &Equipment, loads: &[NozzleAt]) -> EquipCheck {
                     let (f, mm) = (norm(fc) / LBF, norm(mc) / FT_LBF);
                     rows.push(row(0, format!("All nozzles at {}: {}Fc + {}Mc ≤ {}·Dc (Dc {:.2} in)", r.name, c.combined[0], c.combined[1], c.combined[2], dc), "lb, ft·lb", c.combined[0] * f + c.combined[1] * mm, c.combined[2] * dc * k));
                     let (cf, cm) = (comps(fc), comps(mc));
-                    combined = Some(EquipCombined { reference: r.id, name: r.name.clone(), at: r.at, f: [cf[0], cf[1], cf[2], cm[0], cm[1], cm[2]], ratio: 0.0 });
+                    combined = Some(EquipCombined { reference: r.id, name: r.name.clone(), at: r.at, f: [cf[0], cf[1], cf[2], cm[0], cm[1], cm[2]], ratio: 0.0, pass: None });
                     for (i, name) in ["Fx", "Fy", "Fz", "Mx", "My", "Mz"].iter().enumerate() {
                         let (v, unit) = if i < 3 { (cf[i].abs() / LBF, "lb") } else { (cm[i - 3].abs() / FT_LBF, "ft·lb") };
                         rows.push(row(0, format!("All nozzles: {name} ≤ {}·Dc", c.comp[i]), unit, v, c.comp[i] * dc * k));
@@ -251,17 +257,21 @@ pub fn check(e: &Equipment, loads: &[NozzleAt]) -> EquipCheck {
     for r in rows.iter().filter(|r| !(r.allow > 0.0 && r.allow.is_finite())) {
         missing.push(format!("{}: {} has no allowable (0).", e.name, r.what));
     }
-    let pass = if missing.is_empty() && !rows.is_empty() { Some(rows.iter().all(|r| r.ratio <= 1.0 + 1e-12)) } else { None };
+    let pass = if missing.is_empty() && !rows.is_empty() { Some(rows.iter().all(|r| r.pass == Some(true))) } else { None };
     if rows.is_empty() && missing.is_empty() {
         missing.push(format!("{}: nothing to check.", e.name));
     }
     let top = |id: Option<u32>| rows.iter().filter(|r| id.is_none_or(|i| r.nozzle == i)).map(|r| r.ratio).fold(0.0, f64::max);
+    let verdict = |id: u32| {
+        let own: Vec<Option<bool>> = rows.iter().filter(|r| r.nozzle == id).map(|r| r.pass).collect();
+        if own.contains(&Some(false)) { Some(false) } else if !own.is_empty() && own.iter().all(|p| *p == Some(true)) { Some(true) } else { None }
+    };
     if let Some(c) = &mut combined {
-        c.ratio = top(Some(0));
+        (c.ratio, c.pass) = (top(Some(0)), verdict(0));
     }
     let nozzles = mine.iter().map(|n| {
         let (cf, cm) = (comps(n.f), comps(n.m));
-        EquipNozzle { id: n.id, name: n.name.clone(), node: n.node, at: n.at, axis: n.axis, size: n.size, f: [cf[0], cf[1], cf[2], cm[0], cm[1], cm[2]], ratio: top(Some(n.id)) }
+        EquipNozzle { id: n.id, name: n.name.clone(), node: n.node, at: n.at, axis: n.axis, size: n.size, f: [cf[0], cf[1], cf[2], cm[0], cm[1], cm[2]], ratio: top(Some(n.id)), pass: verdict(n.id) }
     }).collect();
     EquipCheck { name: e.name.clone(), kind: e.kind, ratio: top(None), rows, pass, missing, axes: [x, y, z], source, nozzles, combined }
 }
@@ -322,6 +332,8 @@ mod tests {
         let own = |id| c.rows.iter().filter(|r| r.nozzle == id).map(|r| r.ratio).fold(0.0, f64::max);
         assert!(a.ratio == own(1) && c.nozzles[1].ratio == own(2) && k.ratio == own(0) && c.ratio == own(1).max(own(2)).max(own(0)) && c.ratio > 0.0);
         assert!(c.source.contains("Your inputs") && (c.axes[2][0] + 1.0).abs() < 1e-12);
+        // Each row's verdict, and each nozzle's from its own rows.
+        assert!(c.rows.iter().all(|r| r.pass == Some(r.ratio <= 1.0)) && c.nozzles.iter().all(|n| n.pass == Some(c.rows.iter().filter(|r| r.nozzle == n.id).all(|r| r.ratio <= 1.0))));
     }
 
     #[test]

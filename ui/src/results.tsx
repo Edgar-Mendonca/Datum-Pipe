@@ -2,19 +2,19 @@
 // the engine computed: summary, displacements, forces and moments, support loads, nozzle loads,
 // code stresses, minimum wall and the equilibrium check.
 import { For, Show, createSignal, createMemo, JSX } from "solid-js";
-import { CaseResult, Results, num, codeName } from "./api";
+import { CaseResult, Results, num, codeName, SteelLoad, V3, EquipRow } from "./api";
 import { model, setSel, setView, openMenu, toast } from "./store";
 import { C } from "./cmds";
 import { G, S, B } from "./ribbon";
 import { Help } from "./help";
 import { results, stale, solving, show, setShowPart, curCase, setCaseId, setModeNo, Verdict, caseVerdict, notValid, rowVerdict, nozzleNotChecked, statusText, stressAt } from "./rstate";
-import { unit, toU } from "./units";
+import { unit, toU, fmt } from "./units";
 import { supName } from "./panels";
 import { Icon } from "./ui";
 import { outputDialog } from "./output";
 
 export const [tableKind, setTableKind] = createSignal("summary");
-const TABLES: [string, string][] = [["summary", "Summary"], ["stress", "Code stresses"], ["disp", "Displacements"], ["forces", "Forces and moments"], ["supports", "Support loads"], ["design", "Design loads"], ["nozzles", "Nozzle loads"], ["wall", "Minimum wall"], ["hangers", "Hangers"], ["equip", "Equipment"], ["flanges", "Flanges"], ["relief", "Relief"], ["joints", "Expansion joints"], ["soil", "Soil"], ["modes", "Modes"], ["equilibrium", "Equilibrium"]];
+const TABLES: [string, string][] = [["summary", "Summary"], ["stress", "Code stresses"], ["disp", "Displacements"], ["forces", "Forces and moments"], ["supports", "Support loads"], ["design", "Design loads"], ["schedule", "Support schedule"], ["nozzles", "Nozzle loads"], ["wall", "Minimum wall"], ["hangers", "Hangers"], ["equip", "Equipment"], ["machines", "Equipment report"], ["flanges", "Flanges"], ["relief", "Relief"], ["joints", "Expansion joints"], ["soil", "Soil"], ["modes", "Modes"], ["equilibrium", "Equilibrium"]];
 const KIND: Record<string, string> = { sus: "Sustained", ope: "Operating", exp: "Expansion range", hyd: "Hydrotest", occ: "Occasional" };
 const CHECK0: Record<string, string> = { sus: "Sustained stress ≤ Sh", exp: "Stress range ≤ SA", ope: "Loads only", hyd: "Loads only" };
 /** What each kind of case is checked against; the occasional factor is the model's. */
@@ -101,7 +101,7 @@ export const ResultsPage = () => {
         <Show when={stale()}><p class="warnline">The model changed since this analysis. Press F5 to analyze again.</p></Show>
         <Show when={r()!.warnings.length}><p class="warnline">{r()!.warnings.join(" ")}</p></Show>
         <div class="rtabs"><For each={TABLES}>{([k, l]) => <button classList={{ on: tableKind() === k }} onClick={() => setTableKind(k)}>{l}</button>}</For></div>
-        <Show when={!["summary", "wall", "equilibrium", "relief", "modes", "design", "hangers"].includes(tableKind())}>
+        <Show when={!["summary", "wall", "equilibrium", "relief", "modes", "design", "schedule", "machines", "hangers"].includes(tableKind())}>
           <div class="ctabs"><For each={r()!.cases}>{x => <button classList={{ on: x.id === c()?.id }} onClick={() => setCaseId(x.id)}><b>{x.name}</b><small>{KIND[x.kind]}</small><Badge pass={casePass(x)} /><Caution c={x} /></button>}</For></div>
         </Show>
         <div class="rtable">
@@ -112,6 +112,8 @@ export const ResultsPage = () => {
           <Show when={tableKind() === "supports" && c()}><Supports r={r()!} c={c()!} /></Show>
           <Show when={tableKind() === "nozzles" && c()}><Nozzles r={r()!} c={c()!} /></Show>
           <Show when={tableKind() === "design"}><DesignTable r={r()!} /></Show>
+          <Show when={tableKind() === "schedule"}><ScheduleTable r={r()!} /></Show>
+          <Show when={tableKind() === "machines"}><MachineReport r={r()!} /></Show>
           <Show when={tableKind() === "wall"}><Walls r={r()!} /></Show>
           <Show when={tableKind() === "hangers"}><Hangers r={r()!} /></Show>
           <Show when={tableKind() === "equip" && c()}><EquipTable c={c()!} /></Show>
@@ -255,6 +257,78 @@ export const Hangers = (p: { r: Results }) => <Show when={p.r.hangers?.length} f
       <td class="bycase"><For each={h.cases ?? [{ case: 1, travel: h.travel, load: h.hot }]}>{c => <span classList={{ gov: c.case === (h.governs ?? 1) && (h.cases ?? []).length > 1 }} title={c.case === h.governs ? "Governs the load variation" : ""}>OPE{c.case}: {v("disp", c.travel)} · {v("force", c.load)}</span>}</For></td></tr>}</For></tbody></table>
 </Show>;
 
+/** One line of an equipment check: the value and allowable in display units (the criteria's own
+ *  units, lb and ft·lb, stay as the engine gives them), and the ratio. */
+const EquipRowLine = (p: { r: EquipRow; c?: CaseResult }) => {
+  const q = () => p.r.unit === "N" ? "force" : p.r.unit === "N·m" ? "moment" : null;
+  const val = (x: number) => q() ? v(q()!, x) : num(x, 5);
+  return <tr><td>{p.r.what}</td><td class="r">{val(p.r.value)}</td><td class="r">{val(p.r.allow)}</td><td>{q() ? unit(q()!) : p.r.unit}</td><td class="r">{num(p.r.ratio, 3)}</td>
+    <Show when={p.c}><td><Badge pass={rowVerdict(p.c!, p.r.pass === null || p.r.pass === undefined ? "not checked" : p.r.pass)} why={p.r.pass === null ? "This line has no allowable (0): it is not checked." : undefined} /></td></Show></tr>;
+};
+
+/** A support's state in a case of the schedule (0.8.6): a one-way or gapped support's contact, and
+ *  friction, as the engine gives them. */
+export const steelState = (l: SteelLoad) => [
+  l.contact ? (l.contact === "touching" ? "touching" : `${l.contact}, ${v("disp", Math.abs(l.movement))} ${unit("disp")}${l.gap > 0 ? ` of ${v("disp", l.gap)}` : ""}`) : "",
+  l.friction ? `${l.friction}, ${v("force", l.friction_force)} ${unit("force")} (μ ${l.mu})` : "",
+].filter(Boolean).join("; ");
+const GOV: Record<string, string> = { down: "Largest load down", uplift: "Largest uplift", horizontal: "Largest horizontal", axial: "Largest along the pipe", moment: "Largest moment" };
+const vec = (a: V3, q?: "coord") => `(${a.map(x => q ? v(q, x, 5) : num(x, 3)).join(", ")})`;
+
+/** The support schedule (0.8.6): per support, the loads on the steel (the pipe's reaction reversed)
+ *  in the governing cases, each the whole case's six components; every case on request. */
+export const ScheduleTable = (p: { r: Results; print?: boolean }) => {
+  const [every, setEvery] = createSignal(false);
+  const cname = (id: number) => { const c = p.r.cases.find(x => x.id === id); return c ? (notValid(c) ? `${c.name} (not valid)` : c.name) : ""; };
+  const six = (l: SteelLoad) => <><For each={[0, 1, 2]}>{k => <td class="r">{v("force", l.f[k])}</td>}</For><For each={[3, 4, 5]}>{k => <td class="r">{v("moment", l.f[k])}</td>}</For></>;
+  return <Show when={(p.r.schedule ?? []).length} fallback={<p class="muted">No supports, or no load cases to design for (sustained, operating, occasional, hydrotest, or a combination that keeps the signs).</p>}>
+    <p class="muted small">The loads on the steel: what the pipe puts on each support, which is the support's load on the pipe (Support Loads) with the sign reversed, in global axes with Y up, so a load down on the steel is a negative FY. For each support, the cases with the largest load down, the largest uplift, the largest horizontal load, the largest load along the pipe and the largest moment, each with all six components of that same case: every row is one load that acts at once. Over the cases {(p.r.schedule_cases ?? []).map(cname).join(", ")}; combinations that drop signs are left out (their values are each one's own extreme, not one load).</p>
+    <Show when={!p.print}><p class="ibtns"><label class="chk"><input type="checkbox" class="schevery" checked={every()} onChange={e => setEvery(e.currentTarget.checked)} />Every case</label></p></Show>
+    <table class="tbl schedule"><thead><tr><Th>Listed as</Th><Th>Case</Th><Th r>Value</Th><Th r>FX {u("force")}</Th><Th r>FY</Th><Th r>FZ</Th><Th r>MX {u("moment")}</Th><Th r>MY</Th><Th r>MZ</Th><Th>State</Th></tr></thead><tbody>
+      <For each={p.r.schedule}>{x => <>
+        <tr class="shead f" data-support={x.support} onClick={() => jump(x.node)}><td colSpan={10}><b>{x.tag || `Support ${x.support}`}</b> · node {x.node} · {x.kind} · at {vec(x.at, "coord")} {unit("coord")} · pipe {x.axis ? vec(x.axis) : "not one direction (pipes meet at an angle)"}</td></tr>
+        <For each={x.governs} fallback={<tr><td colSpan={10} class="muted">No load on the steel in any of the cases.</td></tr>}>{g => <tr class="gov" data-what={g.what} data-case={g.load.case}><td>{GOV[g.what]}</td><td>{cname(g.load.case)}</td><td class="r">{fmt(g.what === "moment" ? "moment" : "force", g.value)}</td>{six(g.load)}<td>{steelState(g.load)}</td></tr>}</For>
+        <Show when={every()}><For each={x.loads}>{l => <tr class="lo" data-case={l.case}><td class="muted">case</td><td>{cname(l.case)}</td><td />{six(l)}<td>{steelState(l)}</td></tr>}</For></Show>
+      </>}</For></tbody></table>
+  </Show>;
+};
+
+/** The rotating equipment report (0.8.6): each machine over the cases that check it, its governing
+ *  case, each nozzle's signed loads in the machine's axes case by case, the combined loads, and the
+ *  governing case's checks with their allowables and where those come from. */
+const KINDNAME: Record<string, string> = { turbine: "Steam turbine", compressor: "Compressor", pump: "Pump" };
+export const MachineReport = (p: { r: Results }) => {
+  const cname = (id: number) => { const c = p.r.cases.find(x => x.id === id); return c ? (notValid(c) ? `${c.name} (not valid)` : c.name) : ""; };
+  const six = (f: number[]) => <><For each={[0, 1, 2]}>{k => <td class="r">{v("force", f[k])}</td>}</For><For each={[3, 4, 5]}>{k => <td class="r">{v("moment", f[k])}</td>}</For></>;
+  return <Show when={(p.r.machines ?? []).length} fallback={<p class="muted">No rotating equipment. Group the nozzle points of a pump, compressor or turbine with Supports › Equipment Checks.</p>}>
+    <p class="muted small">For each machine, over every load case that checks it: the loads the pipe puts on each nozzle, signed, in the machine's axes (x along the shaft, y up, z across), case by case with the governing case marked ▶; for turbines and compressors the loads of all nozzles resolved at the reference nozzle; then the checks of the governing case, each with its allowable and ratio. The allowables are your inputs: check them against your standard's edition.</p>
+    <For each={p.r.machines}>{q => {
+      const checks = () => p.r.cases.filter(c => q.cases.includes(c.id)).map(c => ({ c, e: c.equipment?.[q.index] })).filter(x => x.e && x.e.name === q.name);
+      const gov = () => checks().find(x => x.c.id === q.governs);
+      const first = () => checks()[0]?.e;
+      return <div class="machine" data-name={q.name}>
+        <h4>{q.name} · {KINDNAME[q.kind] ?? q.kind} <Badge pass={q.pass === null ? "not checked" : q.pass} why={q.why.join(" ") || undefined} /></h4>
+        <p class="small mgov">Governing case: <b>{q.governs ? cname(q.governs) : "none"}</b>{q.governs ? `, highest ratio ${num(q.ratio, 3)}` : ""}.{first()?.axes ? ` Machine axes: x ${vec(first()!.axes![0])}, y ${vec(first()!.axes![1])}, z ${vec(first()!.axes![2])}.` : ""}</p>
+        <Show when={q.why.length}><ul class="missing">{q.why.map(x => <li>{x}</li>)}</ul></Show>
+        <Show when={gov()?.e?.source ?? first()?.source}><p class="muted small msource">Allowables: {gov()?.e?.source ?? first()?.source}</p></Show>
+        <table class="tbl mach"><thead><tr><Th>Case</Th><Th r>FX {u("force")}</Th><Th r>FY</Th><Th r>FZ</Th><Th r>MX {u("moment")}</Th><Th r>MY</Th><Th r>MZ</Th><Th r>Ratio</Th><Th>Result</Th></tr></thead><tbody>
+          <For each={first()?.nozzles ?? []}>{n => { const g = () => q.nozzles.find(x => x.id === n.id); return <>
+            <tr class="shead f" data-nozzle={n.id} onClick={() => jump(n.node)}><td colSpan={9}><b>{n.name}</b> · node {n.node} · at {vec(n.at, "coord")} {unit("coord")} · nozzle axis {vec(n.axis)}{g()?.case ? ` · governs: ${cname(g()!.case)}, ratio ${num(g()!.ratio, 3)}` : " · not checked"}</td></tr>
+            <For each={checks()}>{({ c, e }) => { const z = e!.nozzles?.find(x => x.id === n.id); return <Show when={z}><tr classList={{ gov: c.id === g()?.case }} data-case={c.id}><td>{c.id === g()?.case ? "▶ " : ""}{cname(c.id)}</td>{six(z!.f)}<td class="r">{z!.ratio ? num(z!.ratio, 3) : "—"}</td><td><Badge pass={rowVerdict(c, z!.pass === null || z!.pass === undefined ? "not checked" : z!.pass)} /></td></tr></Show>; }}</For>
+          </>; }}</For>
+          <Show when={checks().some(x => x.e?.combined)}>
+            <tr class="shead"><td colSpan={9}><b>All nozzles resolved at {checks().find(x => x.e?.combined)!.e!.combined!.name}</b>{q.combined_case ? ` · governs: ${cname(q.combined_case)}, ratio ${num(q.combined_ratio, 3)}` : ""}</td></tr>
+            <For each={checks().filter(x => x.e?.combined)}>{({ c, e }) => <tr classList={{ gov: c.id === q.combined_case }} data-case={c.id} class="comb"><td>{c.id === q.combined_case ? "▶ " : ""}{cname(c.id)}</td>{six(e!.combined!.f)}<td class="r">{num(e!.combined!.ratio, 3)}</td><td><Badge pass={rowVerdict(c, e!.combined!.pass === null || e!.combined!.pass === undefined ? "not checked" : e!.combined!.pass)} /></td></tr>}</For>
+          </Show>
+        </tbody></table>
+        <Show when={gov()}><h5>The checks in {cname(q.governs)}, the governing case</h5>
+          <table class="tbl rtable mchecks"><thead><tr><Th>Check</Th><Th r>Value</Th><Th r>Allowable</Th><Th>Unit</Th><Th r>Ratio</Th><Th>Result</Th></tr></thead><tbody>
+            <For each={gov()!.e!.rows}>{r => <EquipRowLine r={r} c={gov()!.c} />}</For></tbody></table></Show>
+      </div>;
+    }}</For>
+  </Show>;
+};
+
 export const EquipTable = (p: { c: CaseResult }) => <Show when={p.c.equipment?.length} fallback={<p class="muted">{(model()?.equipment?.length ?? 0) ? "Equipment is checked in the cases that are loads (operating, sustained), not in ranges: pick one of those." : "No rotating equipment. Group the nozzle points of a pump, compressor or turbine with Supports › Equipment Checks."}</p>}>
   <p class="muted small">Turbines and compressors: the published criteria as equations, in the standard's units (lb, ft·lb, inches). Pumps: the components and resultants against your table values. The coefficients are your inputs, filled with typical values: check them against your standard's edition.</p>
   <NotValidLine c={p.c} />
@@ -262,7 +336,7 @@ export const EquipTable = (p: { c: CaseResult }) => <Show when={p.c.equipment?.l
     <h4>{e.name} <Badge pass={rowVerdict(p.c, e.pass === null ? "not checked" : e.pass)} why={(e.missing ?? []).join(" ") || undefined} /></h4>
     <Show when={e.pass === null || (e.missing ?? []).length}><ul class="missing">{(e.missing ?? ["The check could not be made in full."]).map(x => <li>{x}</li>)}</ul></Show>
     <table class="tbl rtable"><thead><tr><Th>Check</Th><Th r>Value</Th><Th r>Allowable</Th><Th>Unit</Th><Th r>Ratio</Th></tr></thead><tbody>
-      <For each={e.rows}>{r => <tr><td>{r.what}</td><td class="r">{r.unit === "N" ? v("force", r.value) : r.unit === "N·m" ? v("moment", r.value) : num(r.value, 5)}</td><td class="r">{r.unit === "N" ? v("force", r.allow) : r.unit === "N·m" ? v("moment", r.allow) : num(r.allow, 5)}</td><td>{r.unit === "N" ? unit("force") : r.unit === "N·m" ? unit("moment") : r.unit}</td><td class="r">{num(r.ratio, 3)}</td></tr>}</For></tbody></table>
+      <For each={e.rows}>{r => <EquipRowLine r={r} />}</For></tbody></table>
   </>}</For>
 </Show>;
 
@@ -354,7 +428,8 @@ setResultBlocks(m => {
     ]),
     design: part("Design support loads", (r.design ?? []).length ? [() => <div><DesignTable r={r} /></div>] : []),
     hangers: part("Spring hangers", r.hangers?.length ? [() => <div><Hangers r={r} /></div>] : []),
-    equipment: part(`Rotating equipment (${cname(ope)})`, ope.equipment?.length ? [() => <div><EquipTable c={ope} /></div>] : []),
+    equipment: part("Rotating equipment", (r.machines ?? []).length ? [() => <div><MachineReport r={r} /></div>] : ope.equipment?.length ? [() => <div><h4>{cname(ope)}</h4><EquipTable c={ope} /></div>] : []),
+    schedule: part("Support schedule", (r.schedule ?? []).length ? [() => <div><ScheduleTable r={r} print /></div>] : []),
     flanges: part(`Flange leakage (${cname(ope)})`, ope.flanges?.length ? [() => <div><FlangeTable c={ope} /></div>] : []),
     reliefs: part("Relief valve thrust", r.reliefs?.length ? [() => <div><ReliefTable r={r} /></div>] : []),
     soil: part(`Soil loads on buried pipe (${cname(ope)})`, (ope.soil ?? []).length ? [() => <div><SoilTable r={r} c={ope} /></div>] : []),

@@ -35,4 +35,5 @@ pub mod sparse;
 pub mod vessel;
 pub mod units;
 pub mod validation;
+pub mod xlsx;
 mod worked;

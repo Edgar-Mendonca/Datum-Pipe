@@ -25,7 +25,9 @@ const shots = process.env.SHOTS;
     const opts = { autosave: 0, beta: false, theme: "light", openLast: false, units: "SI", contours: "rainbow", labels: true, deform: 0, paper: "A4", landscape: false, company: "" };
     window.__cur = f.models.blank;
     const handlers = {};
-    const m = { examples_list: f.examples_list, options: opts, startup_file: null, recovery: null, check_update: null, recent: [], version: "test", unit_table: f.unit_table, library: f.library, verification: f.verification ?? [], validation_report: f.validation_report ?? null, fluid_state: f.fluid_state ?? null };
+    const m = { examples_list: f.examples_list, options: opts, startup_file: null, recovery: null, check_update: null, recent: [], version: "test", unit_table: f.unit_table, library: f.library, verification: f.verification ?? [], validation_report: f.validation_report ?? null, fluid_state: f.fluid_state ?? null,
+      // 0.8.6: the shell writes the workbook from its own copy of the results; the mock gives a stub.
+      export_xlsx: "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,UEsDBA==" };
     window.__calls = [];
     window.__emit = (e, x) => (handlers[e] ?? []).forEach(h => h({ payload: x }));
     window.__TAURI__ = {
@@ -850,6 +852,61 @@ const shots = process.env.SHOTS;
     check("the report has the design support loads", ((await p.textContent("body")) ?? "").includes("Design support loads"));
     await p.click('.side button[title="Route"]').catch(() => {}); await p.waitForTimeout(200); }
 
+  // 0.8.6: the support schedule (loads on the steel, governing cases as whole cases), the equipment
+  // report, and the Excel workbook from the shell.
+  { await open("steam"); await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(300);
+    await p.click('.rtabs button:text-is("Support schedule")'); await p.waitForTimeout(300);
+    const sch = fix.results.steam.schedule, rs = fix.results.steam;
+    check("0.8.6: the support schedule has a heading row for each support, with its tag, node, kind and coordinates", (await p.$$(".tbl.schedule tr.shead")).length === sch.length && ((await p.textContent(".tbl.schedule tr.shead")) ?? "").includes(`node ${sch[0].node}`) && ((await p.textContent(".tbl.schedule tr.shead")) ?? "").includes(sch[0].kind), String((await p.$$(".tbl.schedule tr.shead")).length));
+    check("… a governing row for each governing case the engine found", (await p.$$(".tbl.schedule tr.gov")).length === sch.reduce((n, x) => n + x.governs.length, 0));
+    check("… no case tabs over it (it covers every load case)", !(await p.$(".ctabs")));
+    // A rest's load down: on the steel FY is negative, the support's load on the pipe reversed, and
+    // every component is from that one case.
+    { const x = sch.find(x => x.governs.some(g => g.what === "down")), g = x.governs.find(g => g.what === "down");
+      const reac = rs.cases.find(c => c.id === g.load.case).reactions.find(y => y.support === x.support);
+      const cells = await p.$$eval(`.tbl.schedule tr.shead[data-support="${x.support}"] ~ tr.gov[data-what="down"]`, rows => [...rows[0].querySelectorAll("td")].map(td => td.textContent));
+      const cname = rs.cases.find(c => c.id === g.load.case).name;
+      check("… the largest load down is one whole case, its reaction with the sign reversed (FY negative on the steel)", cells[0] === "Largest load down" && cells[1] === cname && g.load.f[1] < 0 && cells[4].startsWith("−") && reac.f.every((f, k) => Math.abs(f + g.load.f[k]) < 1e-9), JSON.stringify(cells)); }
+    await p.click(".ibtns input.schevery"); await p.waitForTimeout(200);
+    check("… Every case lists the load on the steel in every design case", (await p.$$(".tbl.schedule tr.lo")).length === sch.reduce((n, x) => n + x.loads.length, 0) && sch[0].loads.length === rs.schedule_cases.length);
+    // The equipment report: the turbine over every case that checks it, the governing case marked.
+    await p.click('.rtabs button:text-is("Equipment report")'); await p.waitForTimeout(300);
+    { const q = rs.machines.find(m => m.name === "T-301"), gname = rs.cases.find(c => c.id === q.governs).name;
+      const t = (await p.textContent('.machine[data-name="T-301"]')) ?? "";
+      check("0.8.6: the equipment report gives the turbine's governing case and ratio", t.includes(`Governing case: ${gname}`) && t.includes("Machine axes") && t.includes("Allowables: Your inputs"), t.slice(0, 300));
+      const noz = await p.$$('.machine[data-name="T-301"] .mach tr.shead[data-nozzle]');
+      check("… each nozzle with its node, coordinates and axis, case by case", noz.length === q.nozzles.length && ((await noz[0].textContent()) ?? "").includes("nozzle axis") && (await p.$$('.machine[data-name="T-301"] .mach tbody tr[data-case]')).length >= q.cases.length * q.nozzles.length);
+      check("… the governing cases marked, the combined loads at the reference, and the governing case's checks", (await p.$$('.machine[data-name="T-301"] .mach tr.gov')).length >= 1 && t.includes("All nozzles resolved at") && ((await p.textContent('.machine[data-name="T-301"] .mchecks')) ?? "").includes("3F + 1M ≤ 500·De")); }
+    // The report's sections.
+    await p.click('.side button[title="Report"]').catch(() => {}); await p.waitForTimeout(400);
+    { const hs = await p.$$eval(".rsheet .preport h3", els => els.map(e => e.textContent));
+      check("0.8.6: the report has the support schedule and the equipment report", hs.some(h => /^\d+\. Support schedule$/.test(h)) && hs.some(h => /^\d+\. Rotating equipment$/.test(h)) && !!(await p.$(".rsheet .tbl.schedule tr.gov")) && !!(await p.$(".rsheet .machine")), JSON.stringify(hs)); }
+    // Output: the schedule and the equipment checks in the CSV, and the workbook from the shell.
+    await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(300);
+    await p.click('.ribbon button:has-text("Output")'); await p.waitForTimeout(250);
+    await p.click('.dlg button:has-text("None")'); await p.waitForTimeout(80);
+    await p.click('.dlg .outgrid label:has-text("OPE1") input'); await p.waitForTimeout(80);
+    await p.click('.dlg .outgrid label:has-text("Support schedule") input'); await p.waitForTimeout(80);
+    await p.click('.dlg .outgrid label:has-text("Equipment checks") input'); await p.waitForTimeout(80);
+    await p.click('.dlg button:has-text("Save as a spreadsheet")'); await p.waitForTimeout(250);
+    { const csv = (await p.evaluate(() => window.__calls.filter(c => c[0] === "save_file").map(c => c[1]).pop()))?.data ?? "";
+      check("… the CSV has the support schedule's governing cases and the equipment checks", csv.includes("Support schedule (the loads on the steel") && csv.includes("Governs: largest load down") && csv.includes("Equipment checks (") && csv.includes("T-301") && csv.includes("governs"), csv.slice(0, 300)); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.click('.ribbon button:has-text("Output")'); await p.waitForTimeout(250);
+    const strip = ((await p.textContent(".status .astate")) ?? "").trim();
+    await p.click('.dlg button:has-text("None")'); await p.waitForTimeout(80);
+    await p.click('.dlg .outgrid label:has-text("OPE1") input'); await p.waitForTimeout(80);
+    await p.click('.dlg .outgrid label:has-text("Support schedule") input'); await p.waitForTimeout(80);
+    await p.click('.dlg button.xlsx'); await p.waitForTimeout(300);
+    { const ask = await p.evaluate(() => window.__calls.filter(c => c[0] === "export_xlsx").map(c => c[1]).pop());
+      const saved = await p.evaluate(() => window.__calls.filter(c => c[0] === "save_file").map(c => c[1]).pop());
+      const ope1 = rs.cases.find(c => c.name === "OPE1").id;
+      check("0.8.6: the workbook is asked of the shell with the status shown, the draft reasons, the cases and the reports chosen", !!ask && ask.info.status === strip && Array.isArray(ask.info.why) && JSON.stringify(ask.info.cases) === JSON.stringify([ope1]) && ask.info.sheets.includes("schedule") && ask.info.sheets.includes("stress"), JSON.stringify(ask) + " | " + strip);
+      check("… and saved as an .xlsx file with the save dialog", saved?.name?.endsWith("results.xlsx") && saved.data.startsWith("data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,"), JSON.stringify(saved)?.slice(0, 200)); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.click('.side button[title="Route"]').catch(() => {}); await p.waitForTimeout(200); }
+
   // 0.7.8: the sustained case with the hot supports: the option, the vent stack's SUS-OPE1, the
   // supports column in Load Cases, and the results.
   { await open("pump"); await p.waitForTimeout(200);
@@ -1345,13 +1402,13 @@ const shots = process.env.SHOTS;
     const heads = () => p.$$eval(".rsheet .preport h3", els => els.map(e => e.textContent));
     await p.click(".rbdet summary"); await p.waitForTimeout(150);
     const keys = await p.$$eval(".rbdet .rbrow", els => els.map(e => e.dataset.k));
-    check("the report builder lists the sections, the title first", keys.length === 25 && keys[0] === "cover" && ["contents", "input", "cases", "summary", "stresses", "supports", "nozzles", "walls", "equilibrium", "tables", "vessels", "instruments", "warnings", "checked", "notes"].every(k => keys.includes(k)), JSON.stringify(keys));
+    check("the report builder lists the sections, the title first", keys.length === 26 && keys[0] === "cover" && ["contents", "input", "cases", "summary", "stresses", "supports", "schedule", "nozzles", "walls", "equilibrium", "tables", "vessels", "instruments", "warnings", "checked", "notes"].every(k => keys.includes(k)), JSON.stringify(keys));
     check("… the title cannot be left out, the contents are out at first", await p.isDisabled('.rbdet .rbrow[data-k="cover"] input') && !(await p.isChecked('.rbdet .rbrow[data-k="contents"] input')) && !(await heads()).includes("Contents"));
     const h0 = await heads();
     check("… and the usual report has what was checked", h0.some(h => /^\d+\. What was checked, and what was not$/.test(h)) && h0.some(h => /^\d+\. Nozzle loads$/.test(h)), JSON.stringify(h0));
     await p.click('.rbdet .rbrow[data-k="nozzles"] input'); await p.waitForTimeout(300);
     { const o = await lastOp(), r = o?.SetReport?.report;
-      check("unticking a section sends SetReport with it left out (and the whole order)", !!r && r.off.includes("nozzles") && r.off.includes("contents") && r.order[0] === "cover" && r.order.length === 25, JSON.stringify(o)); }
+      check("unticking a section sends SetReport with it left out (and the whole order)", !!r && r.off.includes("nozzles") && r.off.includes("contents") && r.order[0] === "cover" && r.order.length === 26, JSON.stringify(o)); }
     { const hs = await heads();
       check("… and the Report page leaves it out, the rest numbered again", !hs.some(h => h.includes("Nozzle loads")) && hs.filter(h => /^\d+\. /.test(h)).every((h, i) => h.startsWith(`${i + 1}. `)), JSON.stringify(hs)); }
     check("… a report choice leaves the results up to date", !((await p.textContent(".rsheet")) ?? "").includes("Analyze the model (F5)"));
@@ -1378,7 +1435,7 @@ const shots = process.env.SHOTS;
     { const t = await p.$$eval(".pprev .ppage", ps => ps.map(x => x.textContent).join(" "));
       const rows = await p.$$eval('.pprev .ppage .rfull[data-t="stress"] tbody tr', els => els.length);
       if (shots) await p.screenshot({ path: `${shots}/report-builder.png` });
-      check("the Print page has the builder under the report's sections", (await p.textContent(".pset")).includes("The report's sections") && (await p.$$(".pset .rbuild .rbrow")).length === 25);
+      check("the Print page has the builder under the report's sections", (await p.textContent(".pset")).includes("The report's sections") && (await p.$$(".pset .rbuild .rbrow")).length === 26);
       check("… and the printout follows it: no nozzle loads, the cases before the input, the notes, every stress row", !/\d+\. Nozzle loads/.test(t) && t.indexOf("1. Load cases") >= 0 && t.indexOf("1. Load cases") < t.indexOf("2. Input") && t.includes("2027 turnaround") && rows === sus.stresses.length, `${t.indexOf("1. Load cases")} ${t.indexOf("2. Input")} ${rows}`); }
     await p.click('.pset .rbrow[data-k="checked"] input'); await p.waitForTimeout(1500);
     check("unticking a section on the Print page takes it out of the printout", !(await p.$$eval(".pprev .ppage", ps => ps.map(x => x.textContent).join(" "))).includes("What was checked, and what was not") && (await lastOp())?.SetReport?.report?.off.includes("checked"));

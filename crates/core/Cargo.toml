@@ -12,3 +12,9 @@ serde_json.workspace = true
 faer = { version = "0.24", default-features = false, features = ["std", "sparse-linalg"] }
 # DWG drawings written (MPL-2.0, used unmodified as a library), as Datum Schema reads them.
 acadrust = { version = "0.6.8", default-features = false }
+# The .xlsx workbook of the results (MIT OR Apache-2.0), https://github.com/jmcnamara/rust_xlsxwriter
+rust_xlsxwriter = { version = "0.107", default-features = false }
+
+[dev-dependencies]
+# Reads the workbook back in the tests (MIT).
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

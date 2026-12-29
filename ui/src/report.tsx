@@ -49,14 +49,14 @@ export const addCheckedHook = (f: () => { ran: string[]; not: string[] }) => { c
  *  the contents are left out unless chosen. */
 export const SECTIONS: [string, string][] = [
   ["cover", "Title, title block and basis"], ["contents", "Contents"], ["input", "Input"], ["cases", "Load cases"],
-  ["basis", "Basis of the analysis"], ["summary", "Stress summary"], ["stresses", "Highest stresses"], ["supports", "Support loads"], ["design", "Design support loads"],
+  ["basis", "Basis of the analysis"], ["summary", "Stress summary"], ["stresses", "Highest stresses"], ["supports", "Support loads"], ["design", "Design support loads"], ["schedule", "Support schedule"],
   ["hangers", "Spring hangers"], ["equipment", "Rotating equipment"], ["flanges", "Flange leakage"], ["reliefs", "Relief valve thrust"],
   ["soil", "Soil loads on buried pipe"], ["joints", "Expansion joint movements"], ["modes", "Natural modes"], ["nozzles", "Nozzle loads"],
   ["walls", "Minimum wall"], ["equilibrium", "Equilibrium checks"], ["tables", "Results for the chosen load cases"],
   ["vessels", "Vessels"], ["instruments", "Thermowells"], ["warnings", "Warnings from the analysis"], ["checked", "What was checked, and what was not"], ["notes", "Your notes"],
 ];
 const KEYS = SECTIONS.map(x => x[0]);
-const RESULT_KEYS = new Set(["basis", "summary", "stresses", "supports", "design", "hangers", "equipment", "flanges", "reliefs", "soil", "joints", "modes", "nozzles", "walls", "equilibrium", "tables", "warnings"]);
+const RESULT_KEYS = new Set(["basis", "summary", "stresses", "supports", "design", "schedule", "hangers", "equipment", "flanges", "reliefs", "soil", "joints", "modes", "nozzles", "walls", "equilibrium", "tables", "warnings"]);
 export const sectionName = (k: string) => SECTIONS.find(x => x[0] === k)?.[1] ?? k;
 const setup = (m: Model | undefined): ReportSetup => ({ order: m?.report?.order ?? [], off: m?.report?.off ?? [], notes: m?.report?.notes ?? "", cases: m?.report?.cases ?? [] });
 /** The sections in print order: those listed in the model's order (unknown keys skipped), and each

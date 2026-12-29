@@ -99,6 +99,13 @@ export interface Sif { ii: number; io: number; k: number; h: number }
 export interface SolveStats { equations: number; nonzeros: number; residual: number; ms: number }
 /** A support's design loads (0.7.7): each force and moment's largest and smallest over the load cases, with their cases. */
 export interface DesignLoad { support: number; node: number; max: Six; max_case: Six; min: Six; min_case: Six; force: number; force_case: number; moment: number; moment_case: number }
+/** 0.8.6: a support's load on the steel in one case (the reaction on the pipe reversed), with its state. */
+export interface SteelLoad { case: number; f: Six; contact: "" | "touching" | "open" | "lifted off"; movement: number; gap: number; friction: "" | "sticking" | "sliding"; friction_force: number; mu: number; not_valid: boolean }
+export type GovernWhat = "down" | "uplift" | "horizontal" | "axial" | "moment";
+/** 0.8.6: the support schedule's row: the loads on the steel in every design case, and the governing cases as whole cases. */
+export interface ScheduleRow { support: number; node: number; tag: string; kind: string; at: V3; axis: V3 | null; loads: SteelLoad[]; governs: { what: GovernWhat; value: number; load: SteelLoad }[] }
+/** 0.8.6: a machine over the load cases that check it. */
+export interface MachineReport { name: string; kind: EquipKind; index: number; cases: number[]; governs: number; ratio: number; nozzles: { id: number; name: string; node: number; case: number; ratio: number }[]; combined_case: number; combined_ratio: number; pass: boolean | null; why: string[] }
 /** 0.7.27: what the analysis was calculated with and where its data came from (from the engine). */
 export interface Basis { code: string; edition: string; rows: { topic: string; basis: string }[]; materials: { material: number; name: string; allow: string; typical: boolean; other: string }[]; notes: string[] }
 /** 0.7.29: an operating support load at the hot modulus. */
@@ -106,7 +113,7 @@ export interface HotLoad { support: number; node: number; case: number; ratio: n
 /** 0.8.1: a fluid of the model, and its state from the engine (SI; pressures absolute). */
 export interface Fluid { id: number; name: string; kind: "water" | "liquid" | "gas"; rho: number; pv: number; pc: number; mu: number; m: number; k: number; z: number; source: string }
 export interface FluidState { p: number; t: number; rho: number; mu: number; phase: string; h: number; s: number; cp: number; cv: number; w: number; k: number; pv: number; tsat: number; m: number; z: number; notes: string[] }
-export interface Results { model_hash?: string; divided?: [number, number][]; hot?: HotLoad[]; basis?: Basis; range_factor?: number; unchecked?: Unchecked[]; design?: DesignLoad[]; design_cases?: number[]; geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; modal_case?: string; modal_open?: number; moment_centre?: V3; mass?: V3 }
+export interface Results { model_hash?: string; divided?: [number, number][]; hot?: HotLoad[]; basis?: Basis; range_factor?: number; unchecked?: Unchecked[]; design?: DesignLoad[]; design_cases?: number[]; schedule?: ScheduleRow[]; schedule_cases?: number[]; machines?: MachineReport[]; geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; modal_case?: string; modal_open?: number; moment_centre?: V3; mass?: V3 }
 export interface Mode { n: number; freq: number; period: number; shape: Six[]; participation: V3; mass_frac: V3 }
 export interface LinkCheck { index: number; vessel: string; nozzle: string; case: string; local: Six; stress: number; allow: number; ratio: number; pass: boolean }
 export interface Check { bench: number; name: string; quantity: string; q: string; reference: number; result: number; error: number; tolerance: number; source: string; pass: boolean }
@@ -151,8 +158,9 @@ export type EquipKind = "turbine" | "compressor" | "pump";
 export interface Coef { single: [number, number, number]; de_cap: number; de_over: [number, number]; combined: [number, number, number]; dc_cap: number; dc_over: [number, number]; comp: [number, number, number, number, number, number] }
 export interface PumpAllow { nozzle: number; f: V3; m: V3; fr: number; mr: number }
 export interface Equipment { name: string; kind: EquipKind; nozzles: number[]; reference: number; shaft: V3; factor: number; coef: Coef; pump: PumpAllow[] }
-export interface EquipRow { what: string; unit: string; value: number; allow: number; ratio: number }
-export interface EquipCheck { name: string; kind: EquipKind; rows: EquipRow[]; pass: boolean | null; missing?: string[] }
+export interface EquipRow { nozzle?: number; what: string; unit: string; value: number; allow: number; ratio: number; pass?: boolean | null }
+export interface EquipNozzle { id: number; name: string; node: number; at: V3; axis: V3; size: number; f: Six; ratio: number; pass?: boolean | null }
+export interface EquipCheck { name: string; kind: EquipKind; rows: EquipRow[]; pass: boolean | null; missing?: string[]; axes?: [V3, V3, V3]; source?: string; nozzles?: EquipNozzle[]; combined?: (Omit<EquipNozzle, "node" | "axis" | "size" | "id"> & { reference: number }) | null; ratio?: number }
 export type PartKind = { kind: "cylinder" } | { kind: "ellipsoidal" } | { kind: "torispherical"; crown: number; knuckle: number } | { kind: "hemispherical" } | { kind: "cone"; d_end: number };
 export type VPart = { name: string; d: number; len: number; t: number; e: number } & PartKind;
 export interface VNozzle { name: string; part: number; pos: number; angle: number; nps: string; od: number; t: number; pipe: boolean; leg: number; pad_od: number; pad_t: number; pad_leg: number; proj: number; link?: number }

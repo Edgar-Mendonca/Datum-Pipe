@@ -8,6 +8,8 @@ licences (checked by cargo deny, deny.toml). The sparse Cholesky solver is faer 
 https://github.com/sarah-quinones/faer-rs). The isometric is written as DWG with acadrust (MPL-2.0,
 https://github.com/hakanaktt/acadrust), used unmodified as a library; its source is available
 there. The DXF writer (crates/core/src/isocad.rs) follows Datum Schema's (MIT, same author).
+The results' Excel workbook (.xlsx) is written with rust_xlsxwriter (MIT or Apache-2.0,
+https://github.com/jmcnamara/rust_xlsxwriter) and its zip crate (MIT); the tests read it back with zip.
 
 The unit table (crates/core/src/units.rs) is copied from Datum Calc (MIT, same author), with
 factors from NIST SP 811 (2008). Densities and room-temperature properties of the materials come

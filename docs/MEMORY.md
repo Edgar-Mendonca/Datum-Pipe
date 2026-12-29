@@ -98,6 +98,7 @@ Units: the engine and the file use SI base units (m, kg, N, Pa, K). The engine's
 
 | Version | Decision | Why |
 | --- | --- | --- |
+| plan | The audit's open items go first as 0.8.2–0.8.9 (no outside research needed for most), built while the owner gathers research for the instruments, which move to 0.8.10–0.8.16; hydraulics 0.8.17–0.8.22, tanks 0.8.23–0.8.26, GRP 0.8.27–0.8.30 | The owner, 2026-12-29: finish what the audit found; a second research brief (files 11–15) asks for what the external pressure, test, thick-wall and fitting-factor checks need |
 | 0.8.1 | Research the owner gathers with an outside tool (as .md and zip) is checked before use: its own checker run, coefficients compared with an independent IF97 implementation (a GPL library in a scratch venv, never shipped or copied), its viscosity data against the official IAPWS PDF. Coefficient tables are generated into `if97_data.rs` by script from the checked file, not retyped | Research tools make mistakes; benchmarks must be independent |
 | 0.8.1 | Fluids live in `Model.fluids` (`fluid::Fluid`, numbered by `fluid::number`), `Op::SetFluids`; the state is the engine's (`Fluid::state`, Tauri `fluid_state`); region 3 density by a bracketed bisection on the phase's side, at most 780 kg/m³ (above that the region 3 equation gives false roots); viscosity industrial (μ2 = 1); metastable steam and the backward equations not implemented | Every later module needs one fluid source |
 | plan | 0.8 grows by small 0.8.x releases until the owner is satisfied (no 0.9.0, no jump to 1.0): instruments 0.8.1–0.8.8, hydraulics and line sizing 0.8.9–0.8.14, storage tanks 0.8.15–0.8.18, GRP 0.8.19–0.8.22, each block ending with an independent review release; tank nozzle flexibility by our own shell model, not the standards' charts | The owner's plan (2026-12-28); the owner has GRP tank calculations in mind from past work |
@@ -351,28 +352,36 @@ Each stage is reached through small 0.x.y steps; the next minor version (0.2.0, 
 | 0.7.30 | Spans divided for the dynamics by the analysis; the validation report | ✅ |
 | 0.8.0 | Milestone: 0.7.27–0.7.30 reviewed (Qualified B31.3 scope: code edition in the report, material data provenance, per-component SIF and flexibility overrides with source, SUS and occasional per operating case, hot-modulus reactions, a validation report); no new features | ✅ |
 | 0.8.1 | Instruments: fluid data for every module: liquid, gas or steam at the flowing state (density, viscosity, k, Z, molar mass; gas density from P, T, M, Z; water and steam from the IAPWS-IF97 equations) | ✅ |
-| 0.8.2 → | Instruments: orifice plates (ISO 5167-2 equations: Reader-Harris/Gallagher C, expansibility ε; flow, Δp or bore; permanent loss; the standard's limits checked) | ⬜ |
-| 0.8.3 | Instruments: restriction orifices (liquid with cavitation and flashing warning, gas choked or not; bore for a flow; multi-stage) | ⬜ |
-| 0.8.4 | Instruments: relief valve sizing (API 520 Part I equations for gas, vapour, steam, liquid; Kd, Kb, Kw, Ksh and orifice areas as inputs; the flow feeds the relief thrust) | ⬜ |
-| 0.8.5 | Instruments: relief valve inlet loss against 3 % and built-up back pressure, on the real piping (Darcy–Weisbach, Colebrook) | ⬜ |
-| 0.8.6 | Instruments: control valve sizing (IEC 60534-2-1 equations: liquids with FL, FF; gases with xT, Y; Fp; Reynolds correction; opening against the valve's characteristic) | ⬜ |
-| 0.8.7 | Instruments in the stress report and on the piping (weights, positions); the home tiles active | ⬜ |
-| 0.8.8 | Review: the instruments reviewed independently; fixes only | ⬜ |
-| 0.8.9 | Hydraulics: a Hydraulics workspace on the piping route: liquid pressure drop (Darcy–Weisbach, Colebrook), fittings by the 2-K and 3-K methods, elevation, per element and per line | ⬜ |
-| 0.8.10 | Hydraulics: gas and steam lines (isothermal and adiabatic compressible flow, choking checked) | ⬜ |
-| 0.8.11 | Hydraulics: line sizing (velocity, Δp per 100 m and ρv² criteria, editable; the size that meets them, from the pipe sizes) | ⬜ |
-| 0.8.12 | Hydraulics: pumps (the maker's curve as points, system curve, operating point, NPSH available against required, power) | ⬜ |
-| 0.8.13 | Hydraulics: networks with branches and loops (flow split by Newton's method) | ⬜ |
-| 0.8.14 | Review: hydraulics in the report; reviewed independently | ⬜ |
-| 0.8.15 | Storage tanks: a Tanks workspace: vertical atmospheric steel tanks, shell courses by the one-foot and variable-design-point equations (API 650 / EN 14015), hydrotest, corrosion, bottom and annular plates | ⬜ |
-| 0.8.16 | Storage tanks: fixed roofs (cone and dome) and wind girders | ⬜ |
-| 0.8.17 | Storage tanks: wind and seismic (overturning, sliding, anchorage; impulsive and convective liquid by Housner's published method; site values as inputs) | ⬜ |
-| 0.8.18 | Storage tanks: shell nozzle loads: the shell's flexibility and bulging at a low nozzle from our own shell model (not the standards' charts), linked to the piping model with the tank's settlement | ⬜ |
-| 0.8.19 | GRP: a laminate builder (chopped strand mat, woven roving, unidirectional and filament-wound layers; glass content; unit modulus and unit strength; design factor from its partial factors, all inputs) | ⬜ |
-| 0.8.20 | GRP: tanks and vessels (cylinders and heads under liquid head and pressure by the laminate's load per unit width and strain limit, BS EN 13121-3 / BS 4994 equations; vacuum and wind buckling; nozzles and their reinforcement) | ⬜ |
-| 0.8.21 | GRP: piping in the stress model (orthotropic pipe properties, GRP fittings' SIF and flexibility as inputs, hoop and axial stress against your qualified envelope, ISO 14692 equations) | ⬜ |
-| 0.8.22 | Review: tanks and GRP reviewed independently | ⬜ |
-| 0.8.23+ | Then, one at a time with the owner: vessel nozzle local stresses by our own shell model; water hammer and surge; the plant-design workflow (held) | ⬜ |
+| 0.8.2 → | Audit leftovers: a nozzle's loads from its own connection when supports share its node; a repaired file lists every change; linked thermowells over every operating case | ⬜ |
+| 0.8.3 | Audit leftovers: load patterns of your own (forces, movements, weights by case) and contents per case (empty, operating, flooded, test) | ⬜ |
+| 0.8.4 | Audit leftovers: dynamics in the operating state (gaps as the case found them); slip joints that stick or slide in the contact solver; a mechanism and residual check that does not depend on scale | ⬜ |
+| 0.8.5 | Audit leftovers: an analysis status strip; a pre-flight check that highlights each problem; reports marked draft when stale or incomplete, with the model's hash | ⬜ |
+| 0.8.6 | Audit leftovers: a support schedule for the civil team (loads on the steel, simultaneous vectors); a rotating equipment report; .xlsx export | ⬜ |
+| 0.8.7 | Audit leftovers: a .pcf import preview with every change reconciled; comparing two models | ⬜ |
+| 0.8.8 | Audit leftovers: piping under external pressure (vacuum, a jacket's core), the pressure test check, thick-wall pipe (needs the owner's research files 11 and 12) | ⬜ |
+| 0.8.9 | Review: the audit leftovers reviewed independently; the largest source files split; a check through the real app's bridge | ⬜ |
+| 0.8.10 | Instruments: orifice plates (ISO 5167-2 equations: Reader-Harris/Gallagher C, expansibility ε; flow, Δp or bore; permanent loss; the standard's limits checked) | ⬜ |
+| 0.8.11 | Instruments: restriction orifices (liquid with cavitation and flashing warning, gas choked or not; bore for a flow; multi-stage) | ⬜ |
+| 0.8.12 | Instruments: relief valve sizing (API 520 Part I equations for gas, vapour, steam, liquid; Kd, Kb, Kw, Ksh and orifice areas as inputs; the flow feeds the relief thrust) | ⬜ |
+| 0.8.13 | Instruments: relief valve inlet loss against 3 % and built-up back pressure, on the real piping (Darcy–Weisbach, Colebrook) | ⬜ |
+| 0.8.14 | Instruments: control valve sizing (IEC 60534-2-1 equations: liquids with FL, FF; gases with xT, Y; Fp; Reynolds correction; opening against the valve's characteristic) | ⬜ |
+| 0.8.15 | Instruments in the stress report and on the piping (weights, positions); the home tiles active | ⬜ |
+| 0.8.16 | Review: the instruments reviewed independently; fixes only | ⬜ |
+| 0.8.17 | Hydraulics: a Hydraulics workspace on the piping route: liquid pressure drop (Darcy–Weisbach, Colebrook), fittings by the 2-K and 3-K methods, elevation, per element and per line | ⬜ |
+| 0.8.18 | Hydraulics: gas and steam lines (isothermal and adiabatic compressible flow, choking checked) | ⬜ |
+| 0.8.19 | Hydraulics: line sizing (velocity, Δp per 100 m and ρv² criteria, editable; the size that meets them, from the pipe sizes) | ⬜ |
+| 0.8.20 | Hydraulics: pumps (the maker's curve as points, system curve, operating point, NPSH available against required, power) | ⬜ |
+| 0.8.21 | Hydraulics: networks with branches and loops (flow split by Newton's method) | ⬜ |
+| 0.8.22 | Review: hydraulics in the report; reviewed independently | ⬜ |
+| 0.8.23 | Storage tanks: a Tanks workspace: vertical atmospheric steel tanks, shell courses by the one-foot and variable-design-point equations (API 650 / EN 14015), hydrotest, corrosion, bottom and annular plates | ⬜ |
+| 0.8.24 | Storage tanks: fixed roofs (cone and dome) and wind girders | ⬜ |
+| 0.8.25 | Storage tanks: wind and seismic (overturning, sliding, anchorage; impulsive and convective liquid by Housner's published method; site values as inputs) | ⬜ |
+| 0.8.26 | Storage tanks: shell nozzle loads: the shell's flexibility and bulging at a low nozzle from our own shell model (not the standards' charts), linked to the piping model with the tank's settlement | ⬜ |
+| 0.8.27 | GRP: a laminate builder (chopped strand mat, woven roving, unidirectional and filament-wound layers; glass content; unit modulus and unit strength; design factor from its partial factors, all inputs) | ⬜ |
+| 0.8.28 | GRP: tanks and vessels (cylinders and heads under liquid head and pressure by the laminate's load per unit width and strain limit, BS EN 13121-3 / BS 4994 equations; vacuum and wind buckling; nozzles and their reinforcement) | ⬜ |
+| 0.8.29 | GRP: piping in the stress model (orthotropic pipe properties, GRP fittings' SIF and flexibility as inputs, hoop and axial stress against your qualified envelope, ISO 14692 equations) | ⬜ |
+| 0.8.30 | Review: tanks and GRP reviewed independently | ⬜ |
+| 0.8.31+ | Then, one at a time with the owner: vessel nozzle local stresses by our own shell model; water hammer and surge; the plant-design workflow (held) | ⬜ |
 | Later | STEP export through Datum Mesh's geometry engine (SolidCraft, MIT/Apache) | ⬜ |
 | 1.0 | Validation report, user guide, signed installer | ⬜ |
 

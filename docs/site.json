@@ -718,9 +718,20 @@
       ]
     },
     {
-      "v": "0.8.2–0.8.8",
-      "title": "Instruments",
+      "v": "0.8.2–0.8.9",
+      "title": "What the audit left open",
       "when": "Next",
+      "items": [
+        "Nozzle loads with shared supports; repaired files list every change; thermowells over every operating case",
+        "Load patterns and contents per case; dynamics in the operating state; slip joints that stick or slide",
+        "A status strip, a pre-flight check, reports marked draft when stale; support schedule, equipment report, .xlsx",
+        "A .pcf import preview; comparing two models; external pressure, the pressure test and thick-wall pipe; reviewed"
+      ]
+    },
+    {
+      "v": "0.8.10–0.8.16",
+      "title": "Instruments",
+      "when": "Planned",
       "items": [
         "Orifice plates (ISO 5167-2 equations)",
         "Restriction orifices",
@@ -730,7 +741,7 @@
       ]
     },
     {
-      "v": "0.8.9–0.8.14",
+      "v": "0.8.17–0.8.22",
       "title": "Hydraulics and line sizing",
       "when": "Planned",
       "items": [
@@ -741,7 +752,7 @@
       ]
     },
     {
-      "v": "0.8.15–0.8.18",
+      "v": "0.8.23–0.8.26",
       "title": "Storage tanks",
       "when": "Planned",
       "items": [
@@ -752,7 +763,7 @@
       ]
     },
     {
-      "v": "0.8.19–0.8.22",
+      "v": "0.8.27–0.8.30",
       "title": "GRP",
       "when": "Planned",
       "items": [

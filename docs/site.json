@@ -718,12 +718,21 @@
       ]
     },
     {
-      "v": "0.8.2–0.8.9",
+      "v": "0.8.2",
+      "title": "Nozzles, repairs and thermowells",
+      "when": "Done",
+      "items": [
+        "A nozzle's loads from its own connection when supports share its node",
+        "A repaired file lists every change; thermowells checked in every operating case"
+      ]
+    },
+    {
+      "v": "0.8.3–0.8.9",
       "title": "What the audit left open",
       "when": "Next",
       "items": [
-        "Nozzle loads with shared supports; repaired files list every change; thermowells over every operating case",
-        "Load patterns and contents per case; dynamics in the operating state; slip joints that stick or slide",
+        "Load patterns and contents per case",
+        "Dynamics in the operating state; slip joints that stick or slide",
         "A status strip, a pre-flight check, reports marked draft when stale; support schedule, equipment report, .xlsx",
         "A .pcf import preview; comparing two models; external pressure, the pressure test and thick-wall pipe; reviewed"
       ]

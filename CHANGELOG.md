@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.2 — 2026-12-29
+
+The first of the releases that finish what the audit left open.
+
+**A nozzle's loads from its own connection.** A nozzle's loads were the sum of every support at its node, so a spring or a guide there counted as load on the equipment. Now they are the reactions of the equipment connection only: the anchor at the nozzle (on a flexible nozzle, its wall). With no anchor there, the rigid restraints stand for the equipment. Springs, hangers and constant-force supports carry the pipe and are never counted. A warning names the support taken and those left out, and a nozzle with only springs at its node is not checked. A new verification line: the nozzle's shear is the load less the spring's share (the old rule was 10 % out).
+
+**A repaired file lists every change.** Opening a damaged or older file now names every item it left out or changed, and why. That covers supports, nozzles, loads, elements, nodes, pipes, materials, line conditions, settings, flanges, fluids, thermowells, vessels, relief valves, equipment and renumbered items, up to 20 lines of each kind and then a count. Messages lists them all and opens by itself.
+
+**Linked thermowells in every operating case.** A thermowell at a node was checked with the first element there and operating case 1 only. Now it is checked for each element at the node and every operating case the model uses. The worst governs (a fail first, then the largest ratio to its limit), it passes only if every case passes, and Instruments lists every case with the governing one marked.
+
 ## 0.8.1 — 2026-12-28
 
 The first of the instruments releases: fluid data for every module.

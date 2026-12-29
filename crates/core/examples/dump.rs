@@ -5,8 +5,10 @@ use serde_json::json;
 
 fn main() {
     let out = |m: &datum_core::model::Model| {
-        let (g, e) = match Geom::build(m) { Ok(g) => (Some(g), None), Err(e) => (None, Some(e)) };
-        json!({ "m": m, "path": null, "dirty": false, "undo": false, "redo": false, "created": [], "warnings": [], "geom": g, "geom_error": e })
+        let built = Geom::build(m);
+        let pf = datum_core::preflight::preflight_with(m, &built);
+        let (g, e) = match built { Ok(g) => (Some(g), None), Err(e) => (None, Some(e)) };
+        json!({ "m": m, "path": null, "dirty": false, "undo": false, "redo": false, "created": [], "warnings": [], "geom": g, "geom_error": e, "preflight": pf, "hash": datum_core::model::model_hash(m) })
     };
     let mut results = serde_json::Map::new();
     let mut isos = serde_json::Map::new();

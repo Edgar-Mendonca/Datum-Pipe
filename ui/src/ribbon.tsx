@@ -162,7 +162,7 @@ export const Ribbon = () => {
         <G l="Equipment" h="nozzles"><B big i="nozzle" l="Nozzle Point" run={C.nozzle} /><S><B i="nozzle" l="Equipment Checks" run={() => P.equipmentDialog()} title="Group nozzles into pumps, compressors and turbines, checked against their standards' criteria" /></S></G>
       </Show>
       <Show when={tab() === "analyze"}>
-        <G l="Analyze" h="analyze"><B big i="solve" l="Analyze" run={C.analyze} title="Solve every load case (F5)" /><B big i="check" l="Check Model" run={checkModel} title="Everything wrong or worth a look, with the way to it" /><S><B i="cases" l="Load Cases" run={() => P.cases()} /><B i="verify" l="Verification" run={() => P.verification()} /></S></G>
+        <G l="Analyze" h="analyze"><B big i="solve" l="Analyze" run={C.analyze} title="Solve every load case (F5)" /><B big i="check" l="Check Model" run={checkModel} title="The pre-flight check: everything wrong or worth a look, grouped, each with a button to what it is about" /><S><B i="cases" l="Load Cases" run={() => P.cases()} /><B i="verify" l="Verification" run={() => P.verification()} /></S></G>
         <G l="Code" h="code"><S>
           <label class="chk"><input type="checkbox" checked={!!m()?.settings.liberal} onChange={e => C.settings({ liberal: e.currentTarget.checked })} />Liberal allowable range</label>
           <label class="chk"><input type="checkbox" checked={!!m()?.settings.bend_pressure} onChange={e => C.settings({ bend_pressure: e.currentTarget.checked })} />Pressure correction on bends</label>

@@ -195,6 +195,9 @@ pub struct JointMove {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Results {
+    /// The hash of the model these results were calculated from (`model::model_hash`), so a report
+    /// shows whether its results and its model match.
+    pub model_hash: String,
     /// 0.7.27: what the analysis was calculated with and where its data came from.
     pub basis: crate::basis::Basis,
     /// 0.7.29: the operating support loads with the hot modulus.
@@ -355,6 +358,12 @@ pub fn choose_spring(table: &[crate::model::SpringSize], hot: f64, travels: &[f6
 /// H + k Δ₁); then every case is solved with the chosen springs (rate k, preloaded with the cold
 /// load).
 pub fn analyze(m: &Model) -> Result<Results, String> {
+    let mut r = analyze_model(m)?;
+    r.model_hash = crate::model::model_hash(m);
+    Ok(r)
+}
+
+fn analyze_model(m: &Model) -> Result<Results, String> {
     let hangers: Vec<u32> = m.supports.iter().filter(|s| matches!(s.kind, SupKind::Hanger { .. })).map(|s| s.id).collect();
     // The geometry first, so its errors are not reported as the hangers' (0.7.21).
     if !m.elements.is_empty() {
@@ -611,7 +620,7 @@ pub fn nozzle_restraints(z: &crate::model::Nozzle, a: V) -> Vec<(V, bool, f64)> 
 /// restraints) stand for the equipment. Springs, hangers, constant-force supports and rotational
 /// springs carry the pipe, not the equipment: they are never counted. An empty connection means
 /// the nozzle's loads are not checked.
-fn nozzle_holders<'a>(m: &'a Model, g: &Geom, pt: usize) -> (Vec<&'a crate::model::Support>, Vec<&'a crate::model::Support>) {
+pub(crate) fn nozzle_holders<'a>(m: &'a Model, g: &Geom, pt: usize) -> (Vec<&'a crate::model::Support>, Vec<&'a crate::model::Support>) {
     let at: Vec<&'a crate::model::Support> = m.supports.iter().filter(|sp| g.node_point.get(&sp.node) == Some(&pt)).collect();
     let rigid = |sp: &&crate::model::Support| matches!(sp.kind, SupKind::Rest | SupKind::Guide | SupKind::Linestop | SupKind::Restraint { .. });
     let anchors = at.iter().any(|sp| sp.kind == SupKind::Anchor);
@@ -3260,7 +3269,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     if !unchecked.is_empty() {
         warnings.push(format!("The code stresses of {} {} were not checked (the stress summary lists them): their cases are incomplete, not passes.", unchecked.iter().map(|u| u.element).collect::<std::collections::HashSet<_>>().len(), if unchecked.len() == 1 { "element" } else { "elements" }));
     }
-    Ok(Results { divided, hot, basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, modal_case, modal_open: modal_open.len(), moment_centre: centre, mass: mass_tot, design, design_cases })
+    Ok(Results { model_hash: String::new(), divided, hot, basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, modal_case, modal_open: modal_open.len(), moment_centre: centre, mass: mass_tot, design, design_cases })
 }
 
 /// The soil's loads summed as forces and moments about the point `c`.

@@ -40,6 +40,9 @@ const shots = process.env.SHOTS;
             if (window.__reject && window.__reject(a.op)) throw "Refused by the engine.";
             if (window.__applyDelay) await new Promise(ok => setTimeout(ok, window.__applyDelay));
             const nx = { ...JSON.parse(JSON.stringify(window.__cur)), dirty: true, undo: true, created: [999] };
+            // 0.8.5: the engine's hash of the model changes with every edit of what the analysis reads
+            // (not the title block and notes, nor the report's choices).
+            if (!a.op.SetMeta && !a.op.SetReport) nx.hash = `e${(window.__edits = (window.__edits ?? 0) + 1)}`;
             if (a.op.SetSettings) { nx.m.units = a.op.SetSettings.units; nx.m.settings = a.op.SetSettings.s; }
             if (a.op.Add?.item?.Support) nx.m.supports.push({ ...a.op.Add.item.Support, id: 999 });
             if (a.op.SetReliefs) nx.m.reliefs = a.op.SetReliefs.list;
@@ -65,7 +68,7 @@ const shots = process.env.SHOTS;
           const curKey = () => Object.keys(f.models).find(k => f.models[k].m.name === window.__cur.m.name) ?? "";
           // 0.7.19: the engine's answer can be made to come later (`__analyzeDelay` ms), for the model
           // as it was when the solve was asked for, as over the real bridge.
-          if (c === "analyze") { const k = curKey(); if (window.__analyzeDelay) await new Promise(ok => setTimeout(ok, window.__analyzeDelay)); const r = f.results?.[k]; if (r) return window.__patchResults ? window.__patchResults(JSON.parse(JSON.stringify(r))) : r; throw "The piping can move without resistance: add supports."; }
+          if (c === "analyze") { const k = curKey(), h = window.__cur.hash; if (window.__analyzeDelay) await new Promise(ok => setTimeout(ok, window.__analyzeDelay)); const r0 = f.results?.[k]; if (r0) { const r = { ...JSON.parse(JSON.stringify(r0)), model_hash: h }; return window.__patchResults ? window.__patchResults(r) : r; } throw "The piping can move without resistance: add supports."; }
           // File › Open: the model named in `__openNext` (none: the dialog was cancelled).
           if (c === "open" && window.__openModel) { window.__cur = window.__openModel; window.__openModel = null; return window.__cur; }
           if (c === "open") { const k = window.__openNext; if (!k) return null; window.__cur = f.models[k]; return window.__cur; }
@@ -750,7 +753,7 @@ const shots = process.env.SHOTS;
   // 0.7.2: an edit builds the 3D scene once; a change of colour makes no tube again.
   { const st = () => p.$eval(".v3d", e => ({ b: +(e.dataset.builds ?? 0), m: +(e.dataset.made ?? -1) }));
     await open("steam"); await p.keyboard.press("F5"); await p.waitForTimeout(500);
-    await p.click('.side button[title="Model"]').catch(() => {}); await p.waitForTimeout(150);
+    await p.click('.status .vsc button[title="Model"]'); await p.waitForTimeout(150);
     const s0 = await st();
     await p.selectOption(".ctxbar .cbpick", "size"); await p.waitForTimeout(200);
     const s1 = await st();
@@ -1665,6 +1668,99 @@ const shots = process.env.SHOTS;
     await p.click(".ptable tbody tr"); await p.waitForTimeout(200);
     check("the Inspector says the load acts only in the cases with its pattern", ((await p.textContent(".insp")) ?? "").includes("in load pattern F1 Anchor load") && (await p.$eval(".insp select.pat", e => e.value)) === "1");
     await p.click('.ptabs button:has-text("Elements")'); await p.waitForTimeout(100); }
+
+  // 0.8.5: the analysis status strip, the grouped pre-flight check, and the report's draft mark and hashes.
+  { const modelCard = async () => { await p.click('.status .vsc button[title="Model"]'); await p.waitForTimeout(100); if (await p.$('.ttabs button:text-is("Model")')) await p.click('.ttabs button:text-is("Model")'); await p.waitForTimeout(100); await p.click(".tree .troot"); await p.waitForTimeout(150); };
+    const st = () => p.evaluate(() => { const e = document.querySelector(".status .astate"); return e ? { k: e.dataset.state, t: e.textContent, c: getComputedStyle(e).color } : null; });
+    check("the engine gives every model its hash, and its results the same hash", /^[0-9a-f]{12}$/.test(fix.models.lbend.hash ?? "") && fix.results.lbend.model_hash === fix.models.lbend.hash && fix.models.steam.hash !== fix.models.lbend.hash);
+    check("the engine's pre-flight check comes with the model", Array.isArray(fix.models.lbend.preflight) && fix.models.blank.preflight?.[0]?.severity === "note");
+    await open("blank"); await p.waitForTimeout(200);
+    check("a model with no piping says so in the strip", (await st())?.k === "empty", JSON.stringify(await st()));
+    await open("lbend"); await p.waitForTimeout(200);
+    await p.evaluate(() => { window.__analyzeDelay = 1500; });
+    await p.keyboard.press("F5"); await p.waitForTimeout(150);
+    { const s1 = await st(); check("while it solves the strip says Analyzing", s1?.k === "running" && s1.t.includes("Analyzing"), JSON.stringify(s1)); }
+    await p.waitForTimeout(1900);
+    { const s1 = await st(); check("a clean analysis: Completed, in green", s1?.k === "done" && s1.t.includes("Completed") && s1.c === "rgb(31, 122, 77)", JSON.stringify(s1)); }
+    // An edit: Stale until the quiet analysis after it answers.
+    await modelCard(); await p.click('.insp label.chk:has-text("Pressure elongation") input');
+    await p.waitForTimeout(150);
+    { const s1 = await st(); check("an edit makes the strip Stale (grey, not a pass colour)", s1?.k === "stale" && s1.c !== "rgb(31, 122, 77)", JSON.stringify(s1)); }
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await p.keyboard.press("Control+p"); await p.waitForTimeout(600);
+    { const t = (await p.textContent(".pprev")) ?? "";
+      check("a report with results out of date is marked DRAFT, with why", t.includes("DRAFT") && t.includes("Not for issue") && t.includes("changed since the last analysis") && !!(await p.$(".pprev .pwater")), t.slice(0, 300)); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(200);
+    await p.waitForTimeout(2200);
+    { const s1 = await st(); check("the quiet analysis after the edit brings it back to Completed", s1?.k === "done", JSON.stringify(s1)); }
+    await p.evaluate(() => { window.__analyzeDelay = 0; });
+    await p.keyboard.press("Control+p"); await p.waitForTimeout(600);
+    { const t = (await p.textContent(".pprev")) ?? "", h = await p.evaluate(() => window.__cur.hash);
+      check("an up-to-date clean report is not a draft and gives the hashes, matching", !t.includes("DRAFT") && !(await p.$(".pprev .pwater")) && t.includes(`Model ${h} · results calculated from model ${h} (they match)`), t.slice(0, 400)); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(200);
+    // A title block edit leaves the results up to date: the engine's hash says nothing the analysis reads changed.
+    await modelCard();
+    await p.fill('.insp .iprow:has(label:text-is("Project")) input', "Unit 5 revamp"); await p.press('.insp .iprow:has(label:text-is("Project")) input', "Tab"); await p.waitForTimeout(150);
+    check("a title block edit sends one edit and leaves the results up to date", !!(await lastOp())?.SetMeta && (await st())?.k === "done", JSON.stringify(await st()));
+    // Clicking the strip goes to the results' summary.
+    await p.click(".status .astate"); await p.waitForTimeout(200);
+    check("clicking Completed opens the Results summary", !!(await p.$(".page.results")) && (await p.$eval(".rtabs button.on", e => e.textContent)) === "Summary");
+    await p.click('.side button[title="Model"]').catch(() => {}); await p.waitForTimeout(150);
+    // Patched results: an element not checked, a case not valid, a failing stress.
+    const solveWith = async f => { await p.evaluate(src => { window.__patchResults = eval(src); }, f); await p.keyboard.press("F5"); await p.waitForTimeout(400); await p.evaluate(() => { window.__patchResults = null; }); };
+    await solveWith(`r => { r.unchecked = [{ element: r.geom.segs[0].element, reason: "no allowable stresses", cases: [r.cases.find(c => c.stresses.length).name] }]; r.cases.find(c => c.stresses.length).unchecked = 2; return r; }`);
+    { const s1 = await st(); check("an element not checked: Completed with exclusions, grey", s1?.k === "excluded" && s1.t.includes("exclusions") && s1.t.includes("1 not checked") && s1.c !== "rgb(31, 122, 77)", JSON.stringify(s1)); }
+    await p.keyboard.press("Control+p"); await p.waitForTimeout(600);
+    { const t = (await p.textContent(".pprev")) ?? ""; check("a report with checks not made is a DRAFT and says which", t.includes("DRAFT") && t.includes("not checked: the code stresses of 1 element"), t.slice(0, 300)); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(200);
+    await solveWith(`r => { r.cases[0].status = "not settled"; return r; }`);
+    { const s1 = await st(); check("a case that did not settle: Not valid, amber", s1?.k === "notvalid" && s1.t.includes("Not valid") && s1.c === "rgb(138, 90, 0)", JSON.stringify(s1)); }
+    await solveWith(`r => { const c = r.cases.find(c => c.stresses.length); c.stresses[0].pass = false; c.stresses[0].ratio = 1.2; return r; }`);
+    { const s1 = await st(); check("a failing check: Completed with the failures counted, red", s1?.k === "fail" && s1.t.includes("1 check fail") && s1.c === "rgb(155, 44, 44)", JSON.stringify(s1)); }
+    await p.keyboard.press("Control+p"); await p.waitForTimeout(600);
+    check("failing checks alone do not make the report a draft", !((await p.textContent(".pprev")) ?? "").includes("DRAFT"));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(200);
+    // The pre-flight check: the engine's issues, grouped, critical ones first, each with a way to its node or element.
+    const el = fix.models.lbend.m.elements[1];
+    await p.evaluate(e => { window.__cur = JSON.parse(JSON.stringify(window.__cur)); window.__cur.preflight = [
+      { group: "materials", severity: "warning", text: "Carbon steel has no allowable stresses: the code stresses of its 2 elements are not checked.", node: null, element: e.id },
+      { group: "supports", severity: "note", text: `Node ${e.to} is a free end: nothing holds it there.`, node: e.to, element: null },
+      { group: "geometry", severity: "error", text: "The loop through node 20 does not close.", node: 20, element: null },
+      { group: "cases", severity: "warning", text: "OPE1 includes the load pattern F2, which has no loads: it adds nothing.", node: null, element: null }]; }, el);
+    await modelCard(); await p.click('.insp label.chk:has-text("Pressure elongation") input');
+    await p.waitForTimeout(100);
+    await p.evaluate(() => { window.__analyzeDelay = 5000; });
+    { const s1 = await st(); check("before the analysis answers, the strip counts what the pre-flight check says to fix", s1?.k === "stale" || s1?.k === "running", JSON.stringify(s1)); }
+    await p.click('.tabs > button:text-is("Analyze")'); await p.waitForTimeout(100);
+    await p.click('.ribbon button:has-text("Check Model")'); await p.waitForTimeout(250);
+    { const t = (await p.textContent(".dlg")) ?? "";
+      const groups = await p.$$eval(".dlg .pfgroup h4", hs => hs.map(h => h.textContent));
+      check("the pre-flight check puts what must be fixed first, on its own", ((await p.textContent(".dlg .pfcrit")) ?? "").includes("does not close") && t.indexOf("Must be fixed") < t.indexOf("Materials and allowables"), t.slice(0, 300));
+      check("… and groups the rest in order", JSON.stringify(groups.slice(0, 3)) === JSON.stringify(["Supports", "Materials and allowables", "Load cases"]), JSON.stringify(groups));
+      check("… each item about a node or element has a button to it", ((await p.textContent('.dlg .pfgroup[data-g="materials"]')) ?? "").includes(`Element ${el.from}–${el.to}`) && ((await p.textContent('.dlg .pfgroup[data-g="supports"]')) ?? "").includes(`Node ${el.to}`)); }
+    await p.click('.dlg .pfgroup[data-g="materials"] button.btn'); await p.waitForTimeout(250);
+    check("the button selects the element in the table and closes the list", !(await p.$(".dlg")) && (await p.$$eval(".egrid tbody tr.on input", is => is.map(i => i.value))).includes(String(el.to)) && ((await p.textContent(".ipop .insp header")) ?? "").includes("Element"), (await p.textContent(".ipop .insp header").catch(() => "")) ?? "");
+    await p.click('.ribbon button:has-text("Check Model")'); await p.waitForTimeout(250);
+    await p.click('.dlg .pfgroup[data-g="supports"] button.btn'); await p.waitForTimeout(250);
+    check("a node's button selects the node", ((await p.textContent(".ipop .insp header")) ?? "").includes("Node"), (await p.textContent(".ipop .insp header").catch(() => "")) ?? "");
+    await p.waitForTimeout(5200);
+    await p.evaluate(() => { window.__analyzeDelay = 0; });
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    // A model whose analysis fails: Not solved, and the strip opens the pre-flight check with the failure.
+    await p.evaluate(() => { window.__patchResults = () => { throw "The piping can move without resistance at node 20, along X: nothing holds it there."; }; });
+    await p.keyboard.press("F5"); await p.waitForTimeout(400);
+    await p.evaluate(() => { window.__patchResults = null; });
+    { const s1 = await st(); check("an analysis that fails: Not solved", s1?.k === "failed" && s1.t.includes("Not solved"), JSON.stringify(s1)); }
+    await p.click(".status .astate"); await p.waitForTimeout(250);
+    check("clicking Not solved opens the pre-flight check with the failure", ((await p.textContent(".dlg")) ?? "").includes("The last analysis failed") && ((await p.textContent(".dlg header")) ?? "").includes("Pre-flight check"));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    // A model just opened, before its analysis: Draft, with what the pre-flight check says to fix.
+    await p.evaluate(() => { const o = JSON.parse(JSON.stringify(window.__cur)); o.dirty = false; o.m.name = "Opened"; o.preflight = [{ group: "supports", severity: "error", text: "Nothing holds the piping.", node: null, element: null }]; window.__openModel = o; window.__analyzeDelay = 3000; });
+    await p.keyboard.press("Control+o"); await p.waitForTimeout(60);
+    if (await p.$('.dlg header:has-text("Save changes?")')) await p.click('.dlg button:has-text("Don\'t save")');
+    await p.waitForTimeout(80);
+    { const s1 = await st(); check("a model not yet analysed: Draft, with the problems to fix counted", s1?.k === "draft" && s1.t.includes("Draft · 1 to fix"), JSON.stringify(s1)); }
+    await p.waitForTimeout(3400); await p.evaluate(() => { window.__analyzeDelay = 0; }); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

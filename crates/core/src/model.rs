@@ -1313,6 +1313,40 @@ impl Model {
 
 // ---------------------------------------------------------------- reading and writing
 
+/// What the hash leaves out: the title block, the name and notes, the display units, the report's
+/// choices, the id counter and the window's own settings (the numbering step, how many operating
+/// cases it shows). None of them is read by the analysis.
+const NOT_HASHED: [&str; 7] = ["format", "name", "notes", "units", "project", "report", "next"];
+const NOT_HASHED_SETTINGS: [&str; 2] = ["step", "n_ope"];
+
+/// A stable hash of everything the analysis reads (64-bit FNV-1a of the model written as JSON,
+/// with the items in `NOT_HASHED` left out), as 12 hex digits. The same model gives the same hash
+/// on every machine and in every session; any change to an engineering input changes it.
+pub fn model_hash(m: &Model) -> String {
+    let mut v = serde_json::to_value(m).unwrap_or(Value::Null);
+    if let Some(o) = v.as_object_mut() {
+        for k in NOT_HASHED {
+            o.remove(k);
+        }
+        if let Some(s) = o.get_mut("settings").and_then(Value::as_object_mut) {
+            for k in NOT_HASHED_SETTINGS {
+                s.remove(k);
+            }
+        }
+    }
+    format!("{:012x}", fnv1a(serde_json::to_string(&v).unwrap_or_default().as_bytes()) >> 16)
+}
+
+/// The 64-bit FNV-1a hash.
+pub fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
 pub fn to_json(m: &Model) -> String {
     serde_json::to_string_pretty(m).unwrap_or_default()
 }
@@ -2036,4 +2070,72 @@ fn loop_breaker(m: &Model) -> Option<u32> {
         reached.insert(e.to);
     }
     last.or(m.elements.last().map(|e| e.id))
+}
+
+#[cfg(test)]
+mod hash_tests {
+    use super::*;
+
+    #[test]
+    fn fnv1a_gives_the_published_values() {
+        // The reference values of the FNV-1a 64-bit hash.
+        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv1a(b"foobar"), 0x8594_4171_f739_67e8);
+    }
+
+    #[test]
+    fn results_carry_the_hash_of_the_model_they_came_from() {
+        let m = crate::examples::get("lbend").unwrap();
+        assert_eq!(crate::solve::analyze(&m).unwrap().model_hash, model_hash(&m));
+    }
+
+    #[test]
+    fn the_hash_is_stable_and_ignores_what_the_analysis_does_not_read() {
+        let m = crate::examples::get("lbend").unwrap();
+        let h = model_hash(&m);
+        assert_eq!(h.len(), 12);
+        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+        // The same model, written and read back, gives the same hash.
+        let (back, _) = from_json(&to_json(&m)).unwrap();
+        assert_eq!(model_hash(&back), h);
+        // The title block, name, notes, display units, report choices, id counter and the window's
+        // own settings leave it as it is.
+        let mut v = m.clone();
+        v.name = "Another name".into();
+        v.notes = "notes".into();
+        v.units = "US".into();
+        v.project.project = "P-1".into();
+        v.project.rev = "B".into();
+        v.report.notes = "for review".into();
+        v.report.off = vec!["modes".into()];
+        v.next += 50;
+        v.settings.step = 5;
+        v.settings.n_ope = 6;
+        assert_eq!(model_hash(&v), h);
+    }
+
+    #[test]
+    fn any_engineering_input_changes_the_hash() {
+        let m = crate::examples::get("lbend").unwrap();
+        let h = model_hash(&m);
+        let edits: Vec<Box<dyn Fn(&mut Model)>> = vec![
+            Box::new(|m| m.elements[0].d[0] += 0.001),
+            Box::new(|m| m.pipes[0].wall *= 1.01),
+            Box::new(|m| m.materials[0].allow[0][1] += 1.0),
+            Box::new(|m| m.conds[0].t[0] += 1.0),
+            Box::new(|m| m.conds[0].p[0] += 1.0),
+            Box::new(|m| m.supports[0].mu = 0.3),
+            Box::new(|m| m.settings.ambient += 1.0),
+            Box::new(|m| m.settings.cycles = 20000.0),
+            Box::new(|m| m.settings.edition = "2022".into()),
+            Box::new(|m| m.cases[0].name = "OPE".into()),
+            Box::new(|m| m.loads.push(Load::default())),
+        ];
+        for (i, f) in edits.iter().enumerate() {
+            let mut v = m.clone();
+            f(&mut v);
+            assert_ne!(model_hash(&v), h, "edit {i} left the hash unchanged");
+        }
+    }
 }

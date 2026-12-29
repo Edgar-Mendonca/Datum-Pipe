@@ -29,7 +29,8 @@ addCheckedHook(instrumentChecked);
 import { Menu, Toast, Icon } from "./ui";
 import { setUnitTable } from "./units";
 import * as D from "./dialogs";
-import { solving, results, stale } from "./rstate";
+import { results, stale } from "./rstate";
+import { StatusStrip } from "./status";
 import { Tree, cardOpen, setCardOpen } from "./tree";
 
 const SIDE: ([View, string, string] | "-")[] = [["model", "model", "Model"], "-", ["results", "table", "Results"], ["iso", "iso", "Isometric"], ["vessel", "vessel", "Vessels"], ["instruments", "well", "Instruments"], ["report", "report", "Report"]];
@@ -57,7 +58,7 @@ const Flow = () => <nav class="flow side"><For each={STEPS}>{s => typeof s === "
 
 const Status = () => (
   <footer class="status">
-    <span>{solving() ? "Analyzing…" : "Ready"}</span>
+    <StatusStrip />
     <span class="muted">{model() ? `${model()!.elements.length} elements · ${model()!.nodes.length} nodes · ${model()!.supports.length} supports · ${model()!.cases.length} load cases` : ""}</span>
     <Show when={sel()}>{s => <span class="muted">{s().kind === "node" ? `Node ${s().id}` : s().kind === "element" ? (() => { const e = model()?.elements.find(x => x.id === s().id); return e ? `Element ${e.from}–${e.to}` : ""; })() : s().kind}</span>}</Show>
     <span class="grow" />

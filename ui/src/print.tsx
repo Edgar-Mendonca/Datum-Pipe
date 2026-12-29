@@ -10,19 +10,19 @@ import { Model } from "./api";
 import { out, opts, call, toast, model, setBackstage, commit } from "./store";
 import { Help } from "./help";
 import { Pick, Check } from "./ui";
-import { ReportBody, reportExtras, Builder } from "./report";
+import { ReportBody, reportExtras, Builder, reportDraft } from "./report";
 
 export const PAPERS: [string, number, number][] = [["A4", 210, 297], ["A3", 297, 420], ["A2", 420, 594], ["Letter", 215.9, 279.4], ["Legal", 215.9, 355.6], ["Tabloid", 279.4, 431.8]];
 export const MM = 96 / 25.4;
 type Slots = [string, string, string];
 type Setup = { paper: string; landscape: boolean; margins: [number, number, number, number]; header: Slots; footer: Slots; report: boolean; iso: boolean };
-export const CODES: [string, string][] = [["&[Page]", "Page number"], ["&[Pages]", "Total pages"], ["&[Date]", "Today's date"], ["&[Model]", "Model name"], ["&[Company]", "Company"], ["&[File]", "File name"], ["&[Line]", "Line number"]];
+export const CODES: [string, string][] = [["&[Page]", "Page number"], ["&[Pages]", "Total pages"], ["&[Date]", "Today's date"], ["&[Model]", "Model name"], ["&[Company]", "Company"], ["&[File]", "File name"], ["&[Line]", "Line number"], ["&[Hash]", "Model hash"]];
 export const [ps, setPs] = createStore<Setup>({
   paper: "A4", landscape: false, margins: [12, 12, 12, 12], header: ["&[Company]", "&[Model]", "&[Line]"], footer: ["Datum Pipe", "Page &[Page] of &[Pages]", "&[Date]"],
   report: true, iso: true,
 });
 const codes = (t: string, page: number, pages: number) => t.replace(/&\[Page\]/g, String(page)).replace(/&\[Pages\]/g, String(pages)).replace(/&\[Date\]/g, new Date().toLocaleDateString())
-  .replace(/&\[Model\]/g, out()?.m.name ?? "").replace(/&\[Company\]/g, opts().company).replace(/&\[File\]/g, out()?.path?.split(/[\\/]/).pop() ?? "not saved").replace(/&\[Line\]/g, out()?.m.project.line ?? "");
+  .replace(/&\[Model\]/g, out()?.m.name ?? "").replace(/&\[Company\]/g, opts().company).replace(/&\[File\]/g, out()?.path?.split(/[\\/]/).pop() ?? "not saved").replace(/&\[Line\]/g, out()?.m.project.line ?? "").replace(/&\[Hash\]/g, out()?.hash ?? "");
 
 export const [version, setVersion] = createSignal("");
 
@@ -37,6 +37,7 @@ export const TitleBlock = (p: { m: Model; title?: string }) => (
 /** One printed page: header, body, footer. */
 const Sheet = (p: { body: JSX.Element; n: number; pages: number; w: number; h: number }) => (
   <div class="ppage" style={{ width: `${p.w}px`, height: `${p.h}px` }}>
+    <Show when={ps.report && reportDraft().draft}><div class="pwater" aria-hidden="true">DRAFT</div></Show>
     <div class="pin" style={{ left: `${ps.margins[3] * MM}px`, top: `${ps.margins[0] * MM}px`, width: `${p.w - (ps.margins[1] + ps.margins[3]) * MM}px`, height: `${p.h - (ps.margins[0] + ps.margins[2]) * MM}px` }}>
       <div class="phead"><For each={ps.header}>{(t, i) => <span class={`ps${i()}`}>{codes(t, p.n, p.pages)}</span>}</For></div>
       <div class="pbody">{p.body}</div>

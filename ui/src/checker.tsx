@@ -1,44 +1,59 @@
-// The model checker (0.6.7): one list of what is wrong or worth a look before (and after) an
-// analysis, each with the way to it. It reads what the engine already reports (the geometry's
-// errors and warnings, the last analysis's warnings and failure) and adds a few plain checks of
-// the model: nothing holding the piping, free ends, materials without allowable stresses.
+// The pre-flight check (0.6.7 the model checker; grouped from 0.8.5): one list of what is wrong or
+// worth a look before (and after) an analysis, each with the way to it. The checks of the model are
+// the engine's (`preflight` in the shell's answer: geometry, supports, materials and allowables,
+// load cases, nozzles and equipment, other); the window adds only what it alone knows: the last
+// analysis's failure, whether the results are out of date, and the last analysis's warnings.
+// Errors (the analysis would fail or not be valid) are listed first, on their own.
 import { For, Show } from "solid-js";
-import { model, out, openDialog, setSel, setView } from "./store";
-import { results, stale, solverLog } from "./rstate";
+import { IssueGroup } from "./api";
+import { model, out, openDialog, closeDialog, setSel, setView } from "./store";
+import { results, stale, solveError } from "./rstate";
 import { Dialog } from "./ui";
 import { setCardOpen } from "./tree";
 
-export type Finding = { level: "error" | "warn" | "info"; text: string; node?: number };
+export type Level = "error" | "warning" | "note";
+export type Group = IssueGroup | "analysis";
+export type Finding = { level: Level; group: Group; text: string; node?: number; element?: number };
+export const GROUP_NAMES: [Group, string][] = [["geometry", "Geometry"], ["supports", "Supports"], ["materials", "Materials and allowables"], ["cases", "Load cases"], ["nozzles", "Nozzles and equipment"], ["other", "Other"], ["analysis", "The last analysis"]];
+
+const nodeIn = (t: string) => +(/node (\d+)/.exec(t)?.[1] ?? NaN) || undefined;
 
 export const findings = (): Finding[] => {
-  const m = model(), o = out(); if (!m || !o) return [];
-  const f: Finding[] = [];
-  if (!m.elements.length) return [{ level: "info", text: "The model has no elements yet: type the first one in the table." }];
-  if (o.geom_error) f.push({ level: "error", text: o.geom_error });
-  for (const w of o.geom?.warnings ?? []) f.push({ level: "warn", text: w });
-  if (!m.supports.length && !m.nozzles.length) f.push({ level: "error", text: "Nothing holds the piping: add an anchor, a nozzle point or supports." });
-  // Free ends: a node on one element with nothing at it (an open end is fine; say so).
-  const count = new Map<number, number>();
-  for (const e of m.elements) { count.set(e.from, (count.get(e.from) ?? 0) + 1); count.set(e.to, (count.get(e.to) ?? 0) + 1); }
-  const held = new Set([...m.supports.map(s => s.node), ...m.nozzles.map(z => z.node), ...(m.reliefs ?? []).map(r => r.node)]);
-  for (const [n, k] of count) if (k === 1 && !held.has(n)) f.push({ level: "info", text: `Node ${n} is a free end: nothing holds it there. Fine for an open end; otherwise add a support or a nozzle point.`, node: n });
-  for (const mat of m.materials) if (!mat.allow.length && m.elements.some(e => e.material === mat.id)) f.push({ level: "warn", text: `${mat.name} has no allowable stresses: its pipe's code stresses cannot be checked.` });
-  const last = solverLog()[solverLog().length - 1];
-  if (last?.includes("not solved:")) f.push({ level: "error", text: `The last analysis failed: ${last.split("not solved:")[1].trim()}`, node: +(/at node (\d+)/.exec(last)?.[1] ?? NaN) || undefined });
+  const o = out(); if (!model() || !o) return [];
+  const f: Finding[] = (o.preflight ?? []).map(i => ({ level: i.severity, group: i.group, text: i.text, node: i.node ?? undefined, element: i.element ?? undefined }));
+  const err = solveError();
+  if (err) f.push({ level: "error", group: "analysis", text: `The last analysis failed: ${err}`, node: nodeIn(err) });
   const r = results();
-  if (r && stale()) f.push({ level: "info", text: "The model changed since the last analysis: press F5 to analyze again." });
-  if (r && !stale()) for (const w of r.warnings) f.push({ level: "warn", text: w, node: +(/node (\d+)/.exec(w)?.[1] ?? NaN) || undefined });
+  if (r && stale()) f.push({ level: "note", group: "analysis", text: "The model changed since the last analysis: press F5 to analyze again." });
+  if (r && !stale()) for (const w of r.warnings) f.push({ level: "warning", group: "analysis", text: w, node: nodeIn(w) });
   return f;
+};
+
+/** Go to what a finding is about: its element or node, selected in the 3D view and the table. */
+export const showFinding = (x: Finding) => {
+  if (x.element !== undefined) setSel({ kind: "element", id: x.element });
+  else if (x.node !== undefined) setSel({ kind: "node", id: x.node });
+  else return;
+  setView("model"); setCardOpen(true);
+};
+
+const WORD: Record<Level, string> = { error: "Fix", warning: "Check", note: "Note" };
+const Row = (p: { x: Finding }) => {
+  const where = () => p.x.element !== undefined ? (() => { const e = model()?.elements.find(q => q.id === p.x.element); return e ? `Element ${e.from}–${e.to}` : ""; })() : p.x.node !== undefined ? `Node ${p.x.node}` : "";
+  return <div class={`finding ${p.x.level}`} data-group={p.x.group}><i>{WORD[p.x.level]}</i><span>{p.x.text}</span>
+    <Show when={where()}><button class="btn sm" title={`Select ${where().toLowerCase()} in the 3D view and the table`} onClick={() => { showFinding(p.x); closeDialog(); }}>{where()}</button></Show></div>;
 };
 
 export const checkModel = () => openDialog(() => {
   const list = () => findings();
-  const show = (n: number) => { setSel({ kind: "node", id: n }); setView("model"); setCardOpen(true); };
+  const critical = () => list().filter(x => x.level === "error");
+  const rest = (g: Group) => list().filter(x => x.level !== "error" && x.group === g);
   return (
-    <Dialog title="Check the model" wide help="analyze">
+    <Dialog title="Pre-flight check" wide help="analyze">
       <Show when={list().length} fallback={<p class="okline">Nothing to report: every check passes.</p>}>
-        <p class="muted">{list().filter(x => x.level === "error").length} to fix, {list().filter(x => x.level === "warn").length} to check, {list().filter(x => x.level === "info").length} to note.</p>
-        <div class="findings"><For each={list()}>{x => <div class={`finding ${x.level}`}><i>{x.level === "error" ? "Fix" : x.level === "warn" ? "Check" : "Note"}</i><span>{x.text}</span><Show when={x.node}><button class="btn sm" onClick={() => show(x.node!)}>Show</button></Show></div>}</For></div>
+        <p class="muted">{critical().length} to fix, {list().filter(x => x.level === "warning").length} to check, {list().filter(x => x.level === "note").length} to note. A button beside an item selects what it is about.</p>
+        <Show when={critical().length}><div class="pfcrit"><h4>Must be fixed: the analysis fails or its results are not valid</h4><div class="findings"><For each={critical()}>{x => <Row x={x} />}</For></div></div></Show>
+        <For each={GROUP_NAMES.filter(([g]) => rest(g).length)}>{([g, name]) => <div class="pfgroup" data-g={g}><h4>{name}</h4><div class="findings"><For each={rest(g)}>{x => <Row x={x} />}</For></div></div>}</For>
       </Show>
     </Dialog>
   );

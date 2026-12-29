@@ -2,7 +2,7 @@
 // the 3D view shows (stress ratio colours, the deformed shape and its scale).
 import { createSignal, batch } from "solid-js";
 import { Results, CaseResult, invoke, num } from "./api";
-import { model, toast, onEditHook, onLoadHook, setTab, opts, setSel, setView, note } from "./store";
+import { model, out, toast, onEditHook, onLoadHook, setTab, opts, setSel, setView, note } from "./store";
 import { setSolve } from "./cmds";
 import { fmt } from "./units";
 
@@ -17,6 +17,8 @@ export const stressAt = (r: Results, s: { seg: number; end: number; point: numbe
 export const [results, setResults] = createSignal<Results | null>(null);
 export const [stale, setStale] = createSignal(false);
 export const [solving, setSolving] = createSignal(false);
+/** Why the last analysis of the open model could not be made (null: it was, or none was asked). */
+export const [solveError, setSolveError] = createSignal<string | null>(null);
 /** The solver's log (0.6.1): one line per solve, with what it took. */
 export const [solverLog, setSolverLog] = createSignal<string[]>([]);
 export const [caseId, setCaseId] = createSignal<number | null>(null);
@@ -82,19 +84,13 @@ export const statusText = (c: CaseResult) => c.status === "not settled"
   ? `${c.name}: the one-way and gapped supports and friction did not settle, so its results are not valid and none of its checks is a pass.`
   : c.status === "stabilized" ? `${c.name}: stabilized. Supports that were open or sliding kept a light stiffness of 1 N/mm so the case could be solved; its results are valid, but check those supports.` : "";
 
-/** The message after a solve (0.7.24): each kind of failing check counted on its own (0.7.1:
- *  "6 checks fail" read as failing stresses when the 6 were nozzle loads), what could not be
- *  checked and which cases are not valid; "every check passes" only when every check that applies
- *  was made and passed. Equilibrium is claimed only for the cases it applies to. */
-export const solveMessage = (r: Results, ms: string) => {
-  const names = (l: CaseResult[]) => l.map(c => c.name).join(", ");
-  const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+/** What an analysis came to, counted (shared by the message after a solve, the status strip and
+ *  the report's draft mark): each kind of failing check, what could not be checked, the cases that
+ *  are not valid and those whose reactions do not balance. Only valid cases count. */
+export const tally = (r: Results) => {
   const valid = r.cases.filter(c => !notValid(c)), nv = r.cases.filter(notValid);
   const applies = r.cases.filter(c => !c.spectrum && !c.combined), na = r.cases.filter(c => c.spectrum || c.combined);
   const bad = applies.filter(c => c.imbalance > 1e-6);
-  const eqTxt = bad.length ? `The reactions do not balance the loads in ${names(bad)}: see Results.`
-    : applies.length ? `Reactions balance the loads in every case${na.length ? ` where equilibrium applies (it does not in ${names(na)}: combined without signs, or amplitudes)` : ""}.`
-    : "Equilibrium does not apply to these cases (combined without signs, or amplitudes).";
   const stresses = valid.flatMap(c => c.stresses);
   const worst = stresses.reduce((m, s) => Math.max(m, s.ratio), 0);
   const sFails = stresses.filter(s => !s.pass).length;
@@ -106,11 +102,25 @@ export const solveMessage = (r: Results, ms: string) => {
     [(r.vessel_links ?? []).filter(x => !x.pass).length, "vessel nozzle"],
   ] as [number, string][]).filter(([n]) => n > 0);
   const fails = sFails + other.reduce((a, [n]) => a + n, 0);
-  const otherTxt = other.map(([n, k]) => `${n} ${k} check${n > 1 ? "s" : ""}`).join(", ");
   // What could not be checked: never counted as a pass.
   const els = new Set((r.unchecked ?? []).map(u => u.element)).size;
   const nzs = new Set(valid.flatMap(c => c.nozzles.filter(z => nozzleNotChecked(c, z)).map(z => z.nozzle))).size;
   const eqs = [...new Set(valid.flatMap(c => (c.equipment ?? []).filter(e => e.pass === null).map(e => e.name)))];
+  return { valid, nv, applies, na, bad, worst, sFails, other, fails, els, nzs, eqs };
+};
+
+/** The message after a solve (0.7.24): each kind of failing check counted on its own (0.7.1:
+ *  "6 checks fail" read as failing stresses when the 6 were nozzle loads), what could not be
+ *  checked and which cases are not valid; "every check passes" only when every check that applies
+ *  was made and passed. Equilibrium is claimed only for the cases it applies to. */
+export const solveMessage = (r: Results, ms: string) => {
+  const names = (l: CaseResult[]) => l.map(c => c.name).join(", ");
+  const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+  const { nv, applies, na, bad, worst, sFails, other, fails, els, nzs, eqs } = tally(r);
+  const eqTxt = bad.length ? `The reactions do not balance the loads in ${names(bad)}: see Results.`
+    : applies.length ? `Reactions balance the loads in every case${na.length ? ` where equilibrium applies (it does not in ${names(na)}: combined without signs, or amplitudes)` : ""}.`
+    : "Equilibrium does not apply to these cases (combined without signs, or amplitudes).";
+  const otherTxt = other.map(([n, k]) => `${n} ${k} check${n > 1 ? "s" : ""}`).join(", ");
   const nc = [els ? `the code stresses of ${plural(els, "element")}` : "", nzs ? plural(nzs, "nozzle load") : "", eqs.length ? `equipment ${eqs.join(", ")}` : ""].filter(Boolean);
   const ncTxt = nc.length ? `not checked: ${nc.join(", ")}` : "";
   const nvTxt = nv.length ? `not valid (the supports did not settle): ${names(nv)}` : "";
@@ -127,10 +137,13 @@ export const solveMessage = (r: Results, ms: string) => {
  *  Before, an edit made during a solve was marked up to date by the solve's answer, and a model
  *  opened during one showed the previous model's results. */
 let gen = 0;
-onEditHook(() => { gen++; if (results()) setStale(true); });
+// An edit makes the results out of date unless the engine's hash of the model is still the one they
+// were calculated from (a title or notes edit, or an undo back to the analysed model).
+export const matches = (r: Results | null = results()) => !!r?.model_hash && r.model_hash === out()?.hash;
+onEditHook(() => { gen++; if (results()) setStale(!matches()); });
 onLoadHook(() => {
   gen++;
-  setResults(null); setStale(false); setCaseId(null); setModeNo(null);
+  setResults(null); setStale(false); setCaseId(null); setModeNo(null); setSolveError(null);
   // With Analyze automatically on, a model that opens is analysed too (quietly).
   if (opts().autoAnalyze ?? true) { clearTimeout(timer); timer = window.setTimeout(() => { if (model()?.elements.length) solve(true); }, 300); }
 });
@@ -148,7 +161,7 @@ const solve = async (quiet = false): Promise<void> => {
   try {
     const r = await invoke<Results>("analyze");
     if (g !== gen) return;
-    batch(() => { setResults(r); setStale(false); if (!r.cases.some(c => c.id === caseId())) setCaseId(null); if (!quiet) setTab("results"); });
+    batch(() => { setResults(r); setStale(false); setSolveError(null); if (!r.cases.some(c => c.id === caseId())) setCaseId(null); if (!quiet) setTab("results"); });
     const ms = r.stats.ms < 1 ? "under 1 ms" : r.stats.ms < 2000 ? `${Math.round(r.stats.ms)} ms` : `${(r.stats.ms / 1000).toFixed(1)} s`;
     const { msg, clean: allClear } = solveMessage(r, ms);
     const text = [...r.warnings, msg].join(" ");
@@ -164,7 +177,7 @@ const solve = async (quiet = false): Promise<void> => {
   } catch (e) {
     if (g !== gen) return;
     const s = String(e);
-    setResults(null);
+    setResults(null); setSolveError(s);
     setSolverLog(l => [...l.slice(-199), `${new Date().toLocaleTimeString()}  not solved: ${s}`]);
     if (!quiet || s !== lastQuiet) toast(s);
     lastQuiet = s;

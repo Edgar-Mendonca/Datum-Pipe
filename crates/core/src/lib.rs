@@ -26,6 +26,7 @@ pub mod library;
 pub mod mat;
 pub mod relief;
 pub mod model;
+pub mod preflight;
 pub mod solve;
 pub mod soil;
 pub mod thermowell;

@@ -554,6 +554,11 @@ tr.behind td { background: var(--err-bg); }
 .pwrap { position: relative; box-shadow: 0 2px 10px rgba(0,0,0,.35); }
 .pwrap > small { position: absolute; bottom: -17px; left: 0; color: #F3F5F8; font-size: 11px; }
 .ppage { position: relative; background: #fff; color: #1B2733; overflow: hidden; }
+/* 0.8.5: a draft report's watermark on every page, its reasons on the cover, and the hashes. */
+.pwater { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 140px var(--sans, sans-serif); letter-spacing: .12em; color: rgba(155, 44, 44, .09); transform: rotate(-35deg); pointer-events: none; z-index: 0; }
+.rdraft { display: flex; gap: 12px; align-items: baseline; border: 2px solid #9B2C2C; color: #9B2C2C; padding: 6px 10px; margin: 0 0 10px; }
+.rdraft b { font: 700 16px var(--mono); letter-spacing: .15em; }
+.rhash { font-family: var(--mono); color: #5B6B7A; margin: 4px 0; }
 .pin { position: absolute; transform-origin: 0 0; display: flex; flex-direction: column; gap: 6px; }
 .phead, .pfoot { display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center; font-size: 11px; color: #33404F; }
 .phead { border-bottom: 1px solid #C9CFD8; padding-bottom: 4px; font-size: 13px; }
@@ -1022,8 +1027,22 @@ textarea.paste { width: 100%; box-sizing: border-box; min-height: 160px; font: 1
 .finding:last-child { border-bottom: 0; }
 .finding i { font: 500 9.5px var(--mono); font-style: normal; letter-spacing: .1em; text-transform: uppercase; width: 44px; flex: none; }
 .finding.error i { color: var(--crit); }
-.finding.warn i { color: var(--warn-fg, #8A5A00); }
-.finding.info i { color: var(--muted); }
+.finding.warning i { color: var(--warn-fg, #8A5A00); }
+.finding.note i { color: var(--muted); }
+.findings { max-height: none; }
+.pfcrit h4 { color: var(--err-fg); }
+.pfcrit .findings { border-color: var(--err-fg); }
+.pfgroup h4, .pfcrit h4 { margin: 12px 0 4px; font-size: 12px; }
+/* The analysis status strip (0.8.5): grey unless a check result says otherwise. */
+.status .astate { display: inline-flex; align-items: center; gap: 6px; height: 18px; padding: 0 8px; border-radius: 3px; border: 1px solid var(--line); background: var(--panel2); color: var(--text2); font: 600 10.5px var(--mono); cursor: pointer; }
+.status .astate i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.status .astate.a-stale, .status .astate.a-draft, .status .astate.a-empty { border-style: dashed; }
+.status .astate.a-running i { animation: pulse 1s infinite alternate; }
+.status .astate.a-done { color: var(--ok-fg); background: var(--ok-bg); border-color: var(--ok-fg); }
+.status .astate.a-fail { color: var(--err-fg); background: var(--err-bg); border-color: var(--err-fg); }
+.status .astate.a-notvalid { color: var(--warn-fg); background: var(--warn-bg); border-color: var(--warn-line); }
+.status .astate.a-excluded i { background: transparent; border: 1.5px solid currentColor; }
+@keyframes pulse { from { opacity: 1; } to { opacity: .3; } }
 .finding span { flex: 1; }
 .okline { color: var(--green); }
 .outgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }

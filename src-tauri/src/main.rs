@@ -73,14 +73,21 @@ struct Out {
     /// The analysis geometry (bends as arcs) for the 3D view, or why it cannot be built yet.
     geom: Option<Geom>,
     geom_error: Option<String>,
+    /// The pre-flight check: what is wrong or worth a look before an analysis, each with its node
+    /// or element.
+    preflight: Vec<datum_core::preflight::Issue>,
+    /// The model's hash (what the analysis reads), to compare with the results' `model_hash`.
+    hash: String,
 }
 
 fn out(a: &App) -> Out {
-    let (geom, geom_error) = match Geom::build(&a.doc.m) {
+    let built = Geom::build(&a.doc.m);
+    let preflight = datum_core::preflight::preflight_with(&a.doc.m, &built);
+    let (geom, geom_error) = match built {
         Ok(g) => (Some(g), None),
         Err(e) => (None, Some(e)),
     };
-    Out { m: a.doc.m.clone(), path: a.doc.path.clone(), dirty: a.doc.dirty, undo: a.doc.can_undo(), redo: a.doc.can_redo(), created: vec![], warnings: vec![], geom, geom_error }
+    Out { m: a.doc.m.clone(), path: a.doc.path.clone(), dirty: a.doc.dirty, undo: a.doc.can_undo(), redo: a.doc.can_redo(), created: vec![], warnings: vec![], geom, geom_error, preflight, hash: datum_core::model::model_hash(&a.doc.m) }
 }
 
 fn dir(app: &AppHandle, data: bool) -> Option<PathBuf> {

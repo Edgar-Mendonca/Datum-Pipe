@@ -31,6 +31,16 @@ let vesselBlocks: () => Block[] = () => [];
 export const setVesselBlocks = (f: () => Block[]) => { vesselBlocks = f; };
 let instrumentBlocks: () => Block[] = () => [];
 export const setInstrumentBlocks = (f: () => Block[]) => { instrumentBlocks = f; };
+/** Whether the report is a draft (0.8.5), and why: no results, results out of date or of another
+ *  model, a case not valid, or checks that could not be made. With the model's hash and the hash of
+ *  the model the results were calculated from, so a reader sees whether they match. */
+export type Draft = { draft: boolean; why: string[]; model: string; results: string | null };
+let draftInfo: () => Draft = () => ({ draft: false, why: [], model: "", results: null });
+export const setDraftInfo = (f: () => Draft) => { draftInfo = f; };
+export const reportDraft = () => draftInfo();
+/** The hashes in words, for the cover and the last line. */
+const hashLine = (d: Draft) => d.model ? `Model ${d.model}${d.results ? ` · results calculated from model ${d.results}${d.results === d.model ? " (they match)" : " (they do not match)"}` : " · no results"}` : "";
+
 /** The checks the vessels and the instruments ran, and what they leave out. */
 const checkedHooks: (() => { ran: string[]; not: string[] })[] = [];
 export const addCheckedHook = (f: () => { ran: string[]; not: string[] }) => { checkedHooks.push(f); };
@@ -79,7 +89,8 @@ const v = (q: Parameters<typeof fmt>[0], x: number) => num(toU(q, x), 4);
 export const ReportBody = (p: { m: Model }): Block[] => {
   const m = p.m;
   const name = (l: { id: number; name: string }[], id: number) => l.find(x => x.id === id)?.name ?? "?";
-  const cover: Block = () => <div data-sec="cover"><h2>{m.project.project || m.name}</h2><TitleBlock m={m} /><Show when={m.notes}><p>{m.notes}</p></Show>
+  const cover: Block = () => <div data-sec="cover"><Show when={reportDraft().draft}><div class="rdraft"><b>DRAFT</b><span>Not for issue: {reportDraft().why.join("; ")}.</span></div></Show><h2>{m.project.project || m.name}</h2><TitleBlock m={m} />
+      <Show when={reportDraft().model}><p class="rhash small">{hashLine(reportDraft())}</p></Show><Show when={m.notes}><p>{m.notes}</p></Show>
       <p class="muted small">{m.elements.length ? <>Calculated using the published equations of {codeName(m.settings.code)}{m.settings.edition ? `, ${m.settings.edition} (as entered)` : ""}; not affiliated with or endorsed by {codeBody(m.settings.code)}.</> : <>No piping in this model: each section below names the published equations it is calculated with.</>} Allowable stresses are the user's inputs. Results must be checked by a qualified engineer against the code edition that applies to the project.</p></div>;
   const input: Block[] = [
     () => <div><h4>Pipes</h4>
@@ -149,7 +160,7 @@ export const ReportBody = (p: { m: Model }): Block[] => {
       blocks.push(() => <div data-sec={k}><h3>{t}</h3>{first()}</div>, ...rest);
     }
   }
-  blocks.push(() => <p class="muted small">Datum Pipe {version()} · free and open source (MIT) · https://github.com/Edgar-Mendonca/Datum-Pipe</p>);
+  blocks.push(() => <p class="muted small">Datum Pipe {version()}{reportDraft().model ? ` · ${hashLine(reportDraft())}` : ""}{reportDraft().draft ? " · DRAFT" : ""} · free and open source (MIT) · https://github.com/Edgar-Mendonca/Datum-Pipe</p>);
   return blocks;
 };
 

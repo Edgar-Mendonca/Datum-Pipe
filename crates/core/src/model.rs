@@ -380,6 +380,23 @@ pub enum SupKind {
     },
 }
 
+impl SupKind {
+    /// The kind in words, for messages ("anchor", "spring hanger").
+    pub fn word(&self) -> &'static str {
+        match self {
+            SupKind::Anchor => "anchor",
+            SupKind::Rest => "rest",
+            SupKind::Guide => "guide",
+            SupKind::Linestop => "line stop",
+            SupKind::Restraint { .. } => "restraint",
+            SupKind::Spring { .. } => "spring",
+            SupKind::Rotspring { .. } => "rotational spring",
+            SupKind::Constant { .. } => "constant-force support",
+            SupKind::Hanger { .. } => "spring hanger",
+        }
+    }
+}
+
 /// One spring size of the spring table: its name, rate (N/m) and working load range (N).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1336,12 +1353,21 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
         }
     }
     let mut m: Model = serde_json::from_value(v).map_err(|e| format!("The model file is damaged: {e}"))?;
+    // 0.8.2: each item that could not be read is named, as far as the file still says what it was.
     fn read<T: serde::de::DeserializeOwned>(a: Vec<Value>, what: &str, warn: &mut Vec<String>) -> Vec<T> {
-        let n = a.len();
-        let out: Vec<T> = a.into_iter().filter_map(|x| serde_json::from_value(x).ok()).collect();
-        if out.len() < n {
-            warn.push(format!("{} of the {what} could not be read and were left out.", n - out.len()));
-        }
+        let mut lines = vec![];
+        let out: Vec<T> = a
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, x)| {
+                let r = serde_json::from_value(x.clone()).ok();
+                if r.is_none() {
+                    lines.push(format!("One of the {what} ({}) could not be read and was left out.", raw_label(&x, i)));
+                }
+                r
+            })
+            .collect();
+        say_all(warn, lines);
         out
     }
     for (k, a) in keep {
@@ -1350,11 +1376,20 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
             "elements" => {
                 // An element without its From or To node would take the default node 10 and join
                 // the wrong place (0.7.20): it is left out instead.
-                let n = a.len();
-                let a: Vec<Value> = a.into_iter().filter(|x| x.get("from").is_some_and(|v| v.is_u64()) && x.get("to").is_some_and(|v| v.is_u64())).collect();
-                if a.len() < n {
-                    warn.push(format!("{} elements had no From or To node and were left out.", n - a.len()));
-                }
+                let mut lines = vec![];
+                let a: Vec<Value> = a
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, x)| {
+                        let ok = x.get("from").is_some_and(|v| v.is_u64()) && x.get("to").is_some_and(|v| v.is_u64());
+                        if !ok {
+                            lines.push(format!("One of the elements ({}) had no From or To node and was left out.", raw_label(x, *i)));
+                        }
+                        ok
+                    })
+                    .map(|x| x.1)
+                    .collect();
+                say_all(&mut warn, lines);
                 m.elements = read(a, "elements", &mut warn)
             }
             "pipes" => m.pipes = read(a, "pipes", &mut warn),
@@ -1380,6 +1415,75 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
     Ok((m, warn))
 }
 
+/// The most lines said for one kind of repair; the rest are counted (0.8.2).
+const SAY_MAX: usize = 20;
+
+/// Says every line, up to `SAY_MAX`, then how many more there were.
+fn say_all(warn: &mut Vec<String>, lines: Vec<String>) {
+    let n = lines.len();
+    warn.extend(lines.into_iter().take(SAY_MAX));
+    if n > SAY_MAX {
+        warn.push(format!("… and {} more like the line above.", n - SAY_MAX));
+    }
+}
+
+/// Keeps the items that pass `ok`; each one left out is said by `say` (its name and why).
+fn drop_said<T>(list: &mut Vec<T>, mut ok: impl FnMut(&T) -> bool, say: impl Fn(&T) -> String, warn: &mut Vec<String>) {
+    let mut lines = vec![];
+    list.retain(|x| {
+        let keep = ok(x);
+        if !keep {
+            lines.push(say(x));
+        }
+        keep
+    });
+    say_all(warn, lines);
+}
+
+/// An item by its name, or by its number when it has none: `the pipe "6 in"`, `the pipe number 4`.
+fn called(kind: &str, name: &str, id: u32) -> String {
+    if name.trim().is_empty() { format!("the {kind} number {id}") } else { format!("the {kind} \"{}\"", name.trim()) }
+}
+
+/// Why an item's own check failed, without the item's name it starts with.
+fn reason(r: Result<(), String>, name: &str) -> String {
+    let e = r.err().unwrap_or_default();
+    let e = e.strip_prefix(&format!("{name}: ")).map(str::to_string).unwrap_or(e);
+    if e.is_empty() { "its values are damaged.".into() } else { e }
+}
+
+/// The text with its first letter in capitals.
+pub(crate) fn cap(t: &str) -> String {
+    let mut c = t.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// A support in messages: its kind, its tag (or number) and its node.
+fn support_called(sp: &Support) -> String {
+    let tag = if sp.tag.trim().is_empty() { format!("number {}", sp.id) } else { sp.tag.trim().to_string() };
+    format!("the {} {tag} at node {}", sp.kind.word(), sp.node)
+}
+
+/// What an unreadable item in a file still says about itself: its name or tag, number, node or
+/// ends, else its place in the list.
+fn raw_label(x: &Value, i: usize) -> String {
+    let mut bits = vec![];
+    for k in ["name", "tag"] {
+        if let Some(t) = x.get(k).and_then(|v| v.as_str()).filter(|t| !t.trim().is_empty()) {
+            bits.push(format!("\"{}\"", t.trim()));
+        }
+    }
+    if let Some(n) = x.get("id").and_then(|v| v.as_u64()) {
+        bits.push(format!("number {n}"));
+    }
+    if let (Some(a), Some(b)) = (x.get("from").and_then(|v| v.as_u64()), x.get("to").and_then(|v| v.as_u64())) {
+        bits.push(format!("{a}–{b}"));
+    } else if let Some(n) = x.get("node").and_then(|v| v.as_u64()) {
+        bits.push(format!("at node {n}"));
+    }
+    if bits.is_empty() { format!("item {} in the list", i + 1) } else { bits.join(", ") }
+}
+
 /// Mends a model read from a damaged file until it passes `check`, saying what changed.
 fn repair(m: &mut Model, warn: &mut Vec<String>) {
     let d = Model::default();
@@ -1396,80 +1500,113 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         }
     };
     let mut renumbered = HashMap::<u32, u32>::new();
+    // 0.8.2: every item given a new number is said.
+    let mut renum: Vec<String> = vec![];
+    let mut moved = |what: String, old: u32, new: u32| {
+        if old != new {
+            renum.push(format!("{} had no number, or another item's: it is now number {new}.", cap(&what)));
+        }
+    };
     for p in &mut m.pipes {
         let old = p.id;
         fresh(&mut p.id, &mut seen);
+        moved(called("pipe", &p.name, old), old, p.id);
         renumbered.entry(old).or_insert(p.id);
     }
     for x in &mut m.materials {
+        let old = x.id;
         fresh(&mut x.id, &mut seen);
+        moved(called("material", &x.name, old), old, x.id);
     }
     for x in &mut m.conds {
+        let old = x.id;
         fresh(&mut x.id, &mut seen);
+        moved(called("line conditions", &x.name, old), old, x.id);
     }
     for x in &mut m.elements {
+        let old = x.id;
         fresh(&mut x.id, &mut seen);
+        moved(format!("element {}–{}", x.from, x.to), old, x.id);
     }
     for x in &mut m.supports {
+        let old = x.id;
         fresh(&mut x.id, &mut seen);
+        moved(support_called(&Support { id: old, ..x.clone() }), old, x.id);
     }
     for x in &mut m.nozzles {
+        let old = x.id;
         fresh(&mut x.id, &mut seen);
+        moved(called("nozzle", &x.name, old), old, x.id);
     }
     for x in &mut m.loads {
+        let old = x.id;
         fresh(&mut x.id, &mut seen);
+        moved(format!("the load number {old} at node {}", x.node), old, x.id);
     }
     for x in &mut m.cases {
+        let old = x.id;
         fresh(&mut x.id, &mut seen);
+        moved(called("load case", &x.name, old), old, x.id);
     }
+    say_all(warn, renum);
     m.next = next.max(m.max_id() + 1);
     // Properties: bad ones are dropped, and at least one of each is kept.
-    let n0 = m.pipes.len();
-    m.pipes.retain(|p| p.od > 0.0 && fin(p.od) && p.wall > 0.0 && p.wall < p.od / 2.0);
+    drop_said(&mut m.pipes, |p| p.od > 0.0 && fin(p.od) && p.wall > 0.0 && p.wall < p.od / 2.0, |p| format!("{} was left out: its outside diameter or wall is impossible.", cap(&called("pipe", &p.name, p.id))), warn);
     for p in &mut m.pipes {
+        let who = cap(&called("pipe", &p.name, p.id));
         if !(p.corrosion >= 0.0 && p.corrosion < p.wall * (1.0 - p.mill.clamp(0.0, 0.49))) {
             p.corrosion = 0.0;
+            warn.push(format!("{who}: its corrosion allowance was damaged or left no wall, so it is 0."));
         }
         if !(0.0..0.5).contains(&p.mill) {
             p.mill = 0.125;
+            warn.push(format!("{who}: its mill tolerance was damaged, so it is 12.5 %."));
         }
+        let mut bad = false;
         for v in [&mut p.ins_t, &mut p.ins_rho, &mut p.clad_t, &mut p.clad_rho, &mut p.fluid_rho] {
             if !(*v >= 0.0 && fin(*v)) {
                 *v = 0.0;
+                bad = true;
             }
         }
+        if bad {
+            warn.push(format!("{who}: a damaged insulation, cladding or fluid value is 0."));
+        }
     }
-    let n1 = m.materials.len();
-    m.materials.retain(|x| x.rho >= 0.0 && fin(x.rho) && x.nu > -1.0 && x.nu < 0.5);
+    drop_said(&mut m.materials, |x| x.rho >= 0.0 && fin(x.rho) && x.nu > -1.0 && x.nu < 0.5, |x| format!("{} was left out: its density or Poisson's ratio is impossible.", cap(&called("material", &x.name, x.id))), warn);
     for x in &mut m.materials {
         let lib = Material::from_lib(0, "cs");
+        let who = cap(&called("material", &x.name, x.id));
         let good = |t: &Vec<[f64; 2]>, pos: bool| !t.is_empty() && t.iter().all(|r| r[0] > 0.0 && fin(r[0]) && fin(r[1]) && (!pos || r[1] > 0.0)) && t.windows(2).all(|w| w[1][0] > w[0][0]);
         if !good(&x.e, true) {
             x.e = lib.e.clone();
+            warn.push(format!("{who}: its modulus table was damaged; carbon steel's is used."));
         }
         if !good(&x.alpha, false) {
             x.alpha = lib.alpha.clone();
+            warn.push(format!("{who}: its expansion table was damaged; carbon steel's is used."));
         }
         if !(x.allow.is_empty() || good(&x.allow, true)) {
             x.allow = lib.allow.clone();
+            warn.push(format!("{who}: its allowable stress table was damaged; carbon steel's typical values are used (check against your code edition)."));
         }
         if !(x.quality > 0.0 && x.quality <= 1.0) {
             x.quality = 1.0;
+            warn.push(format!("{who}: its quality factor was damaged, so it is 1."));
         }
         if !(x.weld > 0.0 && x.weld <= 1.0) {
             x.weld = 1.0;
+            warn.push(format!("{who}: its weld joint factor was damaged, so it is 1."));
         }
         if !(0.0..=1.0).contains(&x.y) {
             x.y = 0.4;
+            warn.push(format!("{who}: its Y coefficient was damaged, so it is 0.4."));
         }
     }
-    let n2 = m.conds.len();
-    m.conds.retain(|c| c.t.iter().chain(c.p.iter()).chain([&c.hydro]).all(|v| fin(*v)) && c.t.iter().all(|t| *t > 0.0) && c.p.iter().chain([&c.hydro]).all(|p| *p >= -101_325.0));
-    if m.pipes.len() < n0 || m.materials.len() < n1 || m.conds.len() < n2 {
-        warn.push("Some pipes, materials or line conditions had impossible values and were left out.".into());
-    }
+    drop_said(&mut m.conds, |c| c.t.iter().chain(c.p.iter()).chain([&c.hydro]).all(|v| fin(*v)) && c.t.iter().all(|t| *t > 0.0) && c.p.iter().chain([&c.hydro]).all(|p| *p >= -101_325.0), |c| format!("{} was left out: a temperature or pressure is impossible.", cap(&called("line conditions", &c.name, c.id))), warn);
     for (list_empty, what) in [(m.pipes.is_empty(), 0), (m.materials.is_empty(), 1), (m.conds.is_empty(), 2)] {
         if list_empty {
+            warn.push(format!("No {} was left, so the default one is used.", ["pipe", "material", "line conditions"][what]));
             let id = m.next;
             m.next += 1;
             match what {
@@ -1480,63 +1617,82 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         }
     }
     let s = &mut m.settings;
+    // 0.8.2: each setting mended is said.
+    let mut fixed = |what: &str, to: &str| warn.push(format!("The setting \"{what}\" was damaged; {to} is used."));
     if !(s.ambient > 0.0 && s.ambient < 2000.0) {
         s.ambient = d.settings.ambient;
+        fixed("installed temperature", "the default");
     }
     if !(fin(s.g) && s.g >= 0.0) {
         s.g = d.settings.g;
+        fixed("gravity", "the default");
     }
     if !(s.cycles >= 1.0 && fin(s.cycles)) {
         s.cycles = d.settings.cycles;
+        fixed("displacement cycles", "the default");
     }
     if s.step == 0 {
         s.step = 10;
+        fixed("node number step", "10");
     }
     if !(s.wind_q >= 0.0 && fin(s.wind_q)) {
         s.wind_q = 0.0;
+        fixed("design wind pressure", "0 (no wind)");
     }
     if !(s.wind_cd > 0.0 && fin(s.wind_cd)) {
         s.wind_cd = d.settings.wind_cd;
+        fixed("wind shape factor", "the default");
     }
     if !(s.wind_dir.iter().all(|v| fin(*v)) && (s.wind_dir[0].powi(2) + s.wind_dir[2].powi(2)).sqrt() > 1e-6) {
         s.wind_dir = d.settings.wind_dir;
+        fixed("wind direction", "the default");
     }
     if !s.wind_profile.iter().all(|r| fin(r[0]) && fin(r[1]) && r[1] >= 0.0) || s.wind_profile.windows(2).any(|w| w[1][0] <= w[0][0]) {
         s.wind_profile = vec![];
+        fixed("wind pressure by height", "one pressure at every height");
     }
     if !s.seis.iter().all(|v| fin(*v) && v.abs() <= 10.0) {
         s.seis = [0.0; 3];
+        fixed("static seismic", "0 (no seismic)");
     }
+    let n_springs = s.springs.len();
     s.springs.retain(|x| x.k > 0.0 && x.k.is_finite() && x.min >= 0.0 && x.max > x.min && x.max.is_finite());
+    if s.springs.len() < n_springs {
+        warn.push(format!("{} sizes of the spring table had impossible values and were left out.", n_springs - s.springs.len()));
+    }
     if !(s.variability > 0.0 && s.variability <= 1.0) {
         s.variability = 0.25;
+        warn.push("The setting \"load variation allowed\" was damaged; 25 % is used.".into());
     }
     if m.units != "SI" && m.units != "US" {
         m.units = "SI".into();
+        warn.push("The units were damaged; SI is used.".into());
     }
     // Elements: missing properties fall back to the first; impossible ones are dropped.
     let (p0, m0, c0) = (m.pipes[0].id, m.materials[0].id, m.conds[0].id);
     let pipes: HashSet<u32> = m.pipes.iter().map(|x| x.id).collect();
     let mats: HashSet<u32> = m.materials.iter().map(|x| x.id).collect();
     let conds: HashSet<u32> = m.conds.iter().map(|x| x.id).collect();
-    let n = m.elements.len();
     let mut pairs = HashSet::new();
-    m.elements.retain(|e| e.from != e.to && e.from != 0 && e.to != 0 && e.d.iter().all(|v| fin(*v)) && e.length() >= 1e-4 && pairs.insert((e.from.min(e.to), e.from.max(e.to))));
-    if m.elements.len() < n {
-        warn.push(format!("{} elements without a length, or repeating another, were left out.", n - m.elements.len()));
-    }
-    let ns = m.soils.len();
+    let mut lines = vec![];
+    m.elements.retain(|e| {
+        let why = if !(e.from != e.to && e.from != 0 && e.to != 0) {
+            "its From and To nodes are not two nodes"
+        } else if !(e.d.iter().all(|v| fin(*v)) && e.length() >= 1e-4) {
+            "it has no length"
+        } else if !pairs.insert((e.from.min(e.to), e.from.max(e.to))) {
+            "another element joins the same two nodes"
+        } else {
+            return true;
+        };
+        lines.push(format!("Element {}–{} was left out: {why}.", e.from, e.to));
+        false
+    });
+    say_all(warn, lines);
     let mut seen = HashSet::new();
-    m.soils.retain(|s| s.id != 0 && s.valid() && seen.insert(s.id));
-    if m.soils.len() < ns {
-        warn.push("Soils with damaged values were left out.".into());
-    }
-    let nj = m.jackets.len();
+    drop_said(&mut m.soils, |s| s.id != 0 && s.valid() && seen.insert(s.id), |s| format!("{} was left out: its values are damaged or its number repeats another's.", cap(&called("soil", &s.name, s.id))), warn);
     let mut seen = HashSet::new();
-    m.jackets.retain(|j| j.id != 0 && seen.insert(j.id) && pipes.contains(&j.pipe) && mats.contains(&j.material) && conds.contains(&j.cond));
-    if m.jackets.len() < nj {
-        warn.push("Jackets with a missing pipe, material or line conditions were left out.".into());
-    }
+    drop_said(&mut m.jackets, |j| j.id != 0 && seen.insert(j.id) && pipes.contains(&j.pipe) && mats.contains(&j.material) && conds.contains(&j.cond), |j| format!("{} was left out: its pipe, material or line conditions are missing, or its number repeats another's.", cap(&called("jacket", &j.name, j.id))), warn);
     let soil_ids: HashSet<u32> = m.soils.iter().map(|s| s.id).collect();
     for e in &mut m.elements {
         if e.soil != 0 && !soil_ids.contains(&e.soil) {
@@ -1544,16 +1700,23 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
             warn.push(format!("Element {}–{}: its soil was missing, so it is above ground.", e.from, e.to));
         }
         if !pipes.contains(&e.pipe) {
-            e.pipe = renumbered.get(&e.pipe).copied().filter(|p| pipes.contains(p)).unwrap_or(p0);
+            let to = renumbered.get(&e.pipe).copied().filter(|p| pipes.contains(p));
+            e.pipe = to.unwrap_or(p0);
+            if to.is_none() {
+                warn.push(format!("Element {}–{}: its pipe was missing, so it uses the first pipe.", e.from, e.to));
+            }
         }
         if !mats.contains(&e.material) {
             e.material = m0;
+            warn.push(format!("Element {}–{}: its material was missing, so it uses the first material.", e.from, e.to));
         }
         if !conds.contains(&e.cond) {
             e.cond = c0;
+            warn.push(format!("Element {}–{}: its line conditions were missing, so it uses the first.", e.from, e.to));
         }
         if !(e.extra >= 0.0 && fin(e.extra)) {
             e.extra = 0.0;
+            warn.push(format!("Element {}–{}: its extra weight was damaged, so it is 0.", e.from, e.to));
         }
         if !e.cold_ok() {
             e.cold = 0.0;
@@ -1580,35 +1743,44 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         }
     }
     // Positions: keep each piece's first node, drop elements that break a loop.
-    m.nodes.retain(|n| fin(n.x) && fin(n.y) && fin(n.z));
+    drop_said(&mut m.nodes, |n| fin(n.x) && fin(n.y) && fin(n.z), |n| format!("The position of node {} was damaged and was left out (it is placed from its elements).", n.num), warn);
     let mut uniq = HashSet::new();
-    m.nodes.retain(|n| uniq.insert(n.num));
+    drop_said(&mut m.nodes, |n| uniq.insert(n.num), |n| format!("Node {} was listed twice: its first position is kept.", n.num), warn);
     while let Err(e) = m.layout() {
-        warn.push(format!("{e} The last element of the loop was left out."));
-        let Some(bad) = loop_breaker(m) else { break };
+        let Some(bad) = loop_breaker(m) else {
+            warn.push(e);
+            break;
+        };
+        let name = m.elements.iter().find(|x| x.id == bad).map_or(String::new(), |x| format!(" ({}–{})", x.from, x.to));
+        warn.push(format!("{e} The last element of the loop{name} was left out."));
         m.elements.retain(|x| x.id != bad);
     }
     let nodes: HashSet<u32> = m.nodes.iter().map(|n| n.num).collect();
-    let (a, b, c) = (m.supports.len(), m.nozzles.len(), m.loads.len());
     // A support's damaged gap, friction or stiffness is mended; one whose kind is damaged is left
     // out alone (0.7.20: one bad support failed the last check, and the fallback dropped every
     // support, nozzle, load and case).
     for sp in &mut m.supports {
         if !(sp.gap >= 0.0 && fin(sp.gap)) {
             sp.gap = 0.0;
-            warn.push(format!("The support at node {}: its gap was damaged and is 0.", sp.node));
+            warn.push(format!("{}: its gap was damaged and is 0.", cap(&support_called(sp))));
         }
         if !(sp.mu >= 0.0 && sp.mu <= 2.0) {
             sp.mu = if sp.mu > 2.0 { 2.0 } else { 0.0 };
-            warn.push(format!("The support at node {}: its friction coefficient was damaged and is {}.", sp.node, sp.mu));
+            warn.push(format!("{}: its friction coefficient was damaged and is {}.", cap(&support_called(sp)), sp.mu));
         }
         if !(sp.k >= 0.0 && fin(sp.k)) {
             sp.k = 0.0;
+            warn.push(format!("{}: its stiffness was damaged, so it is rigid.", cap(&support_called(sp))));
         }
+        let mut bad = false;
         for d in sp.disp.iter_mut().flatten() {
             if !fin(*d) {
                 *d = 0.0;
+                bad = true;
             }
+        }
+        if bad {
+            warn.push(format!("{}: a damaged imposed displacement is 0.", cap(&support_called(sp))));
         }
     }
     let dir_ok = |d: &[f64; 3]| d.iter().all(|v| fin(*v)) && d.iter().map(|v| v * v).sum::<f64>() > 1e-12;
@@ -1619,50 +1791,52 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         SupKind::Hanger { k, cold } => fin(*k) && *k >= 0.0 && fin(*cold) && *cold >= 0.0,
         _ => true,
     };
-    m.supports.retain(|s| nodes.contains(&s.node) && kind_ok(&s.kind));
+    let not_in = |n: u32| format!("node {n} is not in the model");
+    drop_said(&mut m.supports, |s| nodes.contains(&s.node) && kind_ok(&s.kind), |s| format!("{} was left out: {}.", cap(&support_called(s)), if nodes.contains(&s.node) { "its kind's values are damaged".to_string() } else { not_in(s.node) }), warn);
     // One nozzle per node (0.7.26: a file could hold two, and each took the node's whole load).
     let mut nz_nodes = HashSet::new();
-    m.nozzles.retain(|z| nz_nodes.insert(z.node));
-    m.nozzles.retain(|z| nodes.contains(&z.node) && z.axis.iter().chain(z.allow.iter()).chain(z.stiff.iter()).chain(z.vessel.iter()).all(|v| fin(*v)) && z.allow.iter().chain(z.stiff.iter()).all(|v| *v >= 0.0));
+    drop_said(&mut m.nozzles, |z| nz_nodes.insert(z.node), |z| format!("{} at node {} was left out: another nozzle is at node {}.", cap(&called("nozzle", &z.name, z.id)), z.node, z.node), warn);
+    drop_said(&mut m.nozzles, |z| nodes.contains(&z.node) && z.axis.iter().chain(z.allow.iter()).chain(z.stiff.iter()).chain(z.vessel.iter()).all(|v| fin(*v)) && z.allow.iter().chain(z.stiff.iter()).all(|v| *v >= 0.0), |z| format!("{} at node {} was left out: {}.", cap(&called("nozzle", &z.name, z.id)), z.node, if nodes.contains(&z.node) { "its axis, allowable loads or stiffness are damaged".to_string() } else { not_in(z.node) }), warn);
     let els: HashSet<u32> = m.elements.iter().map(|e| e.id).collect();
-    let nf = m.flanges.len();
-    m.flanges.retain(|f| els.contains(&f.element) && f.gasket >= 0.0 && fin(f.gasket) && f.rating >= 0.0 && fin(f.rating));
-    if m.flanges.len() < nf {
-        warn.push("Flange checks on missing elements, or with damaged values, were left out.".into());
-    }
+    let el_name = |id: u32| m.elements.iter().find(|e| e.id == id).map_or(format!("number {id}, which is not in the model"), |e| format!("{}–{}", e.from, e.to));
+    let mut flanges = std::mem::take(&mut m.flanges);
+    drop_said(&mut flanges, |f| els.contains(&f.element) && f.gasket >= 0.0 && fin(f.gasket) && f.rating >= 0.0 && fin(f.rating), |f| format!("The flange check on element {} was left out: {}.", el_name(f.element), if els.contains(&f.element) { "its gasket or rating is damaged" } else { "its element is missing" }), warn);
+    m.flanges = flanges;
     if m.settings.harmonic.as_ref().is_some_and(|h| !nodes.contains(&h.node) || !(h.freq >= 0.0 && fin(h.freq)) || !h.f.iter().chain(&h.m).all(|v| fin(*v))) {
         m.settings.harmonic = None;
         warn.push("The harmonic load was damaged or on a missing node and was left out.".into());
     }
-    for sp in &mut m.settings.dir_spectra {
+    for (k, sp) in m.settings.dir_spectra.iter_mut().enumerate() {
         if !sp.iter().all(|r| fin(r[0]) && fin(r[1]) && r[0] > 0.0 && r[1] >= 0.0) || sp.windows(2).any(|w| w[1][0] <= w[0][0]) {
             sp.clear();
-            warn.push("A direction's own response spectrum was damaged and was left out.".into());
+            warn.push(format!("The response spectrum of direction {} was damaged and was left out.", ["X", "Y", "Z"].get(k).copied().unwrap_or("?")));
         }
     }
     if !m.settings.spectrum.iter().all(|r| fin(r[0]) && fin(r[1]) && r[0] > 0.0 && r[1] >= 0.0) || m.settings.spectrum.windows(2).any(|w| w[1][0] <= w[0][0]) {
         m.settings.spectrum = vec![];
+        warn.push("The response spectrum was damaged and was left out.".into());
     }
     if !(m.settings.occ_k >= 1.0 && m.settings.occ_k <= 2.0) {
         m.settings.occ_k = m.settings.code.occ_factor();
+        warn.push(format!("The occasional load factor k was damaged; the code's {} is used.", m.settings.occ_k));
     }
     if !(m.settings.damping > 0.0 && m.settings.damping < 1.0) {
         m.settings.damping = 0.05;
+        warn.push("The damping ratio of the spectrum was damaged; 0.05 is used.".into());
     }
     if !m.settings.rs_dir.iter().all(|v| fin(*v) && *v >= 0.0) {
         m.settings.rs_dir = [0.0; 3];
+        warn.push("The spectrum's directions were damaged; none is used.".into());
     }
-    m.settings.modes = m.settings.modes.min(200);
+    if m.settings.modes > 200 {
+        m.settings.modes = 200;
+        warn.push("The number of modes was over 200; 200 is used.".into());
+    }
     // Three to nine operating cases shown (the window also shows every case that is used).
     m.settings.n_ope = m.settings.n_ope.clamp(3, N_OPE as u8);
     // Fluids (0.8.1): damaged ones left out, numbers made unique.
-    let nf = m.fluids.len();
-    m.fluids.retain(|f| f.check().is_ok());
-    if m.fluids.len() < nf {
-        warn.push("Fluids with damaged values were left out.".into());
-    }
+    drop_said(&mut m.fluids, |f| f.check().is_ok(), |f| format!("{} was left out: {}", cap(&called("fluid", &f.name, f.id)), reason(f.check(), &f.name)), warn);
     crate::fluid::number(&mut m.fluids);
-    let nt = m.thermowells.len();
     // A file from before 0.7.22 may have no damping: it gets the typical value, with a note.
     for w in &mut m.thermowells {
         if w.damping == 0.0 {
@@ -1670,41 +1844,37 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
             warn.push(format!("The thermowell {} had no damping ratio: 0.0005 is used.", w.name));
         }
     }
-    m.thermowells.retain(|w| w.check_data().is_ok());
-    if m.thermowells.len() < nt {
-        warn.push("Thermowells with damaged values were left out.".into());
-    }
+    drop_said(&mut m.thermowells, |w| w.check_data().is_ok(), |w| format!("The thermowell {} was left out: {}", w.name, reason(w.check_data(), &w.name)), warn);
     for w in &mut m.thermowells {
         if w.node != 0 && !nodes.contains(&w.node) {
+            warn.push(format!("The thermowell {} was on node {}, which is not in the model: it is no longer linked to the piping.", w.name, w.node));
             w.node = 0;
         }
     }
-    let nv = m.vessels.len();
-    m.vessels.retain(|v| v.check_data().is_ok());
-    if m.vessels.len() < nv {
-        warn.push("Vessels with damaged values were left out.".into());
-    }
-    let nr = m.reliefs.len();
-    m.reliefs.retain(|r| nodes.contains(&r.node) && r.valid());
-    if m.reliefs.len() < nr {
-        warn.push("Relief valves at missing nodes, or with damaged values, were left out.".into());
-    }
+    drop_said(&mut m.vessels, |v| v.check_data().is_ok(), |v| format!("The vessel {} was left out: {}", v.name, reason(v.check_data(), &v.name)), warn);
+    drop_said(&mut m.reliefs, |r| nodes.contains(&r.node) && r.valid(), |r| format!("The relief valve {} at node {} was left out: {}.", r.name, r.node, if nodes.contains(&r.node) { "its values are damaged".to_string() } else { not_in(r.node) }), warn);
     let zs: HashSet<u32> = m.nozzles.iter().map(|z| z.id).collect();
     for e in &mut m.equipment {
+        let n = e.nozzles.len();
         e.nozzles.retain(|id| zs.contains(id));
+        if e.nozzles.len() < n {
+            warn.push(format!("The equipment {}: {} of its nozzles are not in the model and were left out of it.", e.name, n - e.nozzles.len()));
+        }
         if !(e.factor > 0.0 && fin(e.factor)) {
             e.factor = 1.0;
+            warn.push(format!("The equipment {}: its factor on the criteria was damaged, so it is 1.", e.name));
         }
     }
-    let ne = m.equipment.len();
-    m.equipment.retain(|e| {
-        let c = &e.coef;
-        c.single.iter().chain(&c.combined).chain(&c.comp).chain(&c.de_over).chain(&c.dc_over).chain([&c.de_cap, &c.dc_cap]).chain(e.shaft.iter()).chain(e.pump.iter().flat_map(|p| p.f.iter().chain(&p.m).chain([&p.fr, &p.mr]))).all(|v| fin(*v))
-    });
-    if m.equipment.len() < ne {
-        warn.push("Equipment with damaged criteria was left out.".into());
-    }
-    m.loads.retain(|l| nodes.contains(&l.node) && l.f.iter().chain(l.m.iter()).all(|v| fin(*v)));
+    drop_said(
+        &mut m.equipment,
+        |e| {
+            let c = &e.coef;
+            c.single.iter().chain(&c.combined).chain(&c.comp).chain(&c.de_over).chain(&c.dc_over).chain([&c.de_cap, &c.dc_cap]).chain(e.shaft.iter()).chain(e.pump.iter().flat_map(|p| p.f.iter().chain(&p.m).chain([&p.fr, &p.mr]))).all(|v| fin(*v))
+        },
+        |e| format!("The equipment {} was left out: its criteria are damaged.", e.name),
+        warn,
+    );
+    drop_said(&mut m.loads, |l| nodes.contains(&l.node) && l.f.iter().chain(l.m.iter()).all(|v| fin(*v)), |l| format!("The load at node {} was left out: {}.", l.node, if nodes.contains(&l.node) { "its force or moment is damaged".to_string() } else { not_in(l.node) }), warn);
     for s in &mut m.supports {
         let unit = |d: &mut [f64; 3]| {
             if !(d.iter().all(|v| fin(*v)) && d.iter().map(|v| v * v).sum::<f64>() > 1e-12) {
@@ -1734,9 +1904,6 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
                 *v = 0.0;
             }
         }
-    }
-    if m.supports.len() + m.nozzles.len() + m.loads.len() < a + b + c {
-        warn.push("Supports, nozzles or loads on nodes that are not in the model were left out.".into());
     }
     // Load cases: rebuilt when they cannot be worked out.
     let ok_cases = {

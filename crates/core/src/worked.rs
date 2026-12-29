@@ -217,6 +217,51 @@ fn a_nozzle_reports_the_anchor_load_in_its_own_axes() {
 }
 
 #[test]
+fn a_nozzle_takes_the_anchor_load_and_not_a_spring_at_the_same_node() {
+    // The same nozzle as above on a flexible wall (axial 2e6 N/m), with a spring (k = 1e6 N/m
+    // along Y) also at node 10 and 5 kN down at the corner as well. Node 10 moves down by δ, the
+    // wall takes 2e6 δ and the spring 1e6 δ: the nozzle's load is the anchor's (the wall's)
+    // reaction alone, axial = −(the anchor's Y reaction), not the anchor's plus the spring's.
+    let mut d = table("nozzle", &[(10, 20, 0.0, 2.0, 0.0), (20, 30, 3.0, 0.0, 0.0)]);
+    no_g(&mut d);
+    sup(&mut d, 10, SupKind::Anchor);
+    sup(&mut d, 10, SupKind::Spring { dir: [0.0, 1.0, 0.0], k: 1e6 });
+    sup(&mut d, 30, SupKind::Anchor);
+    d.apply(Op::Add { item: Item::Nozzle(Nozzle { node: 10, name: "P-101 discharge".into(), axis: [0.0, 1.0, 0.0], allow: [1e9, 1e9, 1e9, 1e9], stiff: [2e6, 0.0, 0.0, 0.0, 0.0], ..Default::default() }), after: None }).unwrap();
+    load(&mut d, 20, [5e3, -5e3, 0.0]);
+    let r = analyze(&d.m).unwrap();
+    let c = case(&r, "OPE1");
+    let anchor = d.m.supports.iter().find(|s| s.node == 10 && s.kind == SupKind::Anchor).unwrap().id;
+    let ra = c.reactions.iter().find(|x| x.support == anchor).unwrap().f;
+    let rs: f64 = c.reactions.iter().filter(|x| x.node == 10 && x.support != anchor).map(|x| x.f[1]).sum();
+    // By hand: the wall and the spring see the same δ, so the spring's reaction is half the wall's.
+    let dy = at(&r, "OPE1", 10)[1];
+    assert!(dy < 0.0 && close(rs, -1e6 * dy, 1e-9) && close(ra[1], -2e6 * dy, 1e-9), "{dy} {rs} {ra:?}");
+    let z = &c.nozzles[0];
+    assert!(close(z.local[0], -ra[1], 1e-12), "{:?} {ra:?}", z.local);
+    assert!(close(z.shear, ra[0].hypot(ra[2]), 1e-12));
+    assert_eq!(z.pass, Some(true));
+    assert!(r.warnings.iter().any(|w| w.contains("its loads are those of the anchor (support") && w.contains("The spring (support") && w.contains("carries the pipe and is not counted")), "{:?}", r.warnings);
+}
+
+#[test]
+fn a_nozzle_with_only_a_spring_at_its_node_is_not_checked() {
+    // A spring carries the pipe, not the equipment: with no anchor or rigid restraint at the nozzle,
+    // the nozzle's loads are not checked (not 0 and passing).
+    let mut d = table("nozzle", &[(10, 20, 0.0, 2.0, 0.0), (20, 30, 3.0, 0.0, 0.0)]);
+    no_g(&mut d);
+    sup(&mut d, 10, SupKind::Spring { dir: [0.0, 1.0, 0.0], k: 1e6 });
+    sup(&mut d, 30, SupKind::Anchor);
+    d.apply(Op::Add { item: Item::Nozzle(Nozzle { node: 10, name: "N1".into(), axis: [0.0, 1.0, 0.0], allow: [1e9, 1e9, 1e9, 1e9], ..Default::default() }), after: None }).unwrap();
+    load(&mut d, 20, [0.0, -5e3, 0.0]);
+    let r = analyze(&d.m).unwrap();
+    let z = &case(&r, "OPE1").nozzles[0];
+    assert_eq!(z.pass, None);
+    assert!(z.local.iter().all(|v| *v == 0.0));
+    assert!(r.warnings.iter().any(|w| w.contains("Nozzle N1") && w.contains("only the spring (support") && w.contains(" is there") && w.contains("not checked")), "{:?}", r.warnings);
+}
+
+#[test]
 fn liberal_allowable_and_cycles() {
     // The Z-bend: the liberal allowable adds Sh − SL; 100 000 cycles lower f to 6 × 1e5^−0.2 = 0.6.
     let mut m = crate::examples::get("zbend").unwrap();
@@ -850,7 +895,7 @@ fn a_relief_valve_away_from_an_open_end_needs_a_direction_and_goes_with_its_node
     let mut v: serde_json::Value = serde_json::from_str(&crate::model::to_json(&d.m)).unwrap();
     v["reliefs"][0]["flow"] = serde_json::json!(-1.0);
     let (m, warn) = crate::model::from_json(&v.to_string()).unwrap();
-    assert!(m.reliefs.is_empty() && warn.iter().any(|w| w.contains("Relief")), "{warn:?}");
+    assert!(m.reliefs.is_empty() && warn.iter().any(|w| w.contains("The relief valve PSV at node 20 was left out")), "{warn:?}");
     // Removing the node's elements removes the relief valve, and its cases.
     let last = d.m.elements.iter().find(|e| e.to == 30).unwrap().id;
     d.apply(Op::Delete { ids: vec![last] }).unwrap();

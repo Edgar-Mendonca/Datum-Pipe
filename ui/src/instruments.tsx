@@ -4,7 +4,7 @@
 // their own or at a node of the piping. The engine checks them after every edit; this page shows
 // the data, a drawing, the frequencies over velocity and the results.
 import { For, Show, createSignal } from "solid-js";
-import { Thermowell, ThermowellCheck, invoke, num } from "./api";
+import { Thermowell, ThermowellCheck, WellCase, invoke, num } from "./api";
 import { model, act, toast, onEditHook, onLoadHook } from "./store";
 import { Help } from "./help";
 import { FluidsPage } from "./fluids";
@@ -112,9 +112,23 @@ const TwResults = (p: { c: ThermowellCheck; w: Thermowell }) => {
       <Row l="Scruton number π² ζ (ρ_m/ρ)(1 − (d/B)²)" v={num(c().scruton, 3)} note="for information" />
       <tr class="tot"><td><b>Result</b></td><td /><td>{twMissing(c()).join(" ")}</td><td><Badge pass={twVerdict(c())} why={twMissing(c()).join(" ") || undefined} /></td></tr>
     </tbody></table>
+    <Show when={(c().cases ?? []).length}><WellCases c={c()} /></Show>
     <Show when={twVerdict(c()) === "not checked"}><div class="twmissing"><b>Not checked</b>, so not a pass:<ul class="missing">{twMissing(c()).map(x => <li>{x}</li>)}</ul></div></Show>
     <For each={c().notes}>{n => <p class="muted small">{n}</p>}</For>
     <Show when={c().scope.length}><div class="twscope"><b>Outside the range of the standard's equations</b> (a note, not a fail):<For each={c().scope}>{n => <p class="muted small">{n}</p>}</For></div></Show>
+  </>;
+};
+
+/** A linked well's check in every operating case and for each element at its node (0.8.2): the
+ *  governing one, whose values are above, is marked. */
+const WellCases = (p: { c: ThermowellCheck }) => {
+  const gov = (x: WellCase) => x.case === p.c.case && x.from === p.c.from && x.to === p.c.to;
+  return <>
+    <h4>Operating cases</h4>
+    <p class="muted small twgov">Case {p.c.case} on element {p.c.from}–{p.c.to} governs: the values above are that case's.</p>
+    <table class="tbl twcases"><thead><tr><th>Case</th><th>Element</th><th>Line</th><th class="r">T</th><th class="r">P</th><th class="r">f_s/f_n</th><th class="r">Steady VM</th><th class="r">Largest ratio</th><th>Result</th></tr></thead><tbody>
+      <For each={p.c.cases ?? []}>{x => <tr classList={{ gov: gov(x) }}><td>{gov(x) ? <b>{x.case} · governs</b> : x.case}</td><td>{x.from}–{x.to}</td><td>{x.cond}</td><td class="r">{fmt("temp", x.t)}</td><td class="r">{fmt("press", x.pressure)}</td><td class="r">{num(x.ratio, 3)}</td><td class="r">{fmt("stress", x.vm)}</td><td class="r">{num(x.util, 3)}</td><td><Badge pass={x.pass === null ? "not checked" : x.pass} /></td></tr>}</For>
+    </tbody></table>
   </>;
 };
 
@@ -157,7 +171,7 @@ export const InstrumentsPage = () => {
               <div class="two"><F l="Modulus S_f is for, E_ref (0 = E)" q="modulus" v={w()!.e_ref} set={pos(e_ref => putW(i(), { e_ref }), "The modulus")} /><F l="Environment factor F_E" q="ratio" v={w()!.fe} set={fe => fe > 0 ? putW(i(), { fe }) : toast("F_E must be above 0.")} /></div>
               <h4>Flow</h4>
               <div class="two"><F l="Velocity" q="speed" v={w()!.velocity} set={pos(velocity => putW(i(), { velocity }), "The velocity")} /><F l="Viscosity" q="visc" v={w()!.visc} set={pos(visc => putW(i(), { visc }), "The viscosity")} /></div>
-              <Show when={!w()!.node} fallback={<p class="muted small">Pressure and fluid density from the line at node {w()!.node} (operating case 1, the pipe's contents).</p>}>
+              <Show when={!w()!.node} fallback={<p class="muted small">Pressure and fluid density from the line at node {w()!.node}: checked in every operating case the model uses, with each element's line conditions there, and the worst governs (the pipe's contents density).</p>}>
                 <div class="two"><F l="Fluid density" q="density" v={w()!.rho_f} set={pos(rho_f => putW(i(), { rho_f }), "The density")} /><F l="Pressure outside" q="press" v={w()!.pressure} set={pos(pressure => putW(i(), { pressure }), "The pressure")} /></div></Show>
               <h4>Coefficients and limits</h4>
               <div class="two"><div class="iprow"><label>Strouhal number</label><select class="twst" onChange={e => putW(i(), { st_auto: e.currentTarget.value === "auto" })}><option value="auto" selected={w()!.st_auto}>From the Reynolds number</option><option value="fixed" selected={!w()!.st_auto}>Your value</option></select></div><Show when={!w()!.st_auto} fallback={<div />}><F l="Strouhal number St" q="ratio" v={w()!.st} set={st => st > 0 && putW(i(), { st })} /></Show></div>
@@ -186,7 +200,7 @@ export const instrumentReport = () => {
   return [() => <div>
     <p class="muted small">Wake frequency and stress check using the equations of ASME PTC 19.3 TW, the natural frequency from a beam model with shear; coefficients, allowables and fatigue limits are the user's inputs (check against your code edition).</p>
     <table class="tbl twrep"><thead><tr><th>Tag</th><th>Shape</th><th class="r">L ({unit("len")})</th><th class="r">A / B</th><th class="r">V ({unit("speed")})</th><th class="r">f_s (Hz)</th><th class="r">f_n (Hz)</th><th class="r">f_s/f_n</th><th class="r">Limit</th><th class="r">Steady VM ({unit("stress")})</th><th class="r">Cyclic</th><th class="r">Fatigue limit</th><th class="r">P rating ({unit("press")})</th><th>Result</th></tr></thead><tbody>
-      <For each={l}>{(w, k) => { const c = cs[k()]; return <Show when={c}><tr><td>{w.name}{w.node ? ` (node ${w.node})` : ""}</td><td>{w.shape}</td><td class="r">{num(toU("len", w.length), 4)}</td><td class="r">{num(toU("len", w.root), 3)} / {num(toU("len", w.tip), 3)}</td><td class="r">{num(toU("speed", w.velocity), 3)}</td><td class="r">{num(c!.fs, 4)}</td><td class="r">{num(c!.fn_, 4)}</td><td class="r">{num(c!.ratio, 3)}</td><td class="r">{c!.band ? `${num(c!.upper, 2)}, not 0.4–0.6` : num(c!.upper, 2)}</td><td class="r">{num(toU("stress", c!.vm), 3)}</td><td class="r">{num(toU("stress", c!.cyclic), 3)}</td><td class="r">{num(toU("stress", c!.fatigue_allow), 3)}</td><td class="r">{num(toU("press", c!.p_rating), 4)}</td><td><Badge pass={twVerdict(c!)} /></td></tr></Show>; }}</For></tbody></table>
+      <For each={l}>{(w, k) => { const c = cs[k()]; return <Show when={c}><tr><td>{w.name}{w.node ? ` (node ${w.node}${c!.case ? `, case ${c!.case} governs` : ""})` : ""}</td><td>{w.shape}</td><td class="r">{num(toU("len", w.length), 4)}</td><td class="r">{num(toU("len", w.root), 3)} / {num(toU("len", w.tip), 3)}</td><td class="r">{num(toU("speed", w.velocity), 3)}</td><td class="r">{num(c!.fs, 4)}</td><td class="r">{num(c!.fn_, 4)}</td><td class="r">{num(c!.ratio, 3)}</td><td class="r">{c!.band ? `${num(c!.upper, 2)}, not 0.4–0.6` : num(c!.upper, 2)}</td><td class="r">{num(toU("stress", c!.vm), 3)}</td><td class="r">{num(toU("stress", c!.cyclic), 3)}</td><td class="r">{num(toU("stress", c!.fatigue_allow), 3)}</td><td class="r">{num(toU("press", c!.p_rating), 4)}</td><td><Badge pass={twVerdict(c!)} /></td></tr></Show>; }}</For></tbody></table>
     <For each={l}>{(w, k) => { const c = cs[k()]; return <Show when={c && (c.notes.length || c.scope.length || twMissing(c).length)}><p class="muted small"><b>{w.name}:</b> {twVerdict(c!) === "not checked" ? `Not checked: ${twMissing(c!).join(" ")} ` : ""}{[...c!.notes, ...c!.scope].join(" ")}</p></Show>; }}</For></div>];
 };
 

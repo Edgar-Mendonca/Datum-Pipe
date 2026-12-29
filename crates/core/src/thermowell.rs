@@ -70,8 +70,9 @@ pub enum FreqRule {
 #[serde(default)]
 pub struct Thermowell {
     pub name: String,
-    /// The node of the piping it is in (0: on its own). Linked, it takes the line's pressure (case 1)
-    /// and its fluid's density, and is drawn on the pipe.
+    /// The node of the piping it is in (0: on its own). Linked, it is checked at the line's
+    /// pressure in every operating case the model uses, with the line's fluid density, for each
+    /// element at the node (0.8.2), and is drawn on the pipe.
     pub node: u32,
     pub shape: WellShape,
     /// The unsupported length, from the support plane (the root) to the tip (m).
@@ -235,6 +236,34 @@ pub struct ThermowellCheck {
     pub scope: Vec<String>,
     /// The shedding frequency over velocity: (V, f_s), 0 to 1.5 V.
     pub sweep: Vec<[f64; 2]>,
+    /// 0.8.2: linked to the piping, the operating case (1–9) and the element whose line
+    /// conditions govern (0: on its own); the values above are that case's.
+    pub case: u8,
+    pub from: u32,
+    pub to: u32,
+    /// Linked, the check in every operating case used and for every element at the node.
+    pub cases: Vec<WellCase>,
+}
+
+/// A linked thermowell's check in one operating case, with one element's line conditions.
+#[derive(Clone, Debug, Serialize)]
+pub struct WellCase {
+    pub case: u8,
+    pub from: u32,
+    pub to: u32,
+    /// The line conditions' name, and their temperature (K) and pressure (Pa) in this case.
+    pub cond: String,
+    pub t: f64,
+    pub pressure: f64,
+    pub rho_f: f64,
+    /// The frequency ratio, the von Mises stress, the pressure rating.
+    pub ratio: f64,
+    pub vm: f64,
+    pub p_rating: f64,
+    /// The largest of the case's ratios to its limits (f_s/f_n to the rule's limit, the steady
+    /// stress to 1.5 S, the cyclic stress to the fatigue limit, the pressure to the rating).
+    pub util: f64,
+    pub pass: Option<bool>,
 }
 
 impl Thermowell {
@@ -645,6 +674,7 @@ pub fn check_with(w: &Thermowell, pressure: f64, rho_f: f64) -> ThermowellCheck 
         name: w.name.clone(), node: w.node, pressure, rho_f, reynolds, st, fs, fn_beam, hc, fn_, ratio, rule, upper, band, freq_pass,
         steady, steady_at, steady_root, steady_step, vm, vm_at, vm_allow, cyclic_lift, cyclic_drag, amp_lift, amp_drag, kt_root, kt_step, cyclic, cyclic_at, fatigue_allow,
         v_ir, cyclic_ir, hoop, p_shank, p_tip, p_rating, scruton, allow: w.allow, fatigue: w.fatigue, pass, missing, notes, scope: scope_notes, sweep,
+        case: 0, from: 0, to: 0, cases: vec![],
     }
 }
 
@@ -653,29 +683,89 @@ pub fn check(w: &Thermowell) -> ThermowellCheck {
     check_with(w, w.pressure, w.rho_f)
 }
 
-/// The model's thermowells, checked: a well linked to a node takes the pressure of the line there
-/// (operating case 1) and its fluid's density, and is warned of when it reaches past the pipe's bore.
+/// A check's ratios to its limits (those that are given): f_s/f_n to the rule's limit, the
+/// steady stress to 1.5 S, the pressure to the rating, the cyclic stress to the fatigue limit.
+fn ratios(r: &ThermowellCheck) -> Vec<f64> {
+    let mut u = vec![if r.upper > 0.0 { r.ratio / r.upper } else { 0.0 }];
+    if r.allow > 0.0 {
+        u.push(r.vm / r.vm_allow);
+        if r.p_rating > 0.0 {
+            u.push(r.pressure / r.p_rating);
+        }
+    }
+    if r.fatigue > 0.0 && r.fatigue_allow > 0.0 {
+        u.push(r.cyclic / r.fatigue_allow);
+    }
+    u
+}
+
+/// The model's thermowells, checked. A well linked to a node is checked for every element at the
+/// node and every operating case the model uses (0.8.2; it took the first element and case 1
+/// only): each with that element's line pressure in the case and its pipe's contents density.
+/// The well's velocity, modulus, allowable stress and fatigue limit are its own inputs, the same
+/// in every case. The governing check is the worst: a fail before a pass, then the largest ratio
+/// to a limit (the earlier case on a tie); its values are the result, and every check is listed
+/// in `cases`. It is not a pass unless every case passes; it is warned of when it reaches past
+/// the pipe's bore.
 pub fn check_all(m: &crate::model::Model) -> Vec<ThermowellCheck> {
+    let used = crate::cases::used(m);
     m.thermowells.iter().map(|w| {
-        let el = (w.node != 0).then(|| m.elements.iter().find(|e| e.from == w.node || e.to == w.node)).flatten();
-        let Some(e) = el else { return check(w) };
-        let p = m.cond(e.cond).map_or(w.pressure, |c| c.p[0]);
-        let pipe = m.pipes.iter().find(|x| x.id == e.pipe);
-        // 0.7.19: a line with no contents density given keeps the well's own (it checked at zero load).
-        let line_rho = pipe.map_or(0.0, |x| x.fluid_rho);
-        let rho = if line_rho > 0.0 { line_rho } else { w.rho_f };
-        let mut r = check_with(w, p, rho);
-        r.notes.insert(0, if line_rho > 0.0 {
-            format!("Pressure and fluid density from the line at node {} (case 1).", w.node)
+        let els: Vec<&crate::model::Element> = if w.node == 0 { vec![] } else { m.elements.iter().filter(|e| e.from == w.node || e.to == w.node).collect() };
+        if els.is_empty() {
+            return check(w);
+        }
+        // Every (element, case) check, the governing one and its check.
+        let mut all: Vec<(WellCase, ThermowellCheck, bool, f64)> = vec![];
+        for e in &els {
+            let cond = m.cond(e.cond);
+            let pipe = m.pipes.iter().find(|x| x.id == e.pipe);
+            // 0.7.19: a line with no contents density given keeps the well's own (it checked at zero load).
+            let line_rho = pipe.map_or(0.0, |x| x.fluid_rho);
+            let rho = if line_rho > 0.0 { line_rho } else { w.rho_f };
+            for (i, _) in used.iter().enumerate().filter(|x| *x.1) {
+                let p = cond.map_or(w.pressure, |c| c.p[i]);
+                let r = check_with(w, p, rho);
+                let u = ratios(&r);
+                let c = WellCase { case: i as u8 + 1, from: e.from, to: e.to, cond: cond.map_or(String::new(), |c| c.name.clone()), t: cond.map_or(0.0, |c| c.t[i]), pressure: p, rho_f: rho, ratio: r.ratio, vm: r.vm, p_rating: r.p_rating, util: u.iter().copied().fold(0.0, f64::max), pass: r.pass };
+                all.push((c, r, line_rho > 0.0, u.iter().sum::<f64>()));
+            }
+        }
+        // Worst first: a fail, then the largest ratio, then (on a tie, as when the frequency
+        // ratio, the same in every case, is the largest) the largest sum of the ratios.
+        let key = |x: &(WellCase, ThermowellCheck, bool, f64)| (x.0.pass == Some(false), x.0.util, x.3);
+        let mut gi = 0;
+        for k in 1..all.len() {
+            let (a, b) = (key(&all[k]), key(&all[gi]));
+            let more = |x: f64, y: f64| x > y * (1.0 + 1e-12) + 1e-300;
+            if (a.0 && !b.0) || (a.0 == b.0 && (more(a.1, b.1) || ((a.1 - b.1).abs() <= 1e-12 * b.1.abs() && more(a.2, b.2)))) {
+                gi = k;
+            }
+        }
+        let cases: Vec<WellCase> = all.iter().map(|x| x.0.clone()).collect();
+        let (gc, mut r, own_rho, _) = all.swap_remove(gi);
+        let several = cases.len() > 1;
+        r.pass = if cases.iter().any(|c| c.pass == Some(false)) { Some(false) } else if cases.iter().all(|c| c.pass == Some(true)) { Some(true) } else { None };
+        let which = format!("case {} on element {}–{}", gc.case, gc.from, gc.to);
+        r.notes.insert(0, if own_rho {
+            format!("Pressure and fluid density from the line at node {} ({which}).", w.node)
         } else {
-            format!("Pressure from the line at node {} (case 1); its pipe has no contents density, so the well's own fluid density is used.", w.node)
+            format!("Pressure from the line at node {} ({which}); its pipe has no contents density, so the well's own fluid density is used.", w.node)
         });
-        if let Some(pp) = pipe {
+        if several {
+            let list: Vec<String> = cases.iter().map(|c| format!("{}–{} case {}", c.from, c.to, c.case)).collect();
+            r.notes.insert(1, format!("Checked in every operating case the model uses, for each element at node {} ({}): {which} governs. The well's velocity, modulus, allowable stress and fatigue limit are its own, the same in every case: give them for the hottest case.", w.node, list.join(", ")));
+        }
+        let ge = els.iter().find(|e| e.from == gc.from && e.to == gc.to).unwrap_or(&els[0]);
+        if let Some(pp) = m.pipes.iter().find(|x| x.id == ge.pipe) {
             let id = pp.od - 2.0 * pp.wall;
             if w.length - w.shield > id {
                 r.notes.push(format!("The wetted length {:.0} mm is more than the pipe's bore {:.0} mm.", (w.length - w.shield) * 1e3, id * 1e3));
             }
         }
+        r.case = gc.case;
+        r.from = gc.from;
+        r.to = gc.to;
+        r.cases = cases;
         r
     }).collect()
 }
@@ -727,6 +817,63 @@ mod tests {
         assert!(m.thermowells[0].rho_f > 0.0 && linked.rho_f == m.thermowells[0].rho_f, "{}", linked.rho_f);
         assert!(linked.steady > 0.0 && (linked.steady - alone.steady).abs() / alone.steady < 0.5, "{} {}", linked.steady, alone.steady);
         assert!(linked.notes[0].contains("no contents density"));
+    }
+
+    #[test]
+    fn a_linked_well_is_checked_in_every_operating_case_and_for_each_element() {
+        // 0.8.2: a linked well took the first element at its node and case 1 only. The steam line
+        // at 20 bar in case 1 and 60 bar in case 2 (both used): case 2's pressure gives the larger
+        // steady stress and pressure ratio, so case 2 governs, with that pressure.
+        let mut m = crate::examples::get("steam").expect("steam");
+        let w = m.thermowells[0].clone();
+        assert!(w.node != 0 && w.allow > 0.0);
+        let at: Vec<u32> = m.elements.iter().filter(|e| e.from == w.node || e.to == w.node).map(|e| e.cond).collect();
+        for c in &mut m.conds {
+            c.p[0] = 20e5;
+            c.p[1] = 60e5;
+            c.t[1] = c.t[0] + 20.0;
+        }
+        let r = &check_all(&m)[0];
+        let used = crate::cases::used(&m).iter().filter(|u| **u).count();
+        assert_eq!(r.cases.len(), used * at.len(), "{:?}", r.cases);
+        assert_eq!(r.case, 2, "{:?}", r.cases);
+        assert_eq!(r.pressure, 60e5);
+        // By hand: the same well at 60 bar on its own gives the same stress.
+        let alone = check_with(&w, 60e5, r.rho_f);
+        assert!((r.vm - alone.vm).abs() <= 1e-9 * alone.vm && r.vm > r.cases[0].vm, "{} {}", r.vm, r.cases[0].vm);
+        assert!(r.notes.iter().any(|n| n.contains("case 2 on element") && n.contains("governs")), "{:?}", r.notes);
+        // A pressure over the rating in case 2 only: the well fails, in case 2, though case 1 passes.
+        for c in &mut m.conds {
+            c.p[1] = 2.0 * r.p_rating;
+        }
+        let r = &check_all(&m)[0];
+        assert_eq!(r.case, 2);
+        assert_eq!(r.pass, Some(false));
+        assert!(r.cases.iter().any(|c| c.case == 1 && c.pass != Some(false)));
+        // Two elements at the node with different line conditions: the one with the higher
+        // pressure governs, named by its ends.
+        let mut m = crate::examples::get("steam").expect("steam");
+        let node = m.thermowells[0].node;
+        let mut hot = m.conds[0].clone();
+        hot.id = m.next;
+        hot.name = "Hot".into();
+        hot.p = [0.0; crate::model::N_OPE];
+        hot.p[0] = 80e5;
+        m.next += 1;
+        m.conds.push(hot.clone());
+        for c in m.conds.iter_mut().filter(|c| c.id != hot.id) {
+            c.p = [0.0; crate::model::N_OPE];
+            c.p[0] = 10e5;
+        }
+        let e = m.elements.iter_mut().filter(|e| e.from == node || e.to == node).nth(1).expect("two elements at the well's node");
+        e.cond = hot.id;
+        let (from, to) = (e.from, e.to);
+        let r = &check_all(&m)[0];
+        assert_eq!((r.from, r.to, r.case, r.pressure), (from, to, 1, 80e5), "{:?}", r.cases);
+        assert!(r.cases.iter().any(|c| c.cond == "Hot") && r.cases.iter().any(|c| c.cond != "Hot"));
+        // On its own: one check, no cases.
+        let r = check(&m.thermowells[0]);
+        assert!(r.case == 0 && r.cases.is_empty());
     }
 
     #[test]

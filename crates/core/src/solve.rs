@@ -565,6 +565,26 @@ pub fn nozzle_restraints(z: &crate::model::Nozzle, a: V) -> Vec<(V, bool, f64)> 
     vec![(a, false, k[0]), (c, false, k[1]), (l, false, k[1]), (a, true, k[2]), (c, true, k[3]), (l, true, k[4])]
 }
 
+/// The supports at a nozzle that are the equipment connection, and those at the same point that
+/// are not (0.8.2). The nozzle's loads are the reactions of the connection only: the anchors at
+/// the nozzle's point (the equipment holding the pipe; at a flexible nozzle, the nozzle's wall).
+/// With no anchor there, the rigid restraints (rests, guides, line stops, one-direction
+/// restraints) stand for the equipment. Springs, hangers, constant-force supports and rotational
+/// springs carry the pipe, not the equipment: they are never counted. An empty connection means
+/// the nozzle's loads are not checked.
+fn nozzle_holders<'a>(m: &'a Model, g: &Geom, pt: usize) -> (Vec<&'a crate::model::Support>, Vec<&'a crate::model::Support>) {
+    let at: Vec<&'a crate::model::Support> = m.supports.iter().filter(|sp| g.node_point.get(&sp.node) == Some(&pt)).collect();
+    let rigid = |sp: &&crate::model::Support| matches!(sp.kind, SupKind::Rest | SupKind::Guide | SupKind::Linestop | SupKind::Restraint { .. });
+    let anchors = at.iter().any(|sp| sp.kind == SupKind::Anchor);
+    at.into_iter().partition(|sp| if anchors { sp.kind == SupKind::Anchor } else { rigid(sp) })
+}
+
+/// A support as it is named in messages: its tag, or its kind and id.
+fn support_label(sp: &crate::model::Support) -> String {
+    let kind = sp.kind.word();
+    if sp.tag.trim().is_empty() { format!("the {kind} (support {})", sp.id) } else { format!("the {kind} {}", sp.tag.trim()) }
+}
+
 /// Turn the solver's "[dof n]" mark in a mechanism message into the node and the direction nothing
 /// holds, so the person can go there.
 fn locate_free(e: String, g: &Geom) -> String {
@@ -2850,8 +2870,17 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         }
     }
     // 0.7.24: say what the checks above could not cover.
-    for z in m.nozzles.iter().filter(|z| z.allow.iter().any(|v| *v > 0.0) && !m.supports.iter().any(|sp| sp.node == z.node)) {
-        warnings.push(format!("Nozzle {} at node {} has allowable loads, but no anchor or support holds the pipe there: its loads are not checked. Put an anchor (the equipment) at node {}.", z.name, z.node, z.node));
+    for &(zid, pt, _) in &nozzle_axes {
+        let z = m.nozzles.iter().find(|z| z.id == zid).unwrap();
+        let (held, other) = nozzle_holders(m, &g, pt);
+        let names = |v: &[&crate::model::Support]| v.iter().map(|sp| support_label(sp)).collect::<Vec<_>>().join(", ");
+        if held.is_empty() && z.allow.iter().any(|v| *v > 0.0) {
+            let what = if other.is_empty() { "no anchor or support holds the pipe there".to_string() } else { format!("only {} {} there, which carry the pipe and are not the equipment", names(&other), if other.len() == 1 { "is" } else { "are" }) };
+            warnings.push(format!("Nozzle {} at node {} has allowable loads, but {what}: its loads are not checked. Put an anchor (the equipment) at node {}.", z.name, z.node, z.node));
+        } else if !held.is_empty() && !other.is_empty() {
+            let one = other.len() == 1;
+            warnings.push(format!("Nozzle {} at node {}: its loads are those of {} (the equipment connection). {} at the same node {} the pipe and {} not counted in the nozzle's loads.", z.name, z.node, names(&held), crate::model::cap(&names(&other)), if one { "carries" } else { "carry" }, if one { "is" } else { "are" }));
+        }
     }
     // The size of the model's loads, so a case with almost no reactions (a free thermal growth) is
     // judged against the loads of the model and not against its own rounding noise.
@@ -2862,7 +2891,10 @@ fn solve_model(m: &Model) -> Result<Results, String> {
         for &(zid, pt, a) in &nozzle_axes {
             let z = m.nozzles.iter().find(|z| z.id == zid).unwrap();
             let mut r = [0.0; 6];
-            for x in res.reactions.iter().filter(|x| g.node_point.get(&x.node) == Some(&pt)) {
+            // 0.8.2: only the supports that are the equipment connection (see nozzle_holders), not
+            // every support at the point (a spring or guide there carries the pipe, not the nozzle).
+            let (held, _) = nozzle_holders(m, &g, pt);
+            for x in res.reactions.iter().filter(|x| held.iter().any(|sp| sp.id == x.support)) {
                 for d in 0..6 {
                     r[d] -= x.f[d];
                 }
@@ -2879,7 +2911,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             // A harmonic case's loads are amplitudes: reported, not judged against the static allowables.
             // 0.7.24: with nothing holding the pipe at the nozzle its loads are 0 by construction,
             // not a pass: it is not checked.
-            let held_there = m.supports.iter().any(|sp| sp.node == z.node);
+            let held_there = !held.is_empty();
             let checked = z.allow.iter().any(|v| *v > 0.0) && !(res.spectrum && res.kind == CaseKind::Ope) && held_there;
             res.nozzles.push(NozzleLoad { nozzle: zid, node: z.node, local, shear, bending, ratios, pass: checked.then(|| ratios.iter().all(|r| *r <= 1.0)) });
         }

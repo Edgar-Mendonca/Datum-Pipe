@@ -518,6 +518,53 @@ mod honest {
     }
 
     #[test]
+    fn a_repaired_file_names_every_item_it_changed() {
+        // 0.8.2: a damaged file says, item by item, what was left out or changed, not only how many.
+        let m = crate::examples::get("pump").unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&model::to_json(&m)).unwrap();
+        let nz = m.nozzles[0].node;
+        // A support on a node not in the model, with a tag.
+        let mut sp = v["supports"][0].clone();
+        sp["id"] = serde_json::json!(7001);
+        sp["node"] = serde_json::json!(4040);
+        sp["tag"] = serde_json::json!("S-10");
+        v["supports"].as_array_mut().unwrap().push(sp);
+        // A second nozzle at the same node.
+        let mut z = v["nozzles"][0].clone();
+        z["id"] = serde_json::json!(7002);
+        z["name"] = serde_json::json!("N-2");
+        v["nozzles"].as_array_mut().unwrap().push(z);
+        // A load that cannot be read, and one on a missing node.
+        v["loads"].as_array_mut().unwrap().push(serde_json::json!({"id": 7003, "node": "ten"}));
+        v["loads"].as_array_mut().unwrap().push(serde_json::json!({"id": 7004, "node": 5050, "f": [1.0, 0.0, 0.0], "m": [0.0, 0.0, 0.0]}));
+        // A thermowell from before damping was saved.
+        let mut tw = serde_json::to_value(crate::thermowell::Thermowell { name: "TW-1".into(), ..Default::default() }).unwrap();
+        tw["damping"] = serde_json::json!(0.0);
+        v["thermowells"] = serde_json::json!([tw]);
+        // A pipe whose corrosion allowance leaves no wall.
+        v["pipes"][0]["corrosion"] = serde_json::json!(1.0);
+        let (back, warn) = model::from_json(&v.to_string()).unwrap();
+        back.check().unwrap();
+        let has = |t: &str| warn.iter().any(|w| w.contains(t));
+        assert!(has("The anchor S-10 at node 4040 was left out: node 4040 is not in the model."), "{warn:?}");
+        assert!(has(&format!("The nozzle \"N-2\" at node {nz} was left out: another nozzle is at node {nz}.")), "{warn:?}");
+        assert!(has("One of the loads (number 7003) could not be read and was left out."), "{warn:?}");
+        assert!(has("The load at node 5050 was left out: node 5050 is not in the model."), "{warn:?}");
+        assert!(has("The thermowell TW-1 had no damping ratio: 0.0005 is used."), "{warn:?}");
+        assert!(has("its corrosion allowance was damaged or left no wall, so it is 0."), "{warn:?}");
+        // One line for each, and nothing said only as a count.
+        assert_eq!(warn.len(), 6, "{warn:?}");
+        // A long list is said up to 20 lines, then counted.
+        let mut v2: serde_json::Value = serde_json::from_str(&model::to_json(&m)).unwrap();
+        for k in 0..25 {
+            v2["loads"].as_array_mut().unwrap().push(serde_json::json!({"id": 8000 + k, "node": 6000 + k, "f": [1.0, 0.0, 0.0], "m": [0.0, 0.0, 0.0]}));
+        }
+        let (_, warn) = model::from_json(&v2.to_string()).unwrap();
+        assert_eq!(warn.len(), 21, "{warn:?}");
+        assert!(warn[19].contains("node 6019") && warn[20] == "… and 5 more like the line above.", "{warn:?}");
+    }
+
+    #[test]
     fn a_wall_used_up_and_two_nozzles_at_a_node_are_refused() {
         // 0.7.26: a wall whose mill tolerance and corrosion leave nothing was accepted, and a file
         // could hold two nozzles at one node, each taking the node's whole load.

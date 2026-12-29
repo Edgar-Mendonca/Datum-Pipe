@@ -865,6 +865,9 @@ const shots = process.env.SHOTS;
       check("the steam line's TW-301 is at node 40, checked: f_s/f_n 0.3 by the rules, PASS", t.includes("TW-301") && t.includes("node 40") && fr?.[1] === "0.3" && /below 0\.4/.test(fr?.[2] ?? "") && t.includes("PASS"), JSON.stringify(fr)); }
     check("the well is drawn from the side, with the flow", !!(await p.$("svg.twdraw polygon")));
     check("linked, it takes the line's pressure and fluid density", t.includes("Pressure and fluid density from the line at node 40"));
+    // 0.8.2: a linked well is checked in every operating case, for each element at its node.
+    { const fc = fix.thermowells?.steam?.[0]?.cases ?? [], rows = await p.$$eval(".twcases tbody tr", trs => trs.map(t => t.textContent ?? ""));
+      check("a linked well lists its check in every operating case and element at its node, the governing one marked", fc.length >= 2 && rows.length === fc.length && rows.filter(r => r.includes("governs")).length === 1 && ((await p.textContent(".twgov")) ?? "").includes(`Case ${fix.thermowells.steam[0].case} on element`), JSON.stringify(rows)); }
     await open("pump"); await p.waitForTimeout(200);
     await p.click('.side button[title="Instruments"]'); await p.waitForTimeout(300);
     await p.click('.ipage .emptypage button:has-text("Add a thermowell")'); await p.waitForTimeout(300);
@@ -1360,6 +1363,17 @@ const shots = process.env.SHOTS;
     await p.click('.side button[title="Report"]'); await p.waitForTimeout(400);
     { const hs = await heads(); check("a model's report choices from its file show on open", hs[0] === "1. Your notes" && hs[1] === "2. What was checked, and what was not" && hs[2] === "3. Input" && hs[3] === "4. Load cases" && ((await p.textContent(".rsheet .rbnote")) ?? "") === "From the file.", JSON.stringify(hs)); }
     await p.click('.side button[title="Route"]'); await p.waitForTimeout(150); }
+  // 0.8.2: a repaired file lists every change in Messages, one line each, not one long toast.
+  { const said = ["The anchor S-10 at node 4040 was left out: node 4040 is not in the model.", "The thermowell TW-1 had no damping ratio: 0.0005 is used.", "Element 30–40 was left out: it has no length.", "Save it under a new name: the original file is kept as it was."];
+    await p.click('.ptabs button:has-text("Elements")'); await p.waitForTimeout(100);
+    await p.evaluate(([m, w]) => { window.__openModel = { ...m, dirty: true, path: null, warnings: w }; }, [fix.models.lbend, said]);
+    await p.keyboard.press("Control+o"); await p.waitForTimeout(400);
+    if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(300); }
+    const toast = (await p.textContent("#toast").catch(() => "")) ?? "";
+    check("a repaired file's toast says how many changes and where they are", toast.includes("Opened with 3 repairs") && toast.includes("Messages") && !toast.includes("S-10"), toast);
+    const lines = await p.$$eval(".msgs .msg span", els => els.map(e => e.textContent ?? ""));
+    const msgs = (await p.textContent(".msgs").catch(() => "")) ?? "";
+    check("Messages opens and lists every change of a repaired file, one line each", said.every(w => lines.some(l => l === w)) && msgs.includes("3 things differ"), JSON.stringify(lines.slice(-6))); }
   // N14: work recovered after a crash opens as a model does (selection, results and solve).
   { await p.evaluate(() => sessionStorage.setItem("__rec", "1"));
     await p.reload(); await p.waitForTimeout(900);
@@ -1369,6 +1383,16 @@ const shots = process.env.SHOTS;
     check("recovered work is solved and shown as a model opened is", calls.lastIndexOf("analyze") > calls.lastIndexOf("recover") && !!(await p.$(".legend3d")), calls.slice(-5).join(" ")); }
 
 
+  // 0.8.2: a nozzle with a spring at its node too: the engine says which support it took as the
+  // equipment connection, and the window keeps that line in Messages, by the node it names.
+  { const said = "Nozzle P-101 discharge at node 10: its loads are those of the anchor (support 3) (the equipment connection). The spring (support 9) at the same node carries the pipe and is not counted in the nozzle's loads.";
+    await p.evaluate(w => { window.__patchResults = r => { r.warnings = [...r.warnings, w]; return r; }; }, said);
+    await open("pump"); await p.keyboard.press("F5"); await p.waitForTimeout(600);
+    await p.click('.ptabs button:has-text("Messages")'); await p.waitForTimeout(150);
+    const lines = await p.$$eval(".msgs .msg span", els => els.map(e => e.textContent ?? ""));
+    check("which support a nozzle's loads are taken from is said in Messages, as a line of its own", lines.includes(said) && !lines.some(l => l !== said && l.includes("is not counted in the nozzle")), JSON.stringify(lines.slice(-4)));
+    await p.click('.ptabs button:has-text("Elements")'); await p.waitForTimeout(100);
+    await p.evaluate(() => { window.__patchResults = null; }); }
   // 0.7.24, an honest pass: a check that could not be made shows NOT CHECKED, a case whose solve did
   // not settle NOT VALID, never PASS. The engine's answer is changed in the page for this: the pump's
   // SUS does not settle, two points of EXP1 are not checked (an element past its allowables' table),
@@ -1454,6 +1478,17 @@ const shots = process.env.SHOTS;
     await p.keyboard.press("Escape"); await p.waitForTimeout(150);
     check("… and Escape still closes the dialog", !(await p.$(".dlg .outgrid")));
     await p.evaluate(() => { window.__analyzeDelay = 0; }); await p.waitForTimeout(4200);
+    // 0.8.2: case 2 governs (a higher pressure): it is marked in the cases, named, and in the report.
+    await p.evaluate(() => { window.__patchTw = l => { if (l[0]) { const c = (k, pr, u, pass) => ({ case: k, from: 30, to: 40, cond: "Steam", t: 573.15 + 20 * k, pressure: pr, rho_f: 10, ratio: 0.3, vm: 1e7 * k, p_rating: 1.5e7, util: u, pass }); l[0].case = 2; l[0].from = 30; l[0].to = 40; l[0].pass = false; l[0].cases = [c(1, 2e6, 0.6, true), c(2, 2e7, 1.33, false)]; } return l; }; });
+    await open("steam"); await p.waitForTimeout(300);
+    await p.click('.side button[title="Instruments"]'); await p.waitForTimeout(400);
+    { const rows = await p.$$eval(".twcases tbody tr", trs => trs.map(t => [t.className, ...[...t.children].map(c => c.textContent ?? "")]));
+      const g = rows.find(r => r[0].includes("gov"));
+      check("… the governing case 2 is marked, with its pressure and a FAIL, and case 1 passes", rows.length === 2 && g?.[1] === "2 · governs" && g?.[2] === "30–40" && (g?.[5] ?? "").includes("20") && (g?.[9] ?? "").includes("FAIL") && (rows[0][9] ?? "").includes("PASS") && ((await p.textContent(".twgov")) ?? "").includes("Case 2 on element 30–40 governs"), JSON.stringify(rows)); }
+    await p.click('.side button[title="Report"]'); await p.waitForTimeout(400);
+    { const dlg = await p.$('.dlg header'); if (dlg) { await p.keyboard.press("Escape"); await p.waitForTimeout(150); } }
+    check("… and the report's thermowell table names the governing case", ((await p.textContent(".rsheet .twrep").catch(() => "")) ?? "").includes("node 40, case 2 governs"));
+    await p.evaluate(() => { window.__patchTw = null; });
     // A thermowell whose check could not be made in full (no fatigue limit): NOT CHECKED, with why.
     await p.evaluate(() => { window.__patchTw = l => { if (l[0]) { l[0].pass = null; l[0].missing = ["No fatigue limit: the cyclic stress is not checked."]; } return l; }; });
     await open("thermowells"); await p.waitForTimeout(300);

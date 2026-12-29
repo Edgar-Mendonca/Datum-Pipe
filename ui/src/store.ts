@@ -13,7 +13,18 @@ export const setOut = (o: Out | null | undefined) => {
     const s = sel();
     if (s && ((s.kind === "node" && !nodes.has(s.id)) || (s.kind !== "node" && !ids.has(s.id)))) setSel(null);
   });
-  if (o.warnings?.length) toast(o.warnings[0].startsWith("Imported") ? o.warnings.join(" ") : `Opened with repairs: ${o.warnings.join(" ")}`);
+  if (o.warnings?.length) {
+    if (o.warnings[0].startsWith("Imported")) toast(o.warnings.join(" "));
+    else {
+      // 0.8.2: a repaired file lists every change, one line each, in Messages (which keeps them);
+      // the toast only says how many and where to read them.
+      const n = o.warnings.filter(w => !w.startsWith("Save it under a new name")).length;
+      note(`Opened with repairs: the file was damaged or older, and ${n} ${n === 1 ? "thing differs" : "things differ"} from it, listed below.`, "warn");
+      for (const w of o.warnings) note(w, "warn");
+      setPtab("messages");
+      toast(`Opened with ${n} ${n === 1 ? "repair" : "repairs"}: Messages lists every change. Save it under a new name.`, false, false);
+    }
+  }
 };
 
 /** auto, light or dark; auto follows Windows. */

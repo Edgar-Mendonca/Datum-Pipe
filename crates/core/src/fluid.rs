@@ -519,6 +519,6 @@ mod tests {
         bad.fluids[1].k = 0.5;
         assert!(bad.check().is_err());
         let (back, warn) = crate::model::from_json(&crate::model::to_json(&bad)).unwrap();
-        assert!(back.fluids.len() == 2 && warn.iter().any(|w| w.contains("Fluids")), "{warn:?}");
+        assert!(back.fluids.len() == 2 && warn.iter().any(|w| w.starts_with("The fluid \"Natural gas\" was left out: a gas needs")), "{warn:?}");
     }
 }

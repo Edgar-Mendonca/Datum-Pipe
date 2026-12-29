@@ -700,6 +700,20 @@ pub fn run() -> Vec<Check> {
         out.push(row(22, name, "Extra tip deflection", "disp", p * l * l / kt + p / ks, disp(&rr, "OPE1", 20)[1] - disp(&rf, "OPE1", 20)[1], TOL, src));
         out.push(row(22, name, "Nozzle rotation", "rot", p * l / kt, -disp(&rf, "OPE1", 10)[5], TOL, src));
         out.push(row(22, name, "Anchor moment", "moment", p * l, reaction(&rf, "OPE1", 10)[5], TOL, src));
+        // 0.8.2: a spring (1e6 N/m along Y) at the nozzle's node too. The nozzle's load is the
+        // wall's (the anchor's) share only: by statics its shear is P less the spring's load.
+        let mut d = table("Nozzle", &[(10, 20, l, 0.0, 0.0)]);
+        let mut s = d.m.settings.clone();
+        s.g = 0.0;
+        d.apply(Op::SetSettings { s, units: "SI".into() }).unwrap();
+        anchor(&mut d, 10);
+        add(&mut d, Item::Support(Support { node: 10, kind: SupKind::Spring { dir: [0.0, 1.0, 0.0], k: 1e6 }, ..Default::default() }));
+        add(&mut d, Item::Nozzle(crate::model::Nozzle { node: 10, name: "N1".into(), axis: [1.0, 0.0, 0.0], stiff: [0.0, ks, 0.0, kt, 0.0], ..Default::default() }));
+        add(&mut d, Item::Load(Load { node: 20, f: [0.0, -p, 0.0], m: [0.0; 3], ..Default::default() }));
+        let rs = analyze(&d.m).unwrap();
+        let spring = -1e6 * disp(&rs, "OPE1", 10)[1];
+        let shear = case(&rs, "OPE1").nozzles.first().map_or(f64::NAN, |z| z.shear);
+        out.push(row(22, name, "Nozzle shear with a spring at its node (P less the spring's load)", "force", p - spring, shear, TOL, "Statics: the spring carries the pipe, not the nozzle"));
     }
     // 23. An expansion joint 0.3 m long with the maker's rates ka 200 N/mm, k_lat 1000 N/mm,
     //     kθ 30 kN·m/rad. (a) Between two anchors, the far one moved 5 mm sideways: F = k_lat δ.

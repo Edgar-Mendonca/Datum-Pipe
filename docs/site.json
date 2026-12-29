@@ -727,11 +727,19 @@
       ]
     },
     {
-      "v": "0.8.3–0.8.9",
+      "v": "0.8.3",
+      "title": "Load patterns and contents per case",
+      "when": "Done",
+      "items": [
+        "Point loads in patterns of your own, F1 to F9, acting only in the cases that tick them",
+        "Each case's weight with the contents, empty or full of water"
+      ]
+    },
+    {
+      "v": "0.8.4–0.8.9",
       "title": "What the audit left open",
       "when": "Next",
       "items": [
-        "Load patterns and contents per case",
         "Dynamics in the operating state; slip joints that stick or slide",
         "A status strip, a pre-flight check, reports marked draft when stale; support schedule, equipment report, .xlsx",
         "A .pcf import preview; comparing two models; external pressure, the pressure test and thick-wall pipe; reviewed"

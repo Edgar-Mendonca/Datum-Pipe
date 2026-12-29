@@ -1695,7 +1695,7 @@ pub fn run() -> Vec<Check> {
         out.push(row(51, name, "Water: steady stress at the root over Cd q (G)", "ratio", 286.4, c.steady_root / (1.4 * q), 1e-3, src));
         out.push(row(51, name, "Water: steady stress at the step over Cd q (G)", "ratio", 137.3, c.steady_step / (1.4 * q), 1e-3, src));
     }
-    // 52. Load patterns and contents per case (0.8.3): 6 m of 6" Sch 40 between anchors with oil
+    // 54. Load patterns and contents per case (0.8.3): 6 m of 6" Sch 40 between anchors with oil
     // (800 kg/m³) inside and 5 kN down at mid-span in load pattern 1.
     {
         let mut d = table("Patterns", &[(10, 20, 3.0, 0.0, 0.0), (20, 30, 3.0, 0.0, 0.0)]);
@@ -1717,11 +1717,11 @@ pub fn run() -> Vec<Check> {
         let fy = |c: &str| reaction(&r, c, 10)[1] + reaction(&r, c, 30)[1];
         let bore = std::f64::consts::PI / 4.0 * (p.od - 2.0 * p.wall).powi(2) * 6.0 * 9.806_65;
         let name = "Load patterns and contents per case";
-        out.push(row(52, name, "W + F1 minus SUS, both anchors", "force", 5000.0, fy("W+F1") - fy("SUS"), TOL, "Statics: the pattern's load P"));
-        out.push(row(52, name, "F1 alone: each anchor", "force", 2500.0, reaction(&r, "F1", 10)[1], TOL, "Statics: P/2 by symmetry"));
-        out.push(row(52, name, "F1 alone: end moment", "moment", 5000.0 * 6.0 / 8.0, reaction(&r, "F1", 10)[5].abs(), TOL, "Beam theory: P L/8"));
-        out.push(row(52, name, "SUS minus SUS empty, both anchors", "force", 800.0 * bore, fy("SUS") - fy("SUS EMPTY"), TOL, "The contents' weight ρ (π/4) dᵢ² L g"));
-        out.push(row(52, name, "Flooded minus SUS, both anchors", "force", 200.0 * bore, fy("SUS FLOODED") - fy("SUS"), TOL, "Water less the contents: (1000 − ρ) (π/4) dᵢ² L g"));
+        out.push(row(54, name, "W + F1 minus SUS, both anchors", "force", 5000.0, fy("W+F1") - fy("SUS"), TOL, "Statics: the pattern's load P"));
+        out.push(row(54, name, "F1 alone: each anchor", "force", 2500.0, reaction(&r, "F1", 10)[1], TOL, "Statics: P/2 by symmetry"));
+        out.push(row(54, name, "F1 alone: end moment", "moment", 5000.0 * 6.0 / 8.0, reaction(&r, "F1", 10)[5].abs(), TOL, "Beam theory: P L/8"));
+        out.push(row(54, name, "SUS minus SUS empty, both anchors", "force", 800.0 * bore, fy("SUS") - fy("SUS EMPTY"), TOL, "The contents' weight ρ (π/4) dᵢ² L g"));
+        out.push(row(54, name, "Flooded minus SUS, both anchors", "force", 200.0 * bore, fy("SUS FLOODED") - fy("SUS"), TOL, "Water less the contents: (1000 − ρ) (π/4) dᵢ² L g"));
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {
@@ -1749,7 +1749,7 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
         // Every benchmark is there (0.7.22: only 1–40 were checked, so a later one could go missing).
         let last = rows.iter().map(|r| r.bench).max().unwrap_or(0);
-        assert!(last >= 52, "the last benchmark is {last}");
+        assert!(last >= 54, "the last benchmark is {last}");
         for b in 1..=last {
             assert!(rows.iter().any(|r| r.bench == b), "benchmark {b} is missing");
         }

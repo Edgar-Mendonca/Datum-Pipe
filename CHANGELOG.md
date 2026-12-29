@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.3 — 2026-12-29
+
+Load patterns of your own, and contents per load case.
+
+**Load patterns.** A point force or moment can now belong to a pattern of your own, F1 to F9, with a name (for example "F1 Anchor load"). Before, every point load acted with the weight. A pattern acts only in the load cases that tick it: OPE1 + F1, or F2 on its own with no weight. Loads in the usual pattern, W, still act with the weight in every case, so older files are unchanged. A warning says when a pattern's loads are in no load case. The Loads table and the Inspector set each load's pattern; Load Cases names the patterns and ticks them per case. The report lists each load's pattern.
+
+**Contents per case.** Each load case's weight can be with the contents (as before), empty, or full of water. Before, every case had the one contents density, and only the hydrotest was full of water. So you can now add an empty sustained case, or a flooded one. The automatic cases are unchanged.
+
+**Verification.** A new benchmark (54), checked by statics and beam theory: a pattern load acting only where ticked, alone with P/2 at each anchor and PL/8 at the ends, and the difference between operating, empty and flooded weight. Older files open with identical results; a test checks this.
+
 ## 0.8.2 — 2026-12-29
 
 The first of the releases that finish what the audit left open.

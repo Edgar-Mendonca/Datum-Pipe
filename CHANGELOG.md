@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.6 — 2026-12-29
+
+Deliverables for the civil team and the machinery vendor, and an Excel workbook.
+
+**Support schedule.** A new Results tab and report section give the loads on the steel: each support's load on the pipe with the sign reversed, in global axes with Y up, so a load down on the steel is a negative FY. For each support, the cases with:
+- the largest load down;
+- the largest uplift;
+- the largest horizontal load;
+- the largest load along the pipe;
+- the largest moment.
+
+Each row gives all six components of that one case, so a row is one load that acts at once. Design Loads gives each component's own extreme, which must not be read as one load. Each row also gives the support's contact state (touching, open, lifted off) and friction (sticking or sliding, with its force). "Every case" lists them all.
+
+**Equipment report.** A new Results tab and report section give each machine's nozzle loads case by case, signed in the machine's axes, with the governing case marked. For turbines and compressors they include the loads of all nozzles resolved at the reference nozzle. Each check in the governing case is listed with its allowable, its ratio and where the allowables came from (your inputs). Pass, fail or not checked comes with its reason.
+
+**Excel workbook.** Output can save the results as an .xlsx workbook, written by the engine:
+- **An Analysis sheet:** the model, its hash and the results' hash (match or not), the version, the date, the analysis status as the status strip shows it, and the draft reasons.
+- **One sheet per table:** code stresses, displacements, support loads, the support schedule, design loads, nozzle loads and equipment checks.
+
+Numbers are at full precision with units in the header. Text is always text, never a formula. The workbook is only written when the results match the open model. It is written with rust_xlsxwriter (MIT or Apache-2.0), recorded in NOTICE.
+
 ## 0.8.5 — 2026-12-29
 
 Where the analysis stands, what to fix before it, and reports that say when they are not final.

@@ -98,6 +98,7 @@ Units: the engine and the file use SI base units (m, kg, N, Pa, K). The engine's
 
 | Version | Decision | Why |
 | --- | --- | --- |
+| 0.8.6 | `schedule.rs`: loads on the steel = −(load on the pipe), global, Y up; governing cases per support (down −FY, uplift +FY, horizontal √(FX²+FZ²), along the pipe, moment), each a whole case with contact and friction; design cases less sign-dropping combinations; no axial entry where pipes meet at an angle. `Results.machines` (equipment report, governing case, verdict: FAIL if any valid case fails, PASS only if all checked and pass). `xlsx.rs` with rust_xlsxwriter (default features off; zip, zopfli, typed-path, constant_time_eq in NOTICE): Analysis sheet + one per table, text never a formula; the shell keeps the last results and refuses a mismatched hash | The audit's civil and machinery deliverables; .xlsx |
 | 0.8.5 | `preflight.rs` (`Issue { group, severity, text, node, element }`, six groups) sent with every model state (`Out.preflight`, geometry built once); `model_hash` = FNV-1a 64 of the model's JSON without format, name, notes, units, project, report, next, settings.step, settings.n_ope (none read by the solver; no unordered maps in the model), 12 hex digits; `Results.model_hash`; stale = hashes differ; the status strip (`status.tsx`) uses `rstate.ts` `tally`; draft reasons: no/stale/other-model results, not valid, not checked (failures alone are not draft) | The audit's window list: status, pre-flight, report integrity |
 | 0.8.4 | `Settings.modal_state` (0 installed, default; n = as OPEn left the supports: open ones add nothing, soils on their pressed side with elastic stiffness, friction out; K_OPEN if open ones leave a mechanism). Slip joints inside `solve_conditional` (`Slip`, `SlipState`): start sticking (a link k = E A RIGID_FACTOR / L along the axis, the body still growing), slide when the held force exceeds the friction, back to stick when it would reverse; every sum case from the installed state; SUS-OPE cases free. Mechanism probe on D^-½ K D^-½ (`PROBE_LIMIT` 1e15); equilibrium moments about the middle of the model's extent (`Results.moment_centre`) | The audit's dynamics, slip-joint and scale findings |
 | 0.8.3 | `Load.pattern` (0 = with the weight, 1–9 = Fk, `N_PAT`), `Model.patterns` names, `Recipe::Sum { fill: Contents (operating/empty/water), pats }`; `fill` reads the old `water` boolean (alias and custom Deserialize), so old files need no migration; `Part.w_fill[3]`, point loads per pattern; no automatic empty case; imposed movements stay per operating case | The audit's load-pattern finding, with old files unchanged |
@@ -361,8 +362,8 @@ Each stage is reached through small 0.x.y steps; the next minor version (0.2.0, 
 | 0.8.3 | Audit leftovers: load patterns of your own (forces, movements, weights by case) and contents per case (empty, operating, flooded, test) | ✅ |
 | 0.8.4 | Audit leftovers: dynamics in the operating state (gaps as the case found them); slip joints that stick or slide in the contact solver; a mechanism and residual check that does not depend on scale | ✅ |
 | 0.8.5 | Audit leftovers: an analysis status strip; a pre-flight check that highlights each problem; reports marked draft when stale or incomplete, with the model's hash | ✅ |
-| 0.8.6 → | Audit leftovers: a support schedule for the civil team (loads on the steel, simultaneous vectors); a rotating equipment report; .xlsx export | ⬜ |
-| 0.8.7 | Audit leftovers: a .pcf import preview with every change reconciled; comparing two models | ⬜ |
+| 0.8.6 | Audit leftovers: a support schedule for the civil team (loads on the steel, simultaneous vectors); a rotating equipment report; .xlsx export | ✅ |
+| 0.8.7 → | Audit leftovers: a .pcf import preview with every change reconciled; comparing two models | ⬜ |
 | 0.8.8 | Audit leftovers: piping under external pressure (vacuum, a jacket's core), the pressure test check, thick-wall pipe (needs the owner's research files 11 and 12) | ⬜ |
 | 0.8.9 | Review: the audit leftovers reviewed independently; the largest source files split; a check through the real app's bridge | ⬜ |
 | 0.8.10 | Instruments: orifice plates (ISO 5167-2 equations: Reader-Harris/Gallagher C, expansibility ε; flow, Δp or bore; permanent loss; the standard's limits checked) | ⬜ |
@@ -749,6 +750,8 @@ Order when it starts: 1, 2, 3, 7 first (useful with outside layout tools too); 4
 - **0.8.4 built (2026-12-29).** A helper built it in a worktree from research file 15 (re-derived; the lead re-derived bench 58's root 1.6020626 independently). Benchmarks 55–59; worked, hardening, sparse and solve tests; 13 window checks. Lead reran: 162 + 2 tests, 453 window checks, clippy, deny, perf (7); real app (steam: Modes' support state line, Equilibrium about the middle).
 
 - **0.8.5 built (2026-12-29).** A helper built it in a worktree. The lead checked the hash's left-out fields against the solver and the model's types, reran 172 + 2 tests, 478 window checks, clippy, deny, perf (7), and the real app (L-bend: the strip, an edit re-analysed, the strip opening the results). The owner asked for 0.8.6 and 0.8.7 to follow in turn.
+
+- **0.8.6 built (2026-12-29).** A helper built it in a worktree (two commits cherry-picked). The lead added the new library's own crates to NOTICE, reran 179 + 2 tests, 490 window checks, clippy, deny, perf (7), and the real app (steam: Support schedule and Equipment report tabs). Next: 0.8.7 (the owner asked for it after 0.8.6).
 
 ## 5. Known limits (0.8.0)
 

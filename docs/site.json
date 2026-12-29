@@ -754,11 +754,19 @@
       ]
     },
     {
-      "v": "0.8.6–0.8.9",
+      "v": "0.8.6",
+      "title": "Support schedule, equipment report, Excel",
+      "when": "Done",
+      "items": [
+        "Loads on the steel, each row one case's load acting at once",
+        "Each machine's nozzle loads in its own axes; the results as an .xlsx workbook"
+      ]
+    },
+    {
+      "v": "0.8.7–0.8.9",
       "title": "What the audit left open",
       "when": "Next",
       "items": [
-        "A support schedule for the civil team, a rotating equipment report, .xlsx export",
         "A .pcf import preview; comparing two models; external pressure, the pressure test and thick-wall pipe; reviewed"
       ]
     },

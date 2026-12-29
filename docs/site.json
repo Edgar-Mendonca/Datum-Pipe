@@ -745,11 +745,20 @@
       ]
     },
     {
-      "v": "0.8.5–0.8.9",
+      "v": "0.8.5",
+      "title": "Status strip, pre-flight check, draft reports",
+      "when": "Done",
+      "items": [
+        "The analysis state at a glance; a grouped pre-flight check that selects each problem",
+        "Reports marked draft when stale or incomplete, with the model's hash"
+      ]
+    },
+    {
+      "v": "0.8.6–0.8.9",
       "title": "What the audit left open",
       "when": "Next",
       "items": [
-        "A status strip, a pre-flight check, reports marked draft when stale; support schedule, equipment report, .xlsx",
+        "A support schedule for the civil team, a rotating equipment report, .xlsx export",
         "A .pcf import preview; comparing two models; external pressure, the pressure test and thick-wall pipe; reviewed"
       ]
     },

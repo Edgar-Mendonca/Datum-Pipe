@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.5 — 2026-12-29
+
+Where the analysis stands, what to fix before it, and reports that say when they are not final.
+
+**Status strip.** The status bar now shows the analysis at a glance: Draft (with how many problems to fix), Analyzing, Not solved, Stale, Completed (every check passes, or how many fail), Completed with exclusions (how many were not checked), or Not valid (a case that did not settle). Green, red and amber are used only for real check results, and "not checked" is grey, never green. Clicking it opens the results, or the pre-flight check when something is wrong.
+
+**Pre-flight check.** The model checker is now a pre-flight check worked out by the engine, grouped into geometry, supports, materials and allowables, load cases, nozzles and equipment, and other. Problems that stop an analysis come first, in their own box. Each item about a node or element has a button that selects it in the 3D view and the table. New checks include:
+- allowable, modulus or expansion tables ending below a line's temperature;
+- a load case using a pattern with no loads;
+- a pattern in no case;
+- a nozzle with allowables and nothing holding it;
+- equipment with none of its nozzles in the model.
+
+**Reports marked draft, with the model's hash.** The printed report carries a DRAFT banner on its cover and a watermark on every page, with the reason, when:
+- there are no results, or they are stale;
+- they come from another version of the model;
+- a case is not valid;
+- checks were not made.
+
+Failing checks alone do not make a draft: a final report can record a failure. The cover and the last line give the model's hash and the hash of the model the results came from, and say whether they match.
+
+**Stale results.** Results now go stale only when an engineering input changes, not after renaming the model, editing its notes, title block, units or report. Undoing back to the analysed model makes them current again.
+
 ## 0.8.4 — 2026-12-29
 
 Dynamics in the operating state, slip joints that stick or slide, and checks that do not depend on where the model is.

@@ -14,7 +14,8 @@ export const setOut = (o: Out | null | undefined) => {
     if (s && ((s.kind === "node" && !nodes.has(s.id)) || (s.kind !== "node" && !ids.has(s.id)))) setSel(null);
   });
   if (o.warnings?.length) {
-    if (o.warnings[0].startsWith("Imported")) toast(o.warnings.join(" "));
+    // 0.8.7: an import's changes were in its preview; Messages keeps them, one line each.
+    if (o.warnings[0].startsWith("Imported")) { toast(o.warnings[0]); for (const w of o.warnings.slice(1)) note(w, "warn"); }
     else {
       // 0.8.2: a repaired file lists every change, one line each, in Messages (which keeps them);
       // the toast only says how many and where to read them.

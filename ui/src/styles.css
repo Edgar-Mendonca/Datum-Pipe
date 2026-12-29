@@ -1114,3 +1114,15 @@ textarea.paste { width: 100%; box-sizing: border-box; min-height: 160px; font: 1
 .dlg .patterns { margin-top: 10px; }
 .dlg .patterns input.patname { width: 240px; }
 .ptable select.pat { max-width: 150px; }
+/* 0.8.7: the .pcf import preview and the comparison of two models. */
+.ipreview .icounts { width: auto; min-width: 420px; }
+.ipreview .icounts td:not(:first-child), .ipreview .icounts th:not(:first-child) { text-align: right; }
+.tbl tr.differs td { background: var(--warn-bg, #FFF4D6); color: var(--warn-fg, #8A5A00); font-weight: 600; }
+.ipreview .findings, .cmp .findings { max-height: 32vh; }
+.cmp .dtabs { margin: 8px 0; }
+.cmpsearch { width: 100%; margin: 6px 0; }
+.cmp .tbl { font-size: 12px; width: 100%; }
+.cmp .tbl td.num { text-align: right; white-space: nowrap; }
+.cmp tr.added td:nth-child(3) { color: var(--blue); }
+.cmp tr.removed td:nth-child(3) { color: var(--err-fg); }
+.cmp h4 .chk.inl { font-weight: 400; margin-left: 12px; }

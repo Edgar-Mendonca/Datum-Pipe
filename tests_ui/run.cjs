@@ -80,6 +80,11 @@ const shots = process.env.SHOTS;
           // well's frequency ratio as the engine would (the mock has no engine) for ones added here.
           // 0.7.17: answered a little later, as over the real bridge (a badge drawn before the answer must follow it).
           if (c === "thermowell_check") { const r = (window.__cur.m.thermowells ?? []).map((w, i) => f.thermowells?.[curKey()]?.[i] ?? { name: w.name, node: w.node, pressure: w.pressure, rho_f: w.rho_f, reynolds: 0, st: w.st, fs: w.st * w.velocity / w.tip, fn_beam: 1000, hc: 1, fn_: 1000, ratio: w.st * w.velocity / w.tip / 1000, rule: "your limit", upper: w.limit, band: false, freq_pass: w.st * w.velocity / w.tip / 1000 <= w.limit, steady: 1e6, steady_at: 0, steady_root: 1e6, steady_step: 0, vm: 1e6, vm_at: 0, vm_allow: 1.5 * w.allow, cyclic_lift: 1e5, cyclic_drag: 1e4, amp_lift: 1, amp_drag: 1, kt_root: 2.2, kt_step: 0, cyclic: 2e5, cyclic_at: 0, fatigue_allow: w.fatigue, v_ir: 10, cyclic_ir: 1e6, hoop: 1e6, p_shank: 5e7, p_tip: 0, p_rating: 5e7, scruton: 1, allow: w.allow, fatigue: w.fatigue, pass: true, notes: [], scope: [], sweep: [[0, 0], [w.velocity * 1.5, w.st * w.velocity * 1.5 / w.tip]] }); const out = window.__patchTw ? window.__patchTw(JSON.parse(JSON.stringify(r))) : r; return new Promise(ok => setTimeout(() => ok(out), 40)); }
+          // 0.8.7: the .pcf import's preview (`__pcfNext`: "odd" by default, "clean", or null for a
+          // cancelled file dialog), the model it makes on Import, and the comparison with another file.
+          if (c === "preview_pcf") { const k = window.__pcfNext === undefined ? "odd" : window.__pcfNext; return k ? JSON.parse(JSON.stringify(f.pcf_preview[k])) : null; }
+          if (c === "import_pcf") { window.__cur = JSON.parse(JSON.stringify(f.pcf_import)); return window.__cur; }
+          if (c === "compare_with") { if (window.__cmpNext === null) return null; const r = JSON.parse(JSON.stringify(f.comparison)); return window.__patchCompare ? window.__patchCompare(r) : r; }
           if (c in m) return m[c];
           return null;
         },
@@ -122,7 +127,11 @@ const shots = process.env.SHOTS;
   await p.waitForTimeout(150);
   await p.click('.tile:has(b:text-is("Import a piping component file"))'); await p.waitForTimeout(250);
   if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(250); }
-  check("File › Export › Import calls the shell's import", await p.evaluate(() => window.__calls.some(c => c[0] === "import_pcf")));
+  // 0.8.7: the import is previewed first, and Cancel makes nothing.
+  check("File › Export › Import asks the shell for a preview, not the model", await p.evaluate(() => window.__calls.some(c => c[0] === "preview_pcf") && !window.__calls.some(c => c[0] === "import_pcf")));
+  check("… and the preview opens", ((await p.textContent(".dlg header")) ?? "").includes("preview"));
+  await p.click('.dlg footer button:has-text("Cancel")'); await p.waitForTimeout(150);
+  check("Cancel on the preview makes nothing", !(await p.$(".dlg")) && await p.evaluate(() => !window.__calls.some(c => c[0] === "import_pcf") && window.__cur.m.name === "New piping model"));
   await p.keyboard.press("Escape"); await p.waitForTimeout(150);
   check("ribbon tabs", JSON.stringify(await p.$$eval(".tabs > button:not(.file)", els => els.map(e => e.textContent))) === JSON.stringify(["Route", "Properties", "Loads", "Supports", "Analyze", "Results", "Isometric", "Vessels", "Instruments", "View", "Help"]));
   check("the table says where to start", (await p.textContent(".etable")).includes("Start here"));
@@ -1818,6 +1827,86 @@ const shots = process.env.SHOTS;
     await p.waitForTimeout(80);
     { const s1 = await st(); check("a model not yet analysed: Draft, with the problems to fix counted", s1?.k === "draft" && s1.t.includes("Draft · 1 to fix"), JSON.stringify(s1)); }
     await p.waitForTimeout(3400); await p.evaluate(() => { window.__analyzeDelay = 0; }); }
+
+  // 0.8.7: the .pcf import's preview, every change reconciled; then comparing two models.
+  { await open("lbend");
+    const preview = async () => {
+      await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
+      await p.evaluate(() => [...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Export")?.click()); await p.waitForTimeout(150);
+      await p.click('.tile:has(b:text-is("Import a piping component file"))'); await p.waitForTimeout(300);
+    };
+    await p.evaluate(() => { window.__pcfNext = "odd"; });
+    await preview();
+    const rows = await p.$$eval(".ipreview .icounts tbody tr", trs => trs.map(t => ({ w: t.dataset.what, d: t.classList.contains("differs"), c: [...t.querySelectorAll("td")].map(td => td.textContent) })));
+    const row = w => rows.find(r => r.w === w);
+    check("the preview counts each kind of part in the file and the model", JSON.stringify(row("Reducers")?.c) === JSON.stringify(["Reducers", "1", "1"]) && JSON.stringify(row("Supports")?.c) === JSON.stringify(["Supports", "2", "2"]) && row("Elements")?.c[1] === "–", JSON.stringify(rows));
+    check("… and highlights exactly the rows that differ (open ends and the length, from the joined gap)", JSON.stringify(rows.filter(r => r.d).map(r => r.w)) === JSON.stringify(["Open ends", "length"]), JSON.stringify(rows.filter(r => r.d)));
+    check("… with the lengths in the display units", (row("length")?.c[1] ?? "").includes("mm"), JSON.stringify(row("length")));
+    const groups = await p.$$eval(".ipreview .pfgroup h4", hs => hs.map(h => h.textContent));
+    check("every change is listed, grouped by kind", JSON.stringify(groups) === JSON.stringify(["Sizes (1)", "Read as another part (1)", "Joined (1)", "Reducers (1)"]), JSON.stringify(groups));
+    const ch = await p.$$eval(".ipreview .pfgroup .finding", fs => fs.map(f => f.textContent));
+    check("… each with its line in the file", ch.some(t => t.startsWith("Line 5") && t.includes("Bore 168 mm") && t.includes("6\" (168.3 mm)")) && ch.some(t => t.startsWith("Line 8") && t.includes("WIDGET")) && ch.some(t => t.includes("moved 3.2 mm")) && ch.some(t => t.startsWith("Line 14") && t.includes("modelled as concentric")), JSON.stringify(ch));
+    check("… and what the file does not carry, apart", ((await p.textContent(".ipreview .assumed")) ?? "").includes("no schedule in the file, Std wall"));
+    check("nothing is made while the preview is open", await p.evaluate(() => !window.__calls.some(c => c[0] === "import_pcf") && window.__cur.m.name === "A simple L-bend"));
+    if (shots) await p.screenshot({ path: `${shots}/import-preview.png` });
+    await p.click('.dlg footer button:has-text("Import")'); await p.waitForTimeout(400);
+    if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(300); }
+    check("Import makes the model", await p.evaluate(() => window.__calls.some(c => c[0] === "import_pcf")) && !(await p.$(".dlg")) && (await p.$$(".egrid tbody tr:not(.newrow)")).length === fix.pcf_import.m.elements.length);
+    await p.click('.ptabs button:has-text("Messages")'); await p.waitForTimeout(150);
+    check("… says how many changes it made", ((await p.textContent(".msgs")) ?? "").includes("with 4 changes from the file"));
+    check("… and Messages keeps every change, one line each", ((await p.textContent(".msgs")) ?? "").includes("WIDGET at line 8") && ((await p.textContent(".msgs")) ?? "").includes("moved 3.2 mm"));
+    await p.click('.ptabs button:has-text("Elements")'); await p.waitForTimeout(150);
+    await p.evaluate(() => { window.__pcfNext = "clean"; });
+    await preview();
+    if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(300); }
+    check("a clean file: the preview says there are no changes", ((await p.textContent(".ipreview")) ?? "").includes("No changes: every component was read as the file gives it") && (await p.$$(".ipreview tr.differs")).length === 0 && (await p.$$(".ipreview .pfgroup")).length === 0);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    const n0 = await p.evaluate(() => window.__calls.length);
+    await p.evaluate(() => { window.__pcfNext = null; });
+    if (!(await p.$('.tile:has(b:text-is("Import a piping component file"))'))) await preview(); else { await p.click('.tile:has(b:text-is("Import a piping component file"))'); await p.waitForTimeout(250); }
+    if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(300); }
+    check("a cancelled file dialog opens no preview", !(await p.$(".dlg")) && await p.evaluate(n => window.__calls.slice(n).some(c => c[0] === "preview_pcf"), n0));
+    await p.evaluate(() => { window.__pcfNext = undefined; });
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+
+    // Comparing the open model with another file.
+    await open("lbend");
+    const ops0 = (await ops()).length;
+    await p.click('.tabs > button:text-is("Analyze")'); await p.waitForTimeout(100);
+    await p.click('.ribbon button:has-text("Compare With")'); await p.waitForTimeout(300);
+    check("Compare With… asks the engine to compare with the file chosen", await p.evaluate(() => window.__calls.some(c => c[0] === "compare_with")) && ((await p.textContent(".dlg header")) ?? "").includes("L-bend hot.dpipe"));
+    const inRows = async () => p.$$eval(".cmpinputs tbody tr", trs => trs.map(t => t.textContent));
+    check("the input differences are listed largest first", (await inRows()).length === fix.comparison.inputs.length && (await inRows())[0].includes("A-30"), JSON.stringify(await inRows()));
+    await p.click('.cmpgroups button[data-g="Line conditions"]'); await p.waitForTimeout(100);
+    { const r = await inRows(); check("a kind's chip filters them, each value in the display units", r.length === 1 && r[0].includes("T1: 200 °C → 300 °C"), JSON.stringify(r)); }
+    await p.click('.cmpgroups button:has-text("All")'); await p.fill(".cmpsearch", "cycles"); await p.waitForTimeout(100);
+    { const r = await inRows(); check("… and the search finds a setting", r.length === 1 && r[0].includes("Displacement cycles: 7000 → "), JSON.stringify(r)); }
+    await p.click('.cmp .dtabs button[data-tab="results"]'); await p.waitForTimeout(150);
+    { const ratios = await p.$$eval(".cmpratios tbody tr", trs => trs.map(t => t.dataset.case));
+      check("the results: each checked case's highest stress ratio before and after", JSON.stringify(ratios) === JSON.stringify(fix.comparison.results.ratios.map(r => r.case)), JSON.stringify(ratios));
+      const sup = await p.$$eval(".cmploads tbody tr[data-item]", trs => trs.map(t => t.dataset.item));
+      check("… the support loads, largest change first", JSON.stringify(sup) === JSON.stringify(fix.comparison.results.supports.map(s => s.item)), JSON.stringify(sup));
+      const first = (await p.textContent(".cmploads tbody tr")) ?? "";
+      check("… each with its case, part and change in the display units", first.includes("OPE1") && first.includes("FX") && first.includes("+") && first.includes(" N"), first);
+      check("… and no point that changed between pass and fail", !!(await p.$(".cmpnoflip"))); }
+    if (shots) await p.screenshot({ path: `${shots}/compare.png` });
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.evaluate(() => { window.__patchCompare = r => { r.results.flips = [{ case: "EXP1", at: "element 10–20 at 20", a: 0.9, b: 1.2, pass_b: false }]; r.inputs = []; r.notes = ["Cases in one model only, not compared: HYD."]; return r; }; });
+    await p.click('.ribbon button:has-text("Compare With")'); await p.waitForTimeout(300);
+    check("no input differences: said in words, with the engine's notes", ((await p.textContent(".cmp")) ?? "").includes("No input differs") && ((await p.textContent(".cmpnotes")) ?? "").includes("HYD"));
+    await p.click('.cmp .dtabs button[data-tab="results"]'); await p.waitForTimeout(150);
+    check("a point that now fails is listed and marked", ((await p.textContent(".cmpflips")) ?? "").includes("element 10–20 at 20") && !!(await p.$(".cmpflips td.bad")));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.evaluate(() => { window.__patchCompare = null; });
+    check("comparing changes nothing in the open model", (await ops()).length === ops0);
+    await open("blank");
+    await p.click('.tabs > button:text-is("Analyze")'); await p.waitForTimeout(100);
+    const c0 = await p.evaluate(() => window.__calls.filter(c => c[0] === "compare_with").length);
+    await p.click('.ribbon button:has-text("Compare With")'); await p.waitForTimeout(200);
+    check("an empty model is not compared, and says why", ((await p.textContent("#toast")) ?? "").includes("Open or make a model first") && await p.evaluate(n => window.__calls.filter(c => c[0] === "compare_with").length === n, c0));
+    await p.keyboard.press("Control+k"); await p.waitForTimeout(150); await p.keyboard.type("compare");
+    check("Tell Me finds Compare with another model", ((await p.textContent(".pal .pl")) ?? "").includes("Compare with another model"));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await b.close(); srv.close();

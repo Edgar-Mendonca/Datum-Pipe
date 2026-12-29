@@ -1,5 +1,6 @@
 // Commands: what the ribbon, menus, keys and Tell Me run.
-import { Out, Element, SupKind, Model } from "./api";
+import { Out, Element, SupKind, Model, PcfPreview, Comparison } from "./api";
+import { importPreview, compareDialog } from "./review";
 import { setOut, act, call, sel, setSel, setBackstage, loadOut, toast, setView, model, onEdit, onlyReport, commit } from "./store";
 import * as D from "./dialogs";
 
@@ -42,7 +43,10 @@ export const C = {
     const path = await call<string | null>("save_file", { name: `${model()?.name || "piping"}.pcf`, data: text });
     if (path) toast("Saved the piping component file. Materials, schedules, temperatures and pressures are not part of it.", true);
   },
-  importPcf: () => D.keepChanges(() => loadOut("import_pcf", { path: null }).then(o => { if (o) setTimeout(fitHook, 60); })),
+  // 0.8.7: the import is previewed first (what was read, every change); the model is made on Import.
+  importPcf: () => D.keepChanges(async () => { const pv = await call<PcfPreview | null>("preview_pcf", { path: null }); if (pv) importPreview(pv, () => setTimeout(fitHook, 60)); }),
+  /** 0.8.7: the open model beside another .dpipe file, inputs and results, worked out by the engine. */
+  compareWith: async () => { await commit(); if (!model()?.elements.length) return toast("Open or make a model first: it is compared with the file you choose."); const c = await call<Comparison | null>("compare_with", { path: null }); if (c) compareDialog(c); },
   openPath: (path: string) => D.keepChanges(() => loadOut("open", { path }).then(o => { if (o) setTimeout(fitHook, 60); })),
   newModel: (example: string | null, after?: () => void) => D.keepChanges(() => loadOut("new_model", { example }).then(o => { if (o) { setTimeout(fitHook, 60); after?.(); } })),
   print: () => commit().then(() => setBackstage("print")),
@@ -103,7 +107,7 @@ export const C = {
 };
 
 export const ALL_CMDS: [string, () => void, string?][] = [
-  ["Analyze", () => C.analyze(), "F5"], ["Save", () => C.save(), "Ctrl+S"], ["Save As", () => C.save(true)], ["Open", C.open, "Ctrl+O"], ["Import a piping component file (.pcf)", C.importPcf], ["Export a piping component file (.pcf)", C.exportPcf], ["New model", () => setBackstage("home"), "Ctrl+N"], ["Print / PDF", C.print, "Ctrl+P"],
+  ["Analyze", () => C.analyze(), "F5"], ["Save", () => C.save(), "Ctrl+S"], ["Save As", () => C.save(true)], ["Open", C.open, "Ctrl+O"], ["Import a piping component file (.pcf)", C.importPcf], ["Export a piping component file (.pcf)", C.exportPcf], ["Compare with another model", C.compareWith], ["New model", () => setBackstage("home"), "Ctrl+N"], ["Print / PDF", C.print, "Ctrl+P"],
   ["Undo", C.undo, "Ctrl+Z"], ["Redo", C.redo, "Ctrl+Y"], ["Delete", C.del, "Del"],
   ["Add an element after the selected one", C.addAfter, "Ctrl+Enter"], ["Insert a node (split the element)", C.split], ["Renumber the nodes", C.renumber],
   ...SUPPORTS.map(([k, l]) => [`Support: ${l}`, () => C.support(k)] as [string, () => void]),

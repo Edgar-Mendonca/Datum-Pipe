@@ -198,3 +198,21 @@ export const codeName = (c?: PipingCode) => (CODES.find(x => x[0] === (c ?? "b31
 export interface Soil { id: number; name: string; depth: number; gamma: number; phi: number; c: number; f: number; alpha: number; y_axial: number; y_lateral: number; y_up: number; y_down: number; ult: [number, number, number, number] }
 export interface SoilLoad { element: number; node: number | null; point: number; force: V3; yielded: boolean }
 export const SAND: Omit<Soil, "id"> = { name: "Sand", depth: 1.5, gamma: 18000, phi: 30, c: 0, f: 0.8, alpha: 0.5, y_axial: 0.005, y_lateral: 0.04, y_up: 0.015, y_down: 0.02, ult: [0, 0, 0, 0] };
+
+/** 0.8.7: what a .pcf import would make, before the model is created (crates/core/src/import.rs). */
+export interface ImportCount { what: string; file: number | null; model: number; differs: boolean }
+export interface ImportChange { group: string; line: number; text: string }
+export interface Reconcile { components: number; counts: ImportCount[]; length_file: number; length_model: number; length_differs: boolean; changes: ImportChange[]; assumed: ImportChange[] }
+export interface PcfPreview { file: string; report: Reconcile }
+
+/** 0.8.7: the open model compared with another (crates/core/src/compare.rs). SI values; `q` names
+ *  the quantity of a numeric field. */
+export interface CmpField { name: string; q: string | null; a: number | null; b: number | null; ta: string; tb: string; at: number | null }
+export interface InputDiff { group: string; item: string; change: "added" | "removed" | "changed"; fields: CmpField[]; size: number }
+export interface Peak { case: string; comp: number; a: number; b: number }
+export interface LoadChange { item: string; node: number; force: Peak | null; moment: Peak | null; ratio_a: number | null; ratio_b: number | null; pass_a: boolean | null; pass_b: boolean | null }
+export interface CaseRatio { case: string; a: number; b: number; at_a: string; at_b: string }
+export interface Flip { case: string; at: string; a: number; b: number; pass_b: boolean }
+export interface DispChange { node: number; case: string; a: V3; b: V3; change: number }
+export interface ResultDiff { cases: string[]; ratios: CaseRatio[]; flips: Flip[]; supports: LoadChange[]; nozzles: LoadChange[]; disp: DispChange[] }
+export interface Comparison { a: string; b: string; file: string; inputs: InputDiff[]; results: ResultDiff | null; notes: string[] }

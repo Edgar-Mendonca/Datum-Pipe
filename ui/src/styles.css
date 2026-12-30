@@ -1127,3 +1127,13 @@ textarea.paste { width: 100%; box-sizing: border-box; min-height: 160px; font: 1
 .cmp tr.removed td:nth-child(3) { color: var(--err-fg); }
 .cmp h4 .chk.inl { font-weight: 400; margin-left: 12px; }
 .ipreview .finding i { width: 58px; }
+
+/* 0.8.8: Results › Pressure. */
+.pressp h3 { font-size: 13px; margin: 14px 0 4px; }
+.pressp .prtab td, .pressp .prtab th { white-space: nowrap; }
+.pressp .ptest, .pressp .pthick { margin: 6px 0 12px; }
+.pressp .ptest h4, .pressp .pthick h4 { margin: 6px 0 4px; font-size: 12px; }
+.pressp .pflags { margin: 4px 0; padding-left: 18px; }
+.pressp .pflags li.fail { background: none; color: var(--err-fg); font: 600 11.5px var(--sans, inherit); padding: 0; }
+.pressp .pnot { margin: 4px 0; padding-left: 18px; }
+h4.psub { margin: 12px 0 4px; font-size: 12px; }

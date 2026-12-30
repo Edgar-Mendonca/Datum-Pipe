@@ -12,9 +12,10 @@ import { unit, toU, fmt } from "./units";
 import { supName } from "./panels";
 import { Icon } from "./ui";
 import { outputDialog } from "./output";
+import { PressureTable, PressureSummary, pressureChecked } from "./pressure";
 
 export const [tableKind, setTableKind] = createSignal("summary");
-const TABLES: [string, string][] = [["summary", "Summary"], ["stress", "Code stresses"], ["disp", "Displacements"], ["forces", "Forces and moments"], ["supports", "Support loads"], ["design", "Design loads"], ["schedule", "Support schedule"], ["nozzles", "Nozzle loads"], ["wall", "Minimum wall"], ["hangers", "Hangers"], ["equip", "Equipment"], ["machines", "Equipment report"], ["flanges", "Flanges"], ["relief", "Relief"], ["joints", "Expansion joints"], ["soil", "Soil"], ["modes", "Modes"], ["equilibrium", "Equilibrium"]];
+const TABLES: [string, string][] = [["summary", "Summary"], ["stress", "Code stresses"], ["disp", "Displacements"], ["forces", "Forces and moments"], ["supports", "Support loads"], ["design", "Design loads"], ["schedule", "Support schedule"], ["nozzles", "Nozzle loads"], ["wall", "Minimum wall"], ["pressure", "Pressure"], ["hangers", "Hangers"], ["equip", "Equipment"], ["machines", "Equipment report"], ["flanges", "Flanges"], ["relief", "Relief"], ["joints", "Expansion joints"], ["soil", "Soil"], ["modes", "Modes"], ["equilibrium", "Equilibrium"]];
 const KIND: Record<string, string> = { sus: "Sustained", ope: "Operating", exp: "Expansion range", hyd: "Hydrotest", occ: "Occasional" };
 const CHECK0: Record<string, string> = { sus: "Sustained stress ≤ Sh", exp: "Stress range ≤ SA", ope: "Loads only", hyd: "Loads only" };
 /** What each kind of case is checked against; the occasional factor is the model's. */
@@ -25,9 +26,9 @@ const openTable = (k: string) => { setTableKind(k); setView("results"); };
 // 0.7.24: four looks: PASS, FAIL, NOT CHECKED (grey: the check could not be made, never a pass;
 // INCOMPLETE when part of it was) and NOT VALID (amber: the case's solve did not settle); — where
 // there is nothing to check. `why` is the tooltip.
-const BADGE: Record<string, [string, string]> = { "not checked": ["nchk", "NOT CHECKED"], incomplete: ["nchk", "INCOMPLETE"], "not valid": ["nvalid", "NOT VALID"] };
+const BADGE: Record<string, [string, string]> = { "not checked": ["nchk", "NOT CHECKED"], incomplete: ["nchk", "INCOMPLETE"], "not valid": ["nvalid", "NOT VALID"], special: ["nvalid", "SPECIAL CONSIDERATION"] };
 export const Badge = (p: { pass: Verdict; why?: string }) => <>{p.pass === null || p.pass === undefined ? <span class="muted">—</span>
-  : typeof p.pass === "string" ? <span class={BADGE[p.pass][0]} title={p.why ?? (p.pass === "not valid" ? "The supports did not settle in this case: its results are not valid." : "Not every check that applies could be made: see the stress summary.")}>{BADGE[p.pass][1]}</span>
+  : typeof p.pass === "string" ? <span class={BADGE[p.pass][0]} title={p.why ?? (p.pass === "not valid" ? "The supports did not settle in this case: its results are not valid." : p.pass === "special" ? "The thin-wall equation does not apply here (para. 304.1.2(b)): a thick-wall design is needed. Lamé's stresses are in Results › Pressure." : "Not every check that applies could be made: see the stress summary.")}>{BADGE[p.pass][1]}</span>
   : <span class={p.pass ? "pass" : "fail"} title={p.why}>{p.pass ? "PASS" : "FAIL"}</span>}</>;
 /** A case's verdict (0.7.24: see `caseVerdict`). */
 const casePass = caseVerdict;
@@ -101,7 +102,7 @@ export const ResultsPage = () => {
         <Show when={stale()}><p class="warnline">The model changed since this analysis. Press F5 to analyze again.</p></Show>
         <Show when={r()!.warnings.length}><p class="warnline">{r()!.warnings.join(" ")}</p></Show>
         <div class="rtabs"><For each={TABLES}>{([k, l]) => <button classList={{ on: tableKind() === k }} onClick={() => setTableKind(k)}>{l}</button>}</For></div>
-        <Show when={!["summary", "wall", "equilibrium", "relief", "modes", "design", "schedule", "machines", "hangers"].includes(tableKind())}>
+        <Show when={!["summary", "wall", "pressure", "equilibrium", "relief", "modes", "design", "schedule", "machines", "hangers"].includes(tableKind())}>
           <div class="ctabs"><For each={r()!.cases}>{x => <button classList={{ on: x.id === c()?.id }} onClick={() => setCaseId(x.id)}><b>{x.name}</b><small>{KIND[x.kind]}</small><Badge pass={casePass(x)} /><Caution c={x} /></button>}</For></div>
         </Show>
         <div class="rtable">
@@ -115,6 +116,7 @@ export const ResultsPage = () => {
           <Show when={tableKind() === "schedule"}><ScheduleTable r={r()!} /></Show>
           <Show when={tableKind() === "machines"}><MachineReport r={r()!} /></Show>
           <Show when={tableKind() === "wall"}><Walls r={r()!} /></Show>
+          <Show when={tableKind() === "pressure"}><PressureTable r={r()!} /></Show>
           <Show when={tableKind() === "hangers"}><Hangers r={r()!} /></Show>
           <Show when={tableKind() === "equip" && c()}><EquipTable c={c()!} /></Show>
           <Show when={tableKind() === "flanges" && c()}><FlangeTable c={c()!} /></Show>
@@ -135,7 +137,8 @@ export const Summary = (p: { r: Results }) => (<>
       <td><b>{c.name}</b></td><td>{KIND[c.kind]}</td><td>{c.spectrum && c.kind === "ope" ? "Amplitudes, not checked" : checkText(c.kind)}</td>
       <td class="r">{w ? num(w.ratio, 3) : "—"}</td><td>{w ? stressAt(p.r, w) : ""}</td><td class="r">{w ? v("stress", w.stress) : ""}</td><td class="r">{w ? v("stress", w.allow) : ""}</td>
       <td><Badge pass={casePass(c)} why={(c.unchecked ?? 0) > 0 ? `${c.unchecked} ${c.unchecked === 1 ? "point" : "points"} of this case could not be checked: see Not checked below.` : undefined} /> <Caution c={c} /></td><td class="r" classList={{ bad: c.imbalance > 1e-6 }}>{c.spectrum || c.combined ? "not applicable" : c.imbalance < 1e-12 ? "< 1e-12" : c.imbalance.toExponential(1)}</td></tr>; }}</For>
-    <Show when={p.r.walls.length}><tr class="f" onClick={() => setTableKind("wall")}><td><b>Pressure</b></td><td>Minimum wall</td><td>Nominal wall ≥ needed</td><td class="r">{num(Math.max(...p.r.walls.map(w => w.ratio)), 3)}</td><td /><td /><td /><td><Badge pass={p.r.walls.every(w => w.pass)} /></td><td /></tr></Show>
+    <Show when={p.r.walls.length}><tr class="f" onClick={() => setTableKind("wall")}><td><b>Pressure</b></td><td>Minimum wall</td><td>Nominal wall ≥ needed</td><td class="r">{num(Math.max(...p.r.walls.map(w => w.ratio)), 3)}</td><td /><td /><td /><td><Badge pass={p.r.walls.some(w => !w.pass && !w.thick) ? false : p.r.walls.some(w => w.thick) ? "special" : true} /></td><td /></tr></Show>
+    <PressureSummary r={p.r} />
   </tbody></table>
   <NotChecked r={p.r} />
 </>);
@@ -378,9 +381,9 @@ export const ReliefTable = (p: { r: Results }) => {
 export const Walls = (p: { r: Results }) => {
   const el = (id: number) => { const e = model()?.elements.find(x => x.id === id); return e ? `${e.from}–${e.to}` : ""; };
   return <Show when={p.r.walls.length} fallback={<p class="muted">No element has an internal pressure.</p>}>
-    <p class="muted small">Pressure design thickness t = P D / (2 (S E W / I + P Y)), plus the corrosion allowance, divided by (1 − mill tolerance), against the nominal wall; the hoop stress on the wall that is left. I = 1 on straight pipe; on a bend, the factor at its intrados, (4R/D − 1) / (4R/D − 2). A reducer is checked at both ends. A thickness of D/6 or more fails: the thin-wall equation does not apply.</p>
+    <p class="muted small">Pressure design thickness t = P D / (2 (S E W / I + P Y)), plus the corrosion allowance, divided by (1 − mill tolerance), against the nominal wall; the hoop stress on the wall that is left. I = 1 on straight pipe; on a bend, the factor at its intrados, (4R/D − 1) / (4R/D − 2). A reducer is checked at both ends. A thickness of D/6 or more, or P/(S E) above 0.385, needs special consideration (para. 304.1.2(b)): the thin-wall equation does not apply, so the row does not pass; Lamé's stresses are in the Pressure tab.{model()?.settings.chapter9 ? " High pressure service: t = D/2 (1 − e^(−P/S)) (Chapter IX, K304.1.2 eq. 34a) with your allowables; the stress shown is P / ln(D/(D − 2T))." : ""}</p>
     <table class="tbl"><thead><tr><Th>Element</Th><Th>At</Th><Th r>I</Th><Th>Case</Th><Th r>P {u("press")}</Th><Th r>T {u("temp")}</Th><Th r>S {u("stress")}</Th><Th r>t {u("len")}</Th><Th r>tm</Th><Th r>Nominal needed</Th><Th r>Nominal</Th><Th r>Hoop {u("stress")}</Th><Th r>Ratio</Th><Th>Result</Th></tr></thead><tbody>
-      <For each={p.r.walls}>{w => <tr><td>{el(w.element)}</td><td>{w.at}</td><td class="r">{num(w.i, 3)}</td><td>{w.case}</td><td class="r">{v("press", w.p)}</td><td class="r">{v("temp", w.t)}</td><td class="r">{v("stress", w.s)}</td><td class="r">{v("len", w.t_design)}</td><td class="r">{v("len", w.t_min)}</td><td class="r">{v("len", w.t_nominal_needed)}</td><td class="r">{v("len", w.t_nominal)}</td><td class="r">{v("stress", w.hoop)}</td><td class="r">{num(w.ratio, 3)}</td><td><Badge pass={w.pass} />{w.thick ? " t ≥ D/6" : ""}</td></tr>}</For></tbody></table>
+      <For each={p.r.walls}>{w => <tr><td>{el(w.element)}</td><td>{w.at}</td><td class="r">{num(w.i, 3)}</td><td>{w.case}</td><td class="r">{v("press", w.p)}</td><td class="r">{v("temp", w.t)}</td><td class="r">{v("stress", w.s)}</td><td class="r">{v("len", w.t_design)}</td><td class="r">{v("len", w.t_min)}</td><td class="r">{v("len", w.t_nominal_needed)}</td><td class="r">{v("len", w.t_nominal)}</td><td class="r">{v("stress", w.hoop)}</td><td class="r">{num(w.ratio, 3)}</td><td><Badge pass={w.thick ? "special" : w.pass} />{w.thick ? ` ${w.special ?? "t ≥ D/6"}` : ""}{w.chapter9 ? " Chapter IX" : ""}</td></tr>}</For></tbody></table>
   </Show>;
 };
 
@@ -437,6 +440,7 @@ setResultBlocks(m => {
     modes: part("Natural modes", r.modes?.length ? [() => <div><ModesTable r={r} print /></div>] : []),
     nozzles: part("Nozzle loads", m.nozzles.length ? r.cases.filter(c => c.kind !== "exp").map(c => () => <div><h4>{cname(c)}</h4><Nozzles r={r} c={c} /></div>) : []),
     walls: part("Minimum wall", r.walls.length ? [() => <div><Walls r={r} /></div>] : []),
+    pressure: part("External pressure, pressure test and thick wall", (r.pressure?.external.length || r.pressure?.tests.length || r.walls.some(w => w.thick)) ? [() => <div><PressureTable r={r} print /></div>] : []),
     equilibrium: part("Equilibrium checks", [() => <div><Equilibrium r={r} /></div>]),
     // 0.7.24: every warning the engine gave, as it gave it (the printed report never showed them).
     warnings: part("Warnings from the analysis", [() => <div class="rwarn">{r.warnings.length ? <><p class="muted small">The engine's warnings for this analysis, each as it gave it.</p><ul>{r.warnings.map(w => <li>{w}</li>)}</ul></> : <p class="muted small">The analysis gave no warnings.</p>}</div>]),
@@ -464,7 +468,9 @@ setResultBlocks(m => {
   if (st.length) not.push(`${st.map(c => c.name).join(", ")}: stabilized. Supports that were open or sliding kept a light stiffness of 1 N/mm so the case could be solved; the results are valid, but those supports are not checked for it.`);
   const loads = r.cases.filter(c => !c.stresses.length && !(c.unchecked ?? 0));
   if (loads.length) not.push(`${loads.map(c => c.name).join(", ")}: loads only, no code stress check.`);
-  if (r.walls.length) ran.push(`Minimum wall for pressure at ${r.walls.length} ${r.walls.length === 1 ? "place" : "places"}, ${r.walls.filter(w => !w.pass).length} short.`);
+  if (r.walls.length) ran.push(`Minimum wall for pressure at ${r.walls.length} ${r.walls.length === 1 ? "place" : "places"}, ${r.walls.filter(w => !w.pass && !w.thick).length} short.`);
+  if (r.walls.some(w => w.thick)) not.push(`Minimum wall of ${new Set(r.walls.filter(w => w.thick).map(w => w.element)).size} ${new Set(r.walls.filter(w => w.thick).map(w => w.element)).size === 1 ? "element" : "elements"} not checked: special consideration needed (para. 304.1.2(b)); Lamé's stresses are given for the thick-wall design.`);
+  pressureChecked(r, ran, not);
   const zn = (id: number) => m.nozzles.find(z => z.id === id)?.name ?? `nozzle ${id}`;
   const nz = valid.flatMap(c => c.nozzles), nzc = nz.filter(z => z.pass === true || z.pass === false);
   const nzIds = new Set(nzc.map(z => z.nozzle));
@@ -489,7 +495,6 @@ setResultBlocks(m => {
   if ((m.soils ?? []).length) not.push("Buried pipe: the codes' own rules for restrained buried pipe are not applied.");
   for (const n of b?.notes ?? []) not.push(n);
   not.push("Branch reinforcement at tees and pressure ratings of fittings, flanges and valves are not checked: the minimum wall is for straight pipe and bends.");
-  if ((m.jackets ?? []).length) not.push("Jacketed pipe: the core's collapse under the jacket's pressure is not checked.");
   return { parts: Object.fromEntries(Object.entries(parts).filter(([, x]) => x)) as Record<string, Part>, ran, not };
 });
 

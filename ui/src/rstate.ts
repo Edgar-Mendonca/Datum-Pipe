@@ -57,7 +57,7 @@ export const segRatios = (c: CaseResult | null, nseg: number): number[] => {
 
 /** What a check came to (0.7.24): PASS (true), FAIL (false), not checked (it could not be made: never
  *  a pass), not valid (the case's solve did not settle), or — (nothing here to check). */
-export type Verdict = boolean | null | undefined | "not checked" | "incomplete" | "not valid";
+export type Verdict = boolean | null | undefined | "not checked" | "incomplete" | "not valid" | "special";
 /** A case's solve did not settle: none of its results is valid. */
 export const notValid = (c: CaseResult) => c.status === "not settled";
 /** A nozzle load whose allowables were entered but which the engine could not check (nothing holds
@@ -95,7 +95,10 @@ export const tally = (r: Results) => {
   const worst = stresses.reduce((m, s) => Math.max(m, s.ratio), 0);
   const sFails = stresses.filter(s => !s.pass).length;
   const other = ([
-    [r.walls.filter(w => !w.pass).length, "minimum wall"],
+    [r.walls.filter(w => !w.pass && !w.thick).length, "minimum wall"],
+    // 0.8.8: external pressure and the pressure test, only where their checks ran and failed.
+    [(r.pressure?.external ?? []).filter(x => x.pass === false).length, "external pressure"],
+    [(r.pressure?.tests ?? []).filter(x => x.pass === false).length, "pressure test"],
     [valid.flatMap(c => c.nozzles).filter(z => z.pass === false).length, "nozzle load"],
     [valid.flatMap(c => c.equipment ?? []).filter(e => e.pass === false).length, "equipment"],
     [valid.flatMap(c => c.flanges ?? []).filter(f => f.rating > 0 && !f.pass).length, "flange"],
@@ -106,7 +109,11 @@ export const tally = (r: Results) => {
   const els = new Set((r.unchecked ?? []).map(u => u.element)).size;
   const nzs = new Set(valid.flatMap(c => c.nozzles.filter(z => nozzleNotChecked(c, z)).map(z => z.nozzle))).size;
   const eqs = [...new Set(valid.flatMap(c => (c.equipment ?? []).filter(e => e.pass === null).map(e => e.name)))];
-  return { valid, nv, applies, na, bad, worst, sFails, other, fails, els, nzs, eqs };
+  // 0.8.8: walls that need special consideration (thick): not a pass, and not a plain fail.
+  const spec = new Set(r.walls.filter(w => w.thick).map(w => w.element)).size;
+  // … and external pressure whose code check was not made (no chart factors): never a pass.
+  const extNot = (r.pressure?.external ?? []).filter(x => x.code_pass === null && x.pass !== false).length;
+  return { valid, nv, applies, na, bad, worst, sFails, other, fails, els, nzs, eqs, spec, extNot };
 };
 
 /** The message after a solve (0.7.24): each kind of failing check counted on its own (0.7.1:
@@ -116,12 +123,12 @@ export const tally = (r: Results) => {
 export const solveMessage = (r: Results, ms: string) => {
   const names = (l: CaseResult[]) => l.map(c => c.name).join(", ");
   const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
-  const { nv, applies, na, bad, worst, sFails, other, fails, els, nzs, eqs } = tally(r);
+  const { nv, applies, na, bad, worst, sFails, other, fails, els, nzs, eqs, spec, extNot } = tally(r);
   const eqTxt = bad.length ? `The reactions do not balance the loads in ${names(bad)}: see Results.`
     : applies.length ? `Reactions balance the loads in every case${na.length ? ` where equilibrium applies (it does not in ${names(na)}: combined without signs, or amplitudes)` : ""}.`
     : "Equilibrium does not apply to these cases (combined without signs, or amplitudes).";
   const otherTxt = other.map(([n, k]) => `${n} ${k} check${n > 1 ? "s" : ""}`).join(", ");
-  const nc = [els ? `the code stresses of ${plural(els, "element")}` : "", nzs ? plural(nzs, "nozzle load") : "", eqs.length ? `equipment ${eqs.join(", ")}` : ""].filter(Boolean);
+  const nc = [els ? `the code stresses of ${plural(els, "element")}` : "", nzs ? plural(nzs, "nozzle load") : "", eqs.length ? `equipment ${eqs.join(", ")}` : "", spec ? `the wall of ${plural(spec, "element")} (special consideration needed)` : "", extNot ? `the external pressure code check at ${plural(extNot, "place")}` : ""].filter(Boolean);
   const ncTxt = nc.length ? `not checked: ${nc.join(", ")}` : "";
   const nvTxt = nv.length ? `not valid (the supports did not settle): ${names(nv)}` : "";
   const failTxt = fails ? `${sFails ? `${sFails} code stress${sFails > 1 ? "es" : ""} fail` : worst > 0 ? `every code stress ${els ? "that was checked " : ""}passes` : ""}${otherTxt ? `${sFails || worst > 0 ? "; " : ""}${otherTxt} fail${other.length === 1 && other[0][0] === 1 ? "s" : ""}` : ""}`

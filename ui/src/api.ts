@@ -26,8 +26,10 @@ export interface SifOver { ii: number; io: number; k: number; source: string }
 /** A jacket (0.7.13): the outer pipe round the core of each jacketed element, with its own pipe,
  *  material and line conditions (the heating or cooling medium's). */
 export interface Jacket { id: number; name: string; pipe: number; material: number; cond: number }
-export interface Pipe { id: number; name: string; nps: string; sched: string; od: number; wall: number; corrosion: number; mill: number; ins_t: number; ins_rho: number; clad_t: number; clad_rho: number; fluid_rho: number }
-export interface Material { id: number; name: string; rho: number; nu: number; e: [number, number][]; alpha: [number, number][]; allow: [number, number][]; quality: number; weld: number; y: number; source: string; allow_source?: string }
+export interface Pipe { id: number; name: string; nps: string; sched: string; od: number; wall: number; corrosion: number; mill: number; ins_t: number; ins_rho: number; clad_t: number; clad_rho: number; fluid_rho: number; stiffener?: number; ovality?: number; alpha_f?: number; ug28?: Ug28 }
+/** The chart factors of UG-28 the user gives from their code edition (0.8.8): A, B (Pa), the modulus for the branch left of the material curve (Pa; 0 = the material's), and their source. */
+export interface Ug28 { a: number; b: number; e: number; left: boolean; source: string }
+export interface Material { id: number; name: string; rho: number; nu: number; e: [number, number][]; alpha: [number, number][]; allow: [number, number][]; quality: number; weld: number; y: number; source: string; allow_source?: string; sy?: [number, number][]; sy_source?: string }
 export interface Cond { id: number; name: string; t: V3; p: V3; hydro: number }
 export type SupKind =
   | { kind: "anchor" } | { kind: "rest" } | { kind: "guide" } | { kind: "linestop" } | { kind: "restraint"; dir: V3 }
@@ -54,7 +56,7 @@ export const opeCases = (m?: { settings: { n_ope?: number; ambient: number }; co
   for (let i = 0; i < N_OPE; i++) if (m && (m.conds.some(c => Math.abs((c.t[i] ?? m.settings.ambient) - m.settings.ambient) > 1e-6 || (c.p[i] ?? 0) !== 0) || m.supports.some(s => (s.disp[i] ?? []).some(v => v !== 0)))) last = i + 1;
   return Array.from({ length: Math.min(N_OPE, Math.max(3, m?.settings.n_ope ?? 3, last)) }, (_, i) => i);
 };
-export interface Settings { n_ope?: number; sus_ope?: boolean; ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; modal_state?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; dir_spectra?: [[number, number][], [number, number][], [number, number][]]; missing_mass?: boolean; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number; edition?: string }
+export interface Settings { n_ope?: number; sus_ope?: boolean; ambient: number; g: number; hydro: boolean; liberal: boolean; code?: PipingCode; occ_k?: number; cycles: number; bend_pressure: boolean; auto_cases: boolean; pressure_elongation: boolean; branch_ze: boolean; step: number; wind_q: number; wind_cd: number; wind_dir: V3; seis: V3; wind_profile?: [number, number][]; occ_both?: boolean; modes?: number; modal_state?: number; spectrum?: [number, number][]; rs_dir?: V3; damping?: number; dir_spectra?: [[number, number][], [number, number][], [number, number][]]; missing_mass?: boolean; harmonic?: HarmonicLoad | null; springs: SpringSize[]; variability: number; edition?: string; ext_factor?: number; test?: "hydrostatic" | "pneumatic"; test_t?: number; chapter9?: boolean }
 export interface Model {
   format: number; name: string; notes: string; units: "SI" | "US"; project: Project; settings: Settings;
   nodes: Node[]; elements: Element[]; pipes: Pipe[]; materials: Material[]; conds: Cond[]; supports: Support[]; nozzles: Nozzle[]; loads: Load[]; patterns?: string[]; cases: LoadCase[]; next: number; equipment?: Equipment[]; flanges?: FlangeSpec[]; reliefs?: Relief[]; vessels?: Vessel[]; soils?: Soil[]; thermowells?: Thermowell[]; fluids?: Fluid[]; jackets?: Jacket[];
@@ -94,7 +96,14 @@ export type CaseStatus = "ok" | "stabilized" | "not settled";
 export interface Unchecked { element: number; reason: string; cases: string[] }
 export interface Friction { support: number; node: number; state: "sticking" | "sliding" | "free"; force: V3; normal: number; mu: number }
 export interface Contact { support: number; node: number; dir: V3; state: "touching" | "open" | "lifted off"; movement: number; gap: number }
-export interface Wall { element: number; case: number; p: number; t: number; s: number; t_design: number; t_min: number; t_nominal_needed: number; t_nominal: number; hoop: number; ratio: number; pass: boolean; at: string; i: number; od: number; thick: boolean }
+export interface Wall { element: number; case: number; p: number; t: number; s: number; t_design: number; t_min: number; t_nominal_needed: number; t_nominal: number; hoop: number; ratio: number; pass: boolean; at: string; i: number; od: number; thick: boolean; special?: string; lame?: [Lame, Lame] | null; po?: number; chapter9?: boolean }
+/** Lamé's stresses at a radius (0.8.8). */
+export interface Lame { r: number; radial: number; hoop: number; axial: number; vm: number; tresca: number }
+/** One external pressure check (0.8.8). */
+export interface ExtRow { element: number; case: number; at: string; dp: number; temp: number; od: number; t: number; dt: number; l: number; e: number; nu: number; p_long: number; p_cr: number; n: number; fy: number | null; ovality: number; alpha_f: number; pel: number; pp: number | null; pc: number | null; screen_allow: number | null; screen_ratio: number | null; screen_pass: boolean | null; code_allow: number | null; code_ratio: number | null; code_pass: boolean | null; code_branch: string; code_s: number | null; code_why: string; pass: boolean | null }
+/** One line condition's pressure test (0.8.8). */
+export interface TestRow { cond: number; name: string; kind: string; given: number; test_t: number; design_p: number; design_case: number; design_t: number; element: number; s: number; st: number; required: number; hoop_cap: number | null; hoop_at: string; long_cap: number | null; long_at: string; rating_cap: number | null; rating_at: string; limit: number | null; upper: number | null; top: number; head: number; lame: [Lame, Lame] | null; flags: string[]; not_checked: string[]; pass: boolean | null }
+export interface PressureResults { external: ExtRow[]; tests: TestRow[]; notes: string[] }
 export interface Sif { ii: number; io: number; k: number; h: number }
 export interface SolveStats { equations: number; nonzeros: number; residual: number; ms: number }
 /** A support's design loads (0.7.7): each force and moment's largest and smallest over the load cases, with their cases. */
@@ -107,19 +116,19 @@ export interface ScheduleRow { support: number; node: number; tag: string; kind:
 /** 0.8.6: a machine over the load cases that check it. */
 export interface MachineReport { name: string; kind: EquipKind; index: number; cases: number[]; governs: number; ratio: number; nozzles: { id: number; name: string; node: number; case: number; ratio: number }[]; combined_case: number; combined_ratio: number; pass: boolean | null; why: string[] }
 /** 0.7.27: what the analysis was calculated with and where its data came from (from the engine). */
-export interface Basis { code: string; edition: string; rows: { topic: string; basis: string }[]; materials: { material: number; name: string; allow: string; typical: boolean; other: string }[]; notes: string[] }
+export interface Basis { code: string; edition: string; rows: { topic: string; basis: string }[]; materials: { material: number; name: string; allow: string; typical: boolean; other: string; yield_src?: string }[]; notes: string[] }
 /** 0.7.29: an operating support load at the hot modulus. */
 export interface HotLoad { support: number; node: number; case: number; ratio: number; f: number[] }
 /** 0.8.1: a fluid of the model, and its state from the engine (SI; pressures absolute). */
 export interface Fluid { id: number; name: string; kind: "water" | "liquid" | "gas"; rho: number; pv: number; pc: number; mu: number; m: number; k: number; z: number; source: string }
 export interface FluidState { p: number; t: number; rho: number; mu: number; phase: string; h: number; s: number; cp: number; cv: number; w: number; k: number; pv: number; tsat: number; m: number; z: number; notes: string[] }
-export interface Results { model_hash?: string; divided?: [number, number][]; hot?: HotLoad[]; basis?: Basis; range_factor?: number; unchecked?: Unchecked[]; design?: DesignLoad[]; design_cases?: number[]; schedule?: ScheduleRow[]; schedule_cases?: number[]; machines?: MachineReport[]; geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; modal_case?: string; modal_open?: number; moment_centre?: V3; mass?: V3 }
+export interface Results { model_hash?: string; divided?: [number, number][]; hot?: HotLoad[]; basis?: Basis; range_factor?: number; unchecked?: Unchecked[]; design?: DesignLoad[]; design_cases?: number[]; schedule?: ScheduleRow[]; schedule_cases?: number[]; machines?: MachineReport[]; geom: Geom; cases: CaseResult[]; walls: Wall[]; sifs: [Sif, Sif][]; stats: SolveStats; warnings: string[]; version: string; hangers: HangerDesign[]; reliefs?: ReliefResult[]; vessel_links?: LinkCheck[]; modes?: Mode[]; modal_case?: string; modal_open?: number; moment_centre?: V3; mass?: V3; pressure?: PressureResults }
 export interface Mode { n: number; freq: number; period: number; shape: Six[]; participation: V3; mass_frac: V3 }
 export interface LinkCheck { index: number; vessel: string; nozzle: string; case: string; local: Six; stress: number; allow: number; ratio: number; pass: boolean }
 export interface Check { bench: number; name: string; quantity: string; q: string; reference: number; result: number; error: number; tolerance: number; source: string; pass: boolean }
 export interface Example { id: string; name: string; what: string }
 export interface Size { nps: string; od: number; schedules: [string, number][] }
-export interface LibMaterial { id: string; name: string; family: string; rho: number; nu: number; e: [number, number][]; alpha: [number, number][]; allow: [number, number][]; sy: number; su: number; source: string }
+export interface LibMaterial { id: string; name: string; family: string; rho: number; nu: number; e: [number, number][]; alpha: [number, number][]; allow: [number, number][]; sy: number; su: number; yield_t?: [number, number][]; source: string }
 /** A metric size (0.7.12): DN, outside diameter (m), its inch size and that size's schedules. */
 export interface DnSize { dn: number; od: number; nps: string; schedules: [string, number][] }
 export interface Library { sizes: Size[]; dn?: DnSize[]; dn_source?: string; materials: LibMaterial[]; source: string; springs: SpringSize[] }

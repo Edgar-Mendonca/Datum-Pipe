@@ -24,7 +24,7 @@ const toMessages = () => { setView("model"); setPtab("messages"); };
 export const outcome = (r: Results) => {
   const t = tally(r), tw = twChecks();
   const fails = t.fails + t.bad.length + tw.filter(c => c.pass === false).length;
-  const excluded = t.els + t.nzs + t.eqs.length + tw.filter(c => c.pass === null).length;
+  const excluded = t.els + t.nzs + t.eqs.length + t.spec + t.extNot + tw.filter(c => c.pass === null).length;
   return { ...t, fails, excluded, twFails: tw.filter(c => c.pass === false).length, twNot: tw.filter(c => c.pass === null).length };
 };
 
@@ -33,7 +33,7 @@ export const outcomeWhy = (r: Results): string[] => {
   const o = outcome(r), why: string[] = [];
   if (o.nv.length) why.push(`${plural(o.nv.length, "load case")} did not settle (${o.nv.map(c => c.name).join(", ")}): not valid`);
   if (o.fails) why.push(`${plural(o.fails, "check")} fail`);
-  if (o.excluded) why.push(`not checked: ${[o.els ? `the code stresses of ${plural(o.els, "element")}` : "", o.nzs ? plural(o.nzs, "nozzle load") : "", o.eqs.length ? `equipment ${o.eqs.join(", ")}` : "", o.twNot ? plural(o.twNot, "thermowell") : ""].filter(Boolean).join(", ")}`);
+  if (o.excluded) why.push(`not checked: ${[o.els ? `the code stresses of ${plural(o.els, "element")}` : "", o.nzs ? plural(o.nzs, "nozzle load") : "", o.eqs.length ? `equipment ${o.eqs.join(", ")}` : "", o.spec ? `the wall of ${plural(o.spec, "element")} (special consideration needed)` : "", o.extNot ? `the external pressure code check at ${plural(o.extNot, "place")}` : "", o.twNot ? plural(o.twNot, "thermowell") : ""].filter(Boolean).join(", ")}`);
   return why;
 };
 

@@ -133,7 +133,7 @@ fn bellows() -> Model {
     // 24 m between main anchors with an untied bellows in the middle, two guides each side.
     let mut d = table("Expansion joint between anchors", &[(10, 20, 6.0, 0.0, 0.0), (20, 30, 5.6, 0.0, 0.0), (30, 31, 0.4, 0.0, 0.0), (31, 40, 6.0, 0.0, 0.0), (40, 50, 6.0, 0.0, 0.0)]);
     pipe(&mut d, "8", "40", 0.075, 12.0);
-    conditions(&mut d, "Steam 200 °C", [200.0, 21.0, 21.0], [10.0, 0.0, 0.0], 15.0);
+    conditions(&mut d, "Steam 200 °C", [200.0, 21.0, 21.0], [10.0, 0.0, 0.0], 16.0);
     // Example values for an 8" single bellows: take yours from the maker.
     let b = crate::model::Bellows { axial: 3e5, lateral: 1.5e6, angular: 6e4, torsion: 0.0, area: 0.045, tied: false, mass: 45.0, ..Default::default() };
     let mut e = d.m.elements.iter().find(|e| e.to == 31).expect("joint").clone();
@@ -155,7 +155,7 @@ fn hinged() -> Model {
     let mut d = table("Hinged joints in an offset", &[(10, 20, 10.0, 0.0, 0.0), (20, 30, 10.0, 0.0, 0.0), (30, 31, 0.0, 0.0, 1.0), (31, 32, 0.0, 0.0, 0.5), (32, 33, 0.0, 0.0, 4.0), (33, 34, 0.0, 0.0, 0.5), (34, 40, 0.0, 0.0, 1.0), (40, 50, 10.0, 0.0, 0.0), (50, 60, 10.0, 0.0, 0.0)]);
     pipe(&mut d, "8", "40", 0.05, 920.0);
     bends(&mut d, &[30, 40]);
-    conditions(&mut d, "Hot water 150 °C", [150.0, 21.0, 21.0], [12.0, 0.0, 0.0], 18.0);
+    conditions(&mut d, "Hot water 150 °C", [150.0, 21.0, 21.0], [12.0, 0.0, 0.0], 19.5);
     // Example values for an 8" hinged joint: take yours from the maker.
     for at in [32, 34] {
         let b = crate::model::Bellows { angular: 4e4, mass: 90.0, joint: crate::model::JointKind::Hinged, pin: [0.0, 1.0, 0.0], ..Default::default() };
@@ -208,7 +208,7 @@ fn separator() -> Model {
     let mut d = table("Vertical separator V-101", &[(10, 20, 2.0, 0.0, 0.0), (20, 30, 0.0, -4.0, 0.0), (30, 40, 3.0, 0.0, 0.0)]);
     pipe(&mut d, "8", "80", 0.0, 850.0);
     bends(&mut d, &[20, 30]);
-    conditions(&mut d, "Separator inlet 200 °C", [200.0, 21.0, 21.0], [16.0, 0.0, 0.0], 24.0);
+    conditions(&mut d, "Separator inlet 200 °C", [200.0, 21.0, 21.0], [16.0, 0.0, 0.0], 25.0);
     support(&mut d, 10, SupKind::Anchor, "V-101 N1");
     displace(&mut d, 10, 0, [0.002, 0.015, 0.0, 0.0, 0.0, 0.0]);
     support(&mut d, 30, SupKind::Rest, "S-30");
@@ -302,7 +302,7 @@ fn drum() -> Model {
 fn lbend() -> Model {
     let mut d = table("A simple L-bend", &[(10, 20, 6.0, 0.0, 0.0), (20, 30, 0.0, 0.0, -4.0)]);
     bend(&mut d, 20);
-    conditions(&mut d, "Hot gas 200 °C", [200.0, 21.0, 21.0], [10.0, 0.0, 0.0], 15.0);
+    conditions(&mut d, "Hot gas 200 °C", [200.0, 21.0, 21.0], [10.0, 0.0, 0.0], 16.0);
     support(&mut d, 10, SupKind::Anchor, "A-10");
     support(&mut d, 30, SupKind::Anchor, "A-30");
     meta(&mut d, "A simple L-bend", "L-BEND", "6\" Sch 40 carbon steel, 6 m east then 4 m north with a long-radius bend, anchored at both ends; 200 °C and 10 bar. The thermal end forces can be checked by hand with the guided-cantilever or elastic centre method.");
@@ -477,7 +477,7 @@ fn zbend() -> Model {
     let mut d = table("A Z-bend", &[(10, 20, 4.0, 0.0, 0.0), (20, 30, 0.0, 0.0, -3.0), (30, 40, 4.0, 0.0, 0.0)]);
     bend(&mut d, 20);
     bend(&mut d, 30);
-    conditions(&mut d, "Hot oil 250 °C", [250.0, 21.0, 21.0], [12.0, 0.0, 0.0], 18.0);
+    conditions(&mut d, "Hot oil 250 °C", [250.0, 21.0, 21.0], [12.0, 0.0, 0.0], 19.5);
     support(&mut d, 10, SupKind::Anchor, "A-10");
     support(&mut d, 40, SupKind::Anchor, "A-40");
     meta(&mut d, "A Z-bend", "Z-BEND", "6\" Sch 40 carbon steel: 4 m east, 3 m north, 4 m east, with two long-radius bends, anchored at both ends; 250 °C and 12 bar.");
@@ -579,7 +579,7 @@ fn steam() -> Model {
     ]);
     pipe(&mut d, "8", "40", 0.075, 12.0);
     bends(&mut d, &[50, 60]);
-    conditions(&mut d, "Steam 250 °C", [250.0, 21.0, 21.0], [15.0, 0.0, 0.0], 23.0);
+    conditions(&mut d, "Steam 250 °C", [250.0, 21.0, 21.0], [15.0, 0.0, 0.0], 24.5);
     for n in [10, 20, 30, 40] {
         support(&mut d, n, SupKind::Rest, &format!("S-{n}"));
     }

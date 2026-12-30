@@ -52,11 +52,11 @@ export const SECTIONS: [string, string][] = [
   ["basis", "Basis of the analysis"], ["summary", "Stress summary"], ["stresses", "Highest stresses"], ["supports", "Support loads"], ["design", "Design support loads"], ["schedule", "Support schedule"],
   ["hangers", "Spring hangers"], ["equipment", "Rotating equipment"], ["flanges", "Flange leakage"], ["reliefs", "Relief valve thrust"],
   ["soil", "Soil loads on buried pipe"], ["joints", "Expansion joint movements"], ["modes", "Natural modes"], ["nozzles", "Nozzle loads"],
-  ["walls", "Minimum wall"], ["equilibrium", "Equilibrium checks"], ["tables", "Results for the chosen load cases"],
+  ["walls", "Minimum wall"], ["pressure", "External pressure, pressure test and thick wall"], ["equilibrium", "Equilibrium checks"], ["tables", "Results for the chosen load cases"],
   ["vessels", "Vessels"], ["instruments", "Thermowells"], ["warnings", "Warnings from the analysis"], ["checked", "What was checked, and what was not"], ["notes", "Your notes"],
 ];
 const KEYS = SECTIONS.map(x => x[0]);
-const RESULT_KEYS = new Set(["basis", "summary", "stresses", "supports", "design", "schedule", "hangers", "equipment", "flanges", "reliefs", "soil", "joints", "modes", "nozzles", "walls", "equilibrium", "tables", "warnings"]);
+const RESULT_KEYS = new Set(["basis", "summary", "stresses", "supports", "design", "schedule", "hangers", "equipment", "flanges", "reliefs", "soil", "joints", "modes", "nozzles", "walls", "pressure", "equilibrium", "tables", "warnings"]);
 export const sectionName = (k: string) => SECTIONS.find(x => x[0] === k)?.[1] ?? k;
 const setup = (m: Model | undefined): ReportSetup => ({ order: m?.report?.order ?? [], off: m?.report?.off ?? [], notes: m?.report?.notes ?? "", cases: m?.report?.cases ?? [] });
 /** The sections in print order: those listed in the model's order (unknown keys skipped), and each
@@ -104,7 +104,13 @@ export const ReportBody = (p: { m: Model }): Block[] => {
           <tr><td>α ({unit("expansion")})</td><For each={x.alpha}>{r => <td class="r">{v("expansion", r[1])}</td>}</For></tr></tbody></table>
         <table class="tbl"><thead><tr><th>{unit("temp")}</th><For each={x.allow}>{r => <th class="r">{v("temp", r[0])}</th>}</For></tr></thead><tbody>
           <tr><td>S ({unit("stress")})</td><For each={x.allow}>{r => <td class="r">{v("stress", r[1])}</td>}</For></tr></tbody></table>
+        <Show when={(x.sy ?? []).length}><table class="tbl"><thead><tr><th>{unit("temp")}</th><For each={x.sy}>{r => <th class="r">{v("temp", r[0])}</th>}</For></tr></thead><tbody>
+          <tr><td>Sy ({unit("stress")})</td><For each={x.sy}>{r => <td class="r">{v("stress", r[1])}</td>}</For></tr></tbody></table><p class="muted small">Yield: {x.sy_source || "source not stated"}</p></Show>
         <p class="muted small">{x.source}</p></div>}</For></div>,
+    // 0.8.8: the pipes' external pressure inputs, where any is given.
+    ...(m.pipes.some(x => (x.stiffener ?? 0) > 0 || (x.ug28?.a ?? 0) > 0 || (x.ug28?.b ?? 0) > 0) ? [() => <div><h4>External pressure inputs</h4>
+      <table class="tbl"><thead><tr><th>Pipe</th><th class="r">Stiffeners ({unit("coord")})</th><th class="r">Ovality</th><th class="r">αf</th><th class="r">A</th><th class="r">B ({unit("stress")})</th><th>Left of curve</th><th>Chart and edition</th></tr></thead><tbody>
+        <For each={m.pipes}>{x => <tr><td>{x.name}</td><td class="r">{(x.stiffener ?? 0) > 0 ? v("coord", x.stiffener!) : "none"}</td><td class="r">{num((x.ovality ?? 0.005) * 100, 3)} %</td><td class="r">{x.alpha_f ?? 1}</td><td class="r">{x.ug28?.a || "—"}</td><td class="r">{x.ug28?.b ? v("stress", x.ug28.b) : "—"}</td><td>{x.ug28?.left ? "yes" : ""}</td><td>{x.ug28?.source || (x.ug28?.a || x.ug28?.b ? "not stated" : "")}</td></tr>}</For></tbody></table></div>] : []),
     () => <div><h4>Line conditions</h4>
       <table class="tbl"><thead><tr><th>Conditions</th><For each={opeCases(m)}>{i => <th class="r">T{i + 1}</th>}</For><For each={opeCases(m)}>{i => <th class="r">P{i + 1}</th>}</For><th class="r">Hydrotest</th></tr></thead><tbody>
         <For each={m.conds}>{c => <tr><td>{c.name}</td><For each={opeCases(m)}>{i => <td class="r">{fmt("temp", c.t[i])}</td>}</For><For each={opeCases(m)}>{i => <td class="r">{fmt("press", c.p[i])}</td>}</For><td class="r">{fmt("press", c.hydro)}</td></tr>}</For></tbody></table>

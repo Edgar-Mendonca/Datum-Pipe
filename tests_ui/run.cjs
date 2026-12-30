@@ -96,6 +96,8 @@ const shots = process.env.SHOTS;
   await p.waitForTimeout(900);
   const ops = () => p.evaluate(() => window.__calls.filter(c => c[0] === "apply").map(c => c[1].op));
   const lastOp = async () => (await ops()).slice(-1)[0];
+  // The window's number format (api.ts num, 4 significant figures).
+  const num4 = v => String(+v.toPrecision(Math.max(4, Math.ceil(Math.log10(Math.abs(v) + 1))))).replace("-", "−");
   const open = async id => {
     await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
     // 0.6.7: the blank model is the New tile "Piping model"; the examples are in folders below it.
@@ -695,7 +697,7 @@ const shots = process.env.SHOTS;
   check("and the movement", ((await p.textContent(".graphs")) ?? "").includes("largest"));
   await p.click('.ptabs button:has-text("Elements")'); await p.waitForTimeout(100);
   await p.click('.tree .ti:has-text("Materials")'); await p.waitForTimeout(250);
-  check("the Materials dialog draws E, α and S against temperature", (await p.$$(".dlg .mcurve")).length === 3);
+  check("the Materials dialog draws E, α, S and the yield against temperature", (await p.$$(".dlg .mcurve")).length === 4);
   await p.keyboard.press("Escape"); await p.waitForTimeout(100);
 
   // 0.6.7: the model checker, and the Dynamics buttons that were left planned.
@@ -1411,13 +1413,13 @@ const shots = process.env.SHOTS;
     const heads = () => p.$$eval(".rsheet .preport h3", els => els.map(e => e.textContent));
     await p.click(".rbdet summary"); await p.waitForTimeout(150);
     const keys = await p.$$eval(".rbdet .rbrow", els => els.map(e => e.dataset.k));
-    check("the report builder lists the sections, the title first", keys.length === 26 && keys[0] === "cover" && ["contents", "input", "cases", "summary", "stresses", "supports", "schedule", "nozzles", "walls", "equilibrium", "tables", "vessels", "instruments", "warnings", "checked", "notes"].every(k => keys.includes(k)), JSON.stringify(keys));
+    check("the report builder lists the sections, the title first", keys.length === 27 && keys[0] === "cover" && ["contents", "input", "cases", "summary", "stresses", "supports", "schedule", "nozzles", "walls", "pressure", "equilibrium", "tables", "vessels", "instruments", "warnings", "checked", "notes"].every(k => keys.includes(k)), JSON.stringify(keys));
     check("… the title cannot be left out, the contents are out at first", await p.isDisabled('.rbdet .rbrow[data-k="cover"] input') && !(await p.isChecked('.rbdet .rbrow[data-k="contents"] input')) && !(await heads()).includes("Contents"));
     const h0 = await heads();
     check("… and the usual report has what was checked", h0.some(h => /^\d+\. What was checked, and what was not$/.test(h)) && h0.some(h => /^\d+\. Nozzle loads$/.test(h)), JSON.stringify(h0));
     await p.click('.rbdet .rbrow[data-k="nozzles"] input'); await p.waitForTimeout(300);
     { const o = await lastOp(), r = o?.SetReport?.report;
-      check("unticking a section sends SetReport with it left out (and the whole order)", !!r && r.off.includes("nozzles") && r.off.includes("contents") && r.order[0] === "cover" && r.order.length === 26, JSON.stringify(o)); }
+      check("unticking a section sends SetReport with it left out (and the whole order)", !!r && r.off.includes("nozzles") && r.off.includes("contents") && r.order[0] === "cover" && r.order.length === 27, JSON.stringify(o)); }
     { const hs = await heads();
       check("… and the Report page leaves it out, the rest numbered again", !hs.some(h => h.includes("Nozzle loads")) && hs.filter(h => /^\d+\. /.test(h)).every((h, i) => h.startsWith(`${i + 1}. `)), JSON.stringify(hs)); }
     check("… a report choice leaves the results up to date", !((await p.textContent(".rsheet")) ?? "").includes("Analyze the model (F5)"));
@@ -1444,7 +1446,7 @@ const shots = process.env.SHOTS;
     { const t = await p.$$eval(".pprev .ppage", ps => ps.map(x => x.textContent).join(" "));
       const rows = await p.$$eval('.pprev .ppage .rfull[data-t="stress"] tbody tr', els => els.length);
       if (shots) await p.screenshot({ path: `${shots}/report-builder.png` });
-      check("the Print page has the builder under the report's sections", (await p.textContent(".pset")).includes("The report's sections") && (await p.$$(".pset .rbuild .rbrow")).length === 26);
+      check("the Print page has the builder under the report's sections", (await p.textContent(".pset")).includes("The report's sections") && (await p.$$(".pset .rbuild .rbrow")).length === 27);
       check("… and the printout follows it: no nozzle loads, the cases before the input, the notes, every stress row", !/\d+\. Nozzle loads/.test(t) && t.indexOf("1. Load cases") >= 0 && t.indexOf("1. Load cases") < t.indexOf("2. Input") && t.includes("2027 turnaround") && rows === sus.stresses.length, `${t.indexOf("1. Load cases")} ${t.indexOf("2. Input")} ${rows}`); }
     await p.click('.pset .rbrow[data-k="checked"] input'); await p.waitForTimeout(1500);
     check("unticking a section on the Print page takes it out of the printout", !(await p.$$eval(".pprev .ppage", ps => ps.map(x => x.textContent).join(" "))).includes("What was checked, and what was not") && (await lastOp())?.SetReport?.report?.off.includes("checked"));
@@ -1906,6 +1908,75 @@ const shots = process.env.SHOTS;
     check("an empty model is not compared, and says why", ((await p.textContent("#toast")) ?? "").includes("Open or make a model first") && await p.evaluate(n => window.__calls.filter(c => c[0] === "compare_with").length === n, c0));
     await p.keyboard.press("Control+k"); await p.waitForTimeout(150); await p.keyboard.type("compare");
     check("Tell Me finds Compare with another model", ((await p.textContent(".pal .pl")) ?? "").includes("Compare with another model"));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100); }
+
+  // 0.8.8: the pressure checks: external pressure on a jacket's core and during the jacket's test,
+  // the pressure test of each line condition, thick walls, and their inputs in Pipes, Materials and
+  // the analysis settings.
+  { await open("jacketed"); await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(300);
+    await p.click('.rtabs button:text-is("Summary")'); await p.waitForTimeout(200);
+    const rj = fix.results.jacketed.pressure;
+    check("0.8.8: the summary has an external pressure line, incomplete (not a pass) while the code check is not made", !!(await p.$("tr.psum-ext")) && ((await p.textContent("tr.psum-ext")) ?? "").includes("INCOMPLETE"), (await p.textContent("tr.psum-ext")) ?? "none");
+    check("… and the status strip says the code check was not made, never every check passes", (await p.getAttribute(".astate", "data-state")) === "excluded" && ((await p.getAttribute(".astate", "title")) ?? "").includes("external pressure code check"), (await p.getAttribute(".astate", "title")) ?? "");
+    await p.click('.rtabs button:text-is("Pressure")'); await p.waitForTimeout(300);
+    const rows = await p.$$(".prtab.ext tbody tr");
+    check("… the Pressure tab lists every external pressure check the engine made", rj.external.length > 0 && rows.length === rj.external.length, `${rows.length} of ${rj.external.length}`);
+    { const x = rj.external.find(x => x.case === 2), t = (await p.textContent(`.prtab.ext tbody tr:nth-child(${rj.external.indexOf(x) + 1})`)) ?? "";
+      check("… the core under its jacket in case 2: 3.5 bar, the collapse pressures in bar, its lobes", t.includes("core") && t.includes("3.5") && t.includes(`(${x.n})`) && t.includes(String(Math.round(x.p_cr / 1e5))), t); }
+    check("… the code check reads not checked (grey) without the chart factors, with the reason", (await p.$$eval(".prtab.ext td.pcode span.nchk", els => els.length)) === rj.external.length && ((await p.textContent(".pnocode")) ?? "").includes("chart factors"));
+    check("… the jacket's test on the empty core is listed", ((await p.textContent(".prtab.ext")) ?? "").includes("jacket test") && rj.external.some(x => x.case === 0));
+    check("… no case tabs over it", !(await p.$(".ctabs")));
+    check("… each line condition with a test pressure has its test", (await p.$$(".ptest")).length === rj.tests.length && rj.tests.length > 0 && ((await p.textContent(".ptest")) ?? "").includes("Minimum 1.5 P ST/S"));
+    // The pump example has the hydrotest case, so the longitudinal limit comes from it.
+    await open("pump"); await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(300);
+    await p.click('.rtabs button:text-is("Pressure")'); await p.waitForTimeout(300);
+    { const t0 = fix.results.pump.pressure.tests[0], t = (await p.textContent(".ptest")) ?? "";
+      check("… the pump's test: given, minimum, the hoop and longitudinal limits from the engine, in bar", t0.long_cap !== null && t0.hoop_cap !== null && t.includes(num4(t0.given / 1e5)) && t.includes(num4(t0.required / 1e5)) && t.includes(num4(t0.hoop_cap / 1e5)) && t.includes(num4(t0.long_cap / 1e5)), t.slice(0, 400));
+      check("… a limit not checked says so (no flange rating on the line, or one given)", t0.rating_cap !== null || t.includes("NOT CHECKED")); }
+    // A thick wall (the engine's result patched in): special consideration with Lamé's stresses.
+    await open("lbend");
+    await p.evaluate(() => { window.__patchResults = r => { const w = r.walls[0]; if (w) { w.thick = true; w.pass = false; w.special = "P/(SE) > 0.385"; w.lame = [{ r: 0.07, radial: -5e7, hoop: 1.2e8, axial: 3.5e7, vm: 1.47e8, tresca: 1.7e8 }, { r: 0.084, radial: 0, hoop: 7e7, axial: 3.5e7, vm: 6.1e7, tresca: 7e7 }]; } return r; }; });
+    await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(300);
+    await p.click('.rtabs button:text-is("Minimum wall")'); await p.waitForTimeout(200);
+    check("… a thick wall reads special consideration, not a plain fail", ((await p.textContent(".rtable")) ?? "").includes("SPECIAL CONSIDERATION") && ((await p.textContent(".rtable")) ?? "").includes("P/(SE) > 0.385"));
+    await p.click('.rtabs button:text-is("Pressure")'); await p.waitForTimeout(200);
+    { const t = (await p.textContent(".pthick")) ?? "";
+      check("… with Lamé's stresses at the bore and outside in MPa", t.includes("bore") && t.includes("outside") && t.includes("120") && t.includes("147"), t); }
+    check("… and the status strip counts it as not checked, never a pass", ((await p.getAttribute(".astate", "title")) ?? "").includes("special consideration") && (await p.getAttribute(".astate", "data-state")) !== "done", (await p.getAttribute(".astate", "title")) ?? "");
+    await p.click('.side button[title="Report"]').catch(() => {}); await p.waitForTimeout(400);
+    { const hs = await p.$$eval(".rsheet .preport h3", els => els.map(e => e.textContent));
+      check("… the report has the pressure section", hs.some(h => /^\d+\. External pressure, pressure test and thick wall$/.test(h)), JSON.stringify(hs)); }
+    await p.evaluate(() => { window.__patchResults = null; });
+    // The inputs: the pipe's stiffeners and chart factors, the yield's source, and the settings.
+    await p.click('.side button[title="Route"]').catch(() => {}); await p.waitForTimeout(200);
+    await p.click('.tabs > button:text-is("Properties")'); await p.waitForTimeout(100);
+    await p.click('.ribbon button[title="Pipes"]'); await p.waitForTimeout(300);
+    { const f = await p.$(".dlg input.pug-a"); await f.fill("0.0002"); await f.press("Tab"); await p.waitForTimeout(250); }
+    { const q = (await lastOp())?.Set?.item?.Pipe; check("0.8.8: Pipes sends the chart factor A", q?.ug28?.a === 0.0002 && q.ug28.b === 0, JSON.stringify(q?.ug28)); }
+    { const f = await p.$('.dlg .iprow:has(label:has-text("Stiffener spacing")) input'); await f.fill("3000"); await f.press("Tab"); await p.waitForTimeout(250); }
+    { const q = (await lastOp())?.Set?.item?.Pipe; check("… and the stiffener spacing in m", Math.abs((q?.stiffener ?? 0) - 3) < 1e-12, JSON.stringify(q)); }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    await p.click('.ribbon button[title="Materials"]'); await p.waitForTimeout(300);
+    check("… Materials has the yield table, filled in", (await p.$$(".dlg .myield .ptbl tbody tr")).length > 1 && ((await p.textContent(".dlg")) ?? "").includes("check them against your material specification"));
+    { const f = await p.$(".dlg input.msysrc"); await f.fill("Mill certificate 123"); await f.press("Tab"); await p.waitForTimeout(250); }
+    check("… and sends its source", (await lastOp())?.Set?.item?.Material?.sy_source === "Mill certificate 123");
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    await open("lbend");
+    // The model's settings: the tree's root opens them in the Inspector card.
+    await p.click(".tree .troot"); await p.waitForTimeout(200);
+    { const f = await p.$("#extfs"); await f.fill("2.5"); await f.press("Tab"); await p.waitForTimeout(250); }
+    check("… Analysis settings send the external pressure design factor", (await lastOp())?.SetSettings?.s?.ext_factor === 2.5);
+    await p.selectOption("#testkind", "pneumatic"); await p.waitForTimeout(250);
+    check("… the kind of test", (await lastOp())?.SetSettings?.s?.test === "pneumatic");
+    await p.click("#testamb"); await p.waitForTimeout(250);
+    check("… a test temperature of its own (from the installed one)", ((await lastOp())?.SetSettings?.s?.test_t ?? 0) > 0 && !!(await p.$('.insp .iprow:has(label:has-text("Test temperature")) input')));
+    await p.click("#chapter9"); await p.waitForTimeout(250);
+    check("… and high pressure service", (await lastOp())?.SetSettings?.s?.chapter9 === true);
+    await p.click('.insp h4:has-text("Pressure") button.help'); await p.waitForTimeout(200);
+    check("… with a help card", ((await p.textContent(".dlg")) ?? "").includes("Results › Pressure"));
     await p.keyboard.press("Escape"); await p.waitForTimeout(100); }
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));

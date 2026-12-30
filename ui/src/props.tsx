@@ -110,14 +110,27 @@ export const pipes = (focus?: number) => openDialog(() => {
         <div class="two"><F l="Insulation thickness" q="len" v={p.ins_t} set={ins_t => put({ ins_t })} /><F l="Insulation density" q="density" v={p.ins_rho} set={ins_rho => put({ ins_rho })} /></div>
         <div class="two"><F l="Cladding thickness" q="len" v={p.clad_t} set={clad_t => put({ clad_t })} /><F l="Cladding density" q="density" v={p.clad_rho} set={clad_rho => put({ clad_rho })} /></div>
         <F l="Contents density" q="density" v={p.fluid_rho} set={fluid_rho => put({ fluid_rho })} hint="0 for gas or an empty line; water is 1000 kg/m³ (62.4 lb/ft³). The hydrotest fills the line with water." />
+        {/* 0.8.8: external pressure: stiffeners, ovality and the code's chart factors (the user's). */}
+        <h4 class="psub">External pressure <span class="muted small">(vacuum, a jacket on its core)</span></h4>
+        <div class="two"><F l="Stiffener spacing (0 = none)" q="coord" v={p.stiffener ?? 0} set={stiffener => put({ stiffener })} hint="Rings or other circumferential stiffeners only: ordinary supports are not stiffeners." />
+          <div class="iprow"><label>Initial ovality<span class="unit">%</span></label><In class="mono povality" value={num((p.ovality ?? 0.005) * 100, 4)} onChange={numIn(v => v >= 0 && v < 20 ? put({ ovality: v / 100 }) : toast("The ovality is from 0 to 20 %."), () => num((p.ovality ?? 0.005) * 100, 4))} /><span class="hint">(Dmax − Dmin)/D; 0.5 % is a typical value: check.</span></div></div>
+        <div class="two"><div class="iprow"><label>Fabrication factor αf</label><In class="mono" value={p.alpha_f ?? 1} onChange={numIn(v => v > 0 && v <= 1.5 ? put({ alpha_f: v }) : toast("The fabrication factor is above 0 and at most 1.5."), () => p.alpha_f ?? 1)} /></div><span /></div>
+        <p class="muted small">The code check of para. 304.1.3 (UG-28(c)) needs the chart factors from your code edition for this pipe: A for its length and Do/t, B for its material and temperature. None given: only the collapse screening is made, and the code check reads not checked.</p>
+        <div class="two"><div class="iprow"><label>Chart factor A</label><In class="mono pug-a" value={p.ug28?.a ?? 0} onChange={numIn(v => v >= 0 && v <= 0.1 ? put({ ug28: { ...UG0, ...p.ug28, a: v } }) : toast("A is from 0 to 0.1."), () => p.ug28?.a ?? 0)} /></div>
+          <F l="Chart factor B (0 = not given)" q="stress" v={p.ug28?.b ?? 0} set={b => b >= 0 ? put({ ug28: { ...UG0, ...p.ug28, b } }) : toast("B is 0 or more.")} /></div>
+        <div class="two"><label class="chk"><input type="checkbox" class="pug-left" checked={!!p.ug28?.left} onChange={e => put({ ug28: { ...UG0, ...p.ug28, left: e.currentTarget.checked } })} />A lies left of the material curve (pa = 2AE/(3 Do/t))</label>
+          <F l="E for that branch (0 = the material's)" q="modulus" v={p.ug28?.e ?? 0} set={e => e >= 0 ? put({ ug28: { ...UG0, ...p.ug28, e } }) : toast("E is 0 or more.")} /></div>
+        <div class="iprow"><label>Chart and edition</label><input class="msrc pug-src" value={p.ug28?.source ?? ""} placeholder="not stated" onChange={e => put({ ug28: { ...UG0, ...p.ug28, source: e.currentTarget.value.trim() } })} /></div>
         <table class="vmini"><tbody><tr><td>Inside diameter</td><td class="r">{num(toU("len", p.od - 2 * p.wall), 5)} {unit("len")}</td></tr><tr><td>Wall after corrosion and mill tolerance</td><td class="r">{num(toU("len", p.wall * (1 - p.mill) - p.corrosion), 4)} {unit("len")}</td></tr></tbody></table>
       </>}</Manager>
     </Dialog>
   );
 });
 
-/** A table of [temperature, value] rows. */
-const TTable = (p: { l: string; q: Q; rows: [number, number][]; set: (r: [number, number][]) => void; scale?: number }) => {
+const UG0 = { a: 0, b: 0, e: 0, left: false, source: "" };
+
+/** A table of [temperature, value] rows (`empty`: it may have none, and starts from that row). */
+const TTable = (p: { l: string; q: Q; rows: [number, number][]; set: (r: [number, number][]) => void; scale?: number; empty?: [number, number] }) => {
   const s = p.scale ?? 1;
   return <div class="ttab"><h4>{p.l}</h4>
     <table class="ptbl"><thead><tr><th>{unit("temp")}</th><th>{p.q === "expansion" ? unit("expansion") : unit(p.q)}</th><th /></tr></thead><tbody>
@@ -125,8 +138,9 @@ const TTable = (p: { l: string; q: Q; rows: [number, number][]; set: (r: [number
       <Index each={p.rows}>{(r, i) => <tr>
         <td><In class="mono" value={num(toU("temp", r()[0]), 5)} onChange={numInQ("temp", v => p.set(p.rows.map((x, k) => k === i ? [fromU("temp", v), x[1]] : x) as [number, number][]), () => num(toU("temp", r()[0]), 5))} /></td>
         <td><In class="mono" value={num(toU(p.q, r()[1]) * s, 5)} onChange={numIn(v => p.set(p.rows.map((x, k) => k === i ? [x[0], fromU(p.q, v / s)] : x) as [number, number][]), () => num(toU(p.q, r()[1]) * s, 5))} /></td>
-        <td><button class="x" title="Remove this row" disabled={p.rows.length < 2} onClick={() => p.set(p.rows.filter((_, k) => k !== i))}>×</button></td></tr>}</Index></tbody></table>
-    <button class="btn sm" onClick={() => { const l = p.rows[p.rows.length - 1]; p.set([...p.rows, [l[0] + 50, l[1]]]); }}>Add a row</button></div>;
+        <td><button class="x" title="Remove this row" disabled={p.rows.length < (p.empty ? 1 : 2)} onClick={() => p.set(p.rows.filter((_, k) => k !== i))}>×</button></td></tr>}</Index></tbody></table>
+    <Show when={!p.rows.length}><p class="muted small">None given.</p></Show>
+    <button class="btn sm" onClick={() => { const l = p.rows[p.rows.length - 1]; p.set(l ? [...p.rows, [l[0] + 50, l[1]]] : [p.empty!]); }}>Add a row</button></div>;
 };
 
 /** A material property against temperature as a small line chart (0.6.6), from its table. */
@@ -150,7 +164,7 @@ export const materials = (focus?: number) => openDialog(() => {
   const [L] = createResource(library);
   const put = (x: Partial<Material>) => { const p = list().find(y => y.id === cur()); return p ? act({ Set: { item: { Material: { ...p, ...x } } } }) : false; };
   const add = async () => { const p = list().find(y => y.id === cur()) ?? list()[0]; const o = await act({ Add: { item: { Material: { ...p, id: 0, name: `${p.name} (copy)`, source: "Your own values" } }, after: null } }); if (o?.created.length) setCur(o.created[0]); };
-  const fromLib = async (id: string) => { const x = L()?.materials.find(y => y.id === id); if (!x) return; const o = await act({ Add: { item: { Material: { id: 0, name: x.name, rho: x.rho, nu: x.nu, e: x.e, alpha: x.alpha, allow: x.allow, quality: 1, weld: 1, y: 0.4, source: x.source } }, after: null } }); if (o?.created.length) setCur(o.created[0]); };
+  const fromLib = async (id: string) => { const x = L()?.materials.find(y => y.id === id); if (!x) return; const o = await act({ Add: { item: { Material: { id: 0, name: x.name, rho: x.rho, nu: x.nu, e: x.e, alpha: x.alpha, allow: x.allow, quality: 1, weld: 1, y: 0.4, source: x.source, sy: x.yield_t ?? [], sy_source: x.yield_t?.length ? "Typical minimum yield for the material family against temperature: check against your material specification." : "" } }, after: null } }); if (o?.created.length) setCur(o.created[0]); };
   return (
     <Dialog title="Materials" wide help="materials">
       <Manager list={list} cur={cur} setCur={setCur} add={add} del={() => act({ Delete: { ids: [cur()] } }).then(o => o && setCur(list()[0]?.id ?? 0))} used={usedBy("material")}
@@ -164,6 +178,10 @@ export const materials = (focus?: number) => openDialog(() => {
           <div class="iprow"><label>Weld strength factor W</label><In class="mono" value={x.weld} onChange={numIn(v => put({ weld: v }), () => x.weld)} /></div>
           <div class="iprow"><label>Coefficient Y</label><In class="mono" value={x.y} onChange={numIn(v => put({ y: v }), () => x.y)} /></div></div>
         <div class="iprow"><label>Source of the allowable stresses</label><input class="msrc" value={x.allow_source ?? ""} placeholder="not stated (typical values)" onChange={e => put({ allow_source: e.currentTarget.value.trim() })} /></div>
+        {/* 0.8.8: the yield, for the pressure test's limits and the external pressure collapse. */}
+        <div class="two myield"><TTable l="Yield strength Sy" q="stress" rows={x.sy ?? []} set={sy => put({ sy })} empty={[294.15, 240e6]} /><Curve l="Sy" q="stress" rows={x.sy ?? []} /></div>
+        <p class="muted small">The yield sets the pressure test's limits and the external pressure collapse; with none, those checks are not made. The values filled in are typical minimums for the family: check them against your material specification.</p>
+        <div class="iprow"><label>Source of the yield strengths</label><input class="msrc msysrc" value={x.sy_source ?? ""} placeholder="not stated" onChange={e => put({ sy_source: e.currentTarget.value.trim() })} /></div>
         <div class="iprow"><label>Source</label><textarea rows="3" value={x.source} onChange={e => put({ source: e.currentTarget.value })} /></div>
       </>}</Manager>
     </Dialog>

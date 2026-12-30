@@ -296,6 +296,15 @@ const ModelPanel = () => {
       <label class="chk"><input type="checkbox" checked={m().settings.hydro} onChange={e => C.settings({ hydro: e.currentTarget.checked })} />Hydrotest case</label>
       <div class="iprow"><label>Node number step</label><input class="mono" value={m().settings.step} onChange={numIn(v => v >= 1 && v % 1 === 0 && C.settings({ step: v }), () => m().settings.step)} /></div>
     </Sec>
+    {/* 0.8.8: external pressure, the pressure test and high pressure service. */}
+    <Sec t="Pressure" h="pressure">
+      <div class="iprow"><label>External pressure: design factor on the collapse</label><input class="mono" id="extfs" value={m().settings.ext_factor ?? 3} onChange={numIn(v => v >= 1 && v <= 10 ? C.settings({ ext_factor: v }) : toast("The design factor is from 1 to 10."), () => m().settings.ext_factor ?? 3)} /><span class="hint">The collapse with yield and ovality divided by this is the screening allowable (3, as for vessels). It is a screening, not the code's allowable.</span></div>
+      <div class="iprow"><label>Pressure test</label><select id="testkind" onChange={e => C.settings({ test: e.currentTarget.value as "hydrostatic" | "pneumatic" })}><option value="hydrostatic" selected={(m().settings.test ?? "hydrostatic") === "hydrostatic"}>Hydrostatic (water)</option><option value="pneumatic" selected={m().settings.test === "pneumatic"}>Pneumatic (gas)</option></select><span class="hint">The test pressure of each line condition is taken at its highest point.</span></div>
+      <label class="chk"><input type="checkbox" id="testamb" checked={!(m().settings.test_t ?? 0)} onChange={e => C.settings({ test_t: e.currentTarget.checked ? 0 : m().settings.ambient })} />Test at the installed temperature</label>
+      <Show when={(m().settings.test_t ?? 0) > 0}><F l="Test temperature" q="temp" v={m().settings.test_t!} set={test_t => test_t > 0 ? C.settings({ test_t }) : toast("The test temperature must be above absolute zero.")} /></Show>
+      <label class="chk"><input type="checkbox" id="chapter9" checked={!!m().settings.chapter9} onChange={e => C.settings({ chapter9: e.currentTarget.checked })} />High pressure service (Chapter IX)</label>
+      <p class="muted small">High pressure service: the minimum wall by K304.1.2 eq. 34a, t = D/2 (1 − e^(−P/S)), with your own allowables for high pressure service in Materials (the typical values filled in are not those); no D/6 limit. Designating a line high pressure service is your decision.</p>
+    </Sec>
     <Sec t="Occasional loads" h="occasional">
       <Show when={!(m().settings.wind_profile ?? []).length}><F l="Design wind pressure (0 = no wind)" q="wpress" v={m().settings.wind_q} set={wind_q => C.settings({ wind_q })} /></Show>
       <WindProfile />

@@ -180,7 +180,7 @@ pub fn preflight_with(m: &Model, geom: &Result<Geom, String>) -> Vec<Issue> {
     let mut said = std::collections::HashSet::new();
     for x in &ext {
         let Some(e) = m.elements.iter().find(|e| e.id == x.element) else { continue };
-        if x.code_allow.is_none() && said.insert(("code", e.pipe)) {
+        if x.code_allow.is_none() && x.code_why.contains("chart factors from your code edition") && said.insert(("code", e.pipe)) {
             let pn = m.pipe(e.pipe).map_or(String::new(), |p| p.name.clone());
             out.push(Issue { element: Some(e.id), ..issue("other", "warning", format!("Element {} is under external pressure ({:.3} bar in {}), but {pn} has no chart factors A and B from your code edition: the code check (para. 304.1.3) is not made, only the collapse screening. Give them in Pipes.", el_name(e.id), x.dp / 1e5, if x.case == 0 { "the jacket's test".into() } else { format!("case {}", x.case) })) });
         }

@@ -372,7 +372,10 @@ fn ext_row(m: &Model, element: u32, case: u8, at: &'static str, dp: f64, temp: f
     let x = od / t;
     let ug = &pipe.ug28;
     let (mut code_allow, mut code_branch, mut code_s, mut code_why) = (None, "", None, String::new());
-    if ug.given() {
+    if m.settings.code == crate::code::PipingCode::European {
+        // The European standard has external pressure rules of its own, not implemented here.
+        code_why = "not checked: the European piping standard's own external pressure rules are not implemented".into();
+    } else if ug.given() {
         let s = match (at_t(&mat.allow, temp), fy) {
             (Some(sa), Some(fy)) => Some((2.0 * sa).min(0.9 * fy)),
             _ => None,
@@ -456,6 +459,10 @@ pub fn test_temperature(m: &Model) -> f64 {
 /// The pressure test of every line condition with a test pressure, from the analysis geometry and
 /// (for the longitudinal limit) the hydrotest case's forces.
 pub fn tests(m: &Model, g: &Geom, cases: &[CaseResult]) -> Vec<TestRow> {
+    // The test's equations are the process piping code's (para. 345).
+    if m.settings.code != crate::code::PipingCode::Process {
+        return vec![];
+    }
     let tt = test_temperature(m);
     let pneu = m.settings.test == TestKind::Pneumatic;
     let used = crate::cases::used(m);
@@ -641,9 +648,16 @@ pub fn check(m: &Model, g: &Geom, cases: &[CaseResult]) -> PressureResults {
     let external = external(m);
     let tests = tests(m, g, cases);
     let mut notes = vec![];
+    if m.settings.code != crate::code::PipingCode::Process && m.conds.iter().any(|c| c.hydro > 0.0) {
+        notes.push("The pressure test is not checked: its equations here are the process piping code's (para. 345); check the test pressure against your own code.".into());
+    }
     let nocode = external.iter().filter(|r| r.code_allow.is_none()).count();
     if nocode > 0 {
-        notes.push(format!("External pressure by ASME B31.3 para. 304.1.3: {nocode} of {} checks not made without the chart factors A and B from your code edition (Pipes); the collapse screening is not a code allowable.", external.len()));
+        notes.push(if m.settings.code == crate::code::PipingCode::European {
+            format!("External pressure: the code check of {nocode} places is not made (the European piping standard's own rules are not implemented); the collapse screening is not a code allowable.")
+        } else {
+            format!("External pressure by para. 304.1.3 (UG-28(c)): {nocode} of {} checks not made without the chart factors A and B from your code edition (Pipes); the collapse screening is not a code allowable.", external.len())
+        });
     }
     let noy = external.iter().filter(|r| r.pc.is_none()).count();
     if noy > 0 {
@@ -960,5 +974,25 @@ mod tests {
         assert!(back.materials[0].sy.is_empty());
         let s = &back.settings;
         assert!(s.ext_factor == 3.0 && s.test == TestKind::Hydrostatic && s.test_t == 0.0 && !s.chapter9);
+    }
+
+    #[test]
+    fn other_codes_say_what_is_not_theirs() {
+        // The power piping example has a test pressure: the test's equations are the process piping
+        // code's, so it is not checked, and the notes say so.
+        let m = crate::examples::get("power").unwrap();
+        let r = crate::solve::analyze(&m).unwrap();
+        assert!(r.pressure.tests.is_empty() && r.pressure.notes.iter().any(|n| n.contains("pressure test is not checked")));
+        // The European standard: the screening runs, the code check is not made.
+        let mut d = line(100.0, -101_325.0);
+        d.m.settings.code = crate::code::PipingCode::European;
+        let r = crate::solve::analyze(&d.m).unwrap();
+        let x = &r.pressure.external[0];
+        assert!(x.screen_pass.is_some() && x.code_allow.is_none() && x.code_why.contains("European"));
+        // Its walls: D/6 only (P/(SE) > 0.385 is the process piping code's).
+        let mut d = line(21.0, 400e5);
+        d.m.settings.code = crate::code::PipingCode::Power;
+        let r = crate::solve::analyze(&d.m).unwrap();
+        assert!(r.walls.iter().all(|w| w.special.is_empty() || w.special == "t ≥ D/6"));
     }
 }

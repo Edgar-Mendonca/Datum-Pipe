@@ -116,7 +116,7 @@ pub fn basis(m: &Model) -> Basis {
     if !ext.is_empty() {
         rows.push(row("External pressure", format!("vacuum and a jacket's pressure on its core, at the minimum wall: elastic collapse by the von Mises equation between stiffeners (the long tube without), collapse with yield and ovality by the DNV-ST-F101 equations divided by {} (a screening, not a code allowable); the code check of para. 304.1.3 by UG-28(c) only with your chart factors", s.ext_factor)));
     }
-    let tests = m.conds.iter().any(|c| c.hydro > 0.0 && m.elements.iter().any(|e| e.cond == c.id || m.jackets.iter().any(|j| j.id == e.jacket && j.cond == c.id)));
+    let tests = s.code == PipingCode::Process && m.conds.iter().any(|c| c.hydro > 0.0 && m.elements.iter().any(|e| e.cond == c.id || m.jackets.iter().any(|j| j.id == e.jacket && j.cond == c.id)));
     if tests {
         rows.push(row("Pressure test", format!("{}, at {}: the minimum {} and the limits of para. 345.2.1(a) (hoop yield at the bore by Lamé, the longitudinal yield in the hydrotest case, 1.5 × a flange rating), the given pressure taken at the line's highest point{}", if s.test == crate::pressure::TestKind::Pneumatic { "pneumatic" } else { "hydrostatic" }, if s.test_t > 0.0 { format!("{:.0} °C", s.test_t - crate::model::K0) } else { "the installed temperature".into() }, if s.test == crate::pressure::TestKind::Pneumatic { "1.1 P, the upper limit the lesser of 1.33 P and 0.9 × those limits" } else { "1.5 P ST/S" }, if s.test == crate::pressure::TestKind::Pneumatic { "" } else { " with the water's static head below it" })));
     }

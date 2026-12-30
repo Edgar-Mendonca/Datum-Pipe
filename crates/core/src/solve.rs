@@ -3210,7 +3210,14 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                     let mut w = if k9 {
                         code::wall_chapter9(e.id, c as u8 + 1, cond.p[c], cond.t[c], s, q.od, q.wall, q.corrosion, q.mill, at)
                     } else {
-                        code::wall_at(e.id, c as u8 + 1, cond.p[c], cond.t[c], s, q.od, q.wall, q.corrosion, q.mill, mat.quality, mat.weld, m.settings.code.wall_y(mat.y), i, at)
+                        let mut w = code::wall_at(e.id, c as u8 + 1, cond.p[c], cond.t[c], s, q.od, q.wall, q.corrosion, q.mill, mat.quality, mat.weld, m.settings.code.wall_y(mat.y), i, at);
+                        // P/(SE) > 0.385 is the process piping code's limit; D/6 applies to all.
+                        if m.settings.code != code::PipingCode::Process && w.special == "P/(SE) > 0.385" {
+                            (w.thick, w.special, w.pass) = (false, "", w.ratio <= 1.0 + 1e-12);
+                        } else if m.settings.code != code::PipingCode::Process && w.thick {
+                            w.special = "t ≥ D/6";
+                        }
+                        w
                     };
                     if w.thick {
                         let b = q.od / 2.0;

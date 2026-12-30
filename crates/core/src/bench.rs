@@ -9,7 +9,7 @@
 //! thermal growth, a steam turbine's nozzle criteria with its nozzle loads by statics, a
 //! flange's equivalent pressure, a relief valve's thrust at an open end, a cantilever from a
 //! flexible nozzle (springs in series), an expansion joint's rates and pressure thrust, wind that changes with height in both
-//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, a spring hanger sized over two of them, metric sizes, jacketed pipe, and the spectrum's missing mass and own spectra by direction, and load patterns and contents per load case, the modes in an operating state, slip joints that stick or slide, a slider on friction between springs, a span with a mid-span spring, and equilibrium far from the origin. `run()` gives the rows of Help › Verification; the test fails on any row
+//! directions, a vertical vessel's shell and heads, a vessel nozzle's reinforcement, a horizontal vessel on two saddles, a vertical vessel on a skirt, a bolted cover, lifting lugs, a vessel nozzle under its piping's loads, a vessel under full vacuum, a pipe span's natural frequencies, a cantilever in a response spectrum, a heavy tip mass driven harmonically, load combinations by each rule, design support loads over the load cases, the sustained case with the operating support states, a thermowell's frequencies and stresses, up to nine operating cases, a spring hanger sized over two of them, metric sizes, jacketed pipe, and the spectrum's missing mass and own spectra by direction, and load patterns and contents per load case, the modes in an operating state, slip joints that stick or slide, a slider on friction between springs, a span with a mid-span spring, equilibrium far from the origin, and (0.8.8) pipe under external pressure (collapse between stiffeners, with yield and ovality, and by chart factors given), the pressure test's minimum and limits, Lamé's thick cylinder and the high pressure wall. `run()` gives the rows of Help › Verification; the test fails on any row
 //! over its tolerance, so the report is always true for the version that runs it.
 
 use crate::doc::{Item, Op};
@@ -140,6 +140,28 @@ fn heated(name: &str, legs: &[(f64, f64)], t_c: f64) -> Model {
 /// The thermal strain from 21 °C to 200 °C by hand: the mean coefficient at 200 °C in the carbon
 /// steel table (12.3 µm/m·K) times 179 K.
 const STRAIN_200: f64 = 12.3e-6 * 179.0;
+
+/// A straight pipe for the pressure benchmarks (0.8.8): elements of `len` m along X from node 10,
+/// held by anchors at both ends, of outside diameter `od` and wall `t` with no mill tolerance or
+/// corrosion; its material's modulus `e` and yield `sy` at `tc` °C (one row each), and operating
+/// case 1 at `tc` and gauge pressure `p`.
+fn press_pipe(name: &str, lens: &[f64], od: f64, t: f64, e: f64, sy: f64, tc: f64, p: f64) -> crate::doc::Doc {
+    let rows: Vec<(u32, u32, f64, f64, f64)> = lens.iter().enumerate().map(|(i, l)| (10 + 10 * i as u32, 20 + 10 * i as u32, *l, 0.0, 0.0)).collect();
+    let mut d = table(name, &rows);
+    let mut q = d.m.pipes[0].clone();
+    (q.od, q.wall, q.mill, q.corrosion, q.nps, q.sched) = (od, t, 0.0, 0.0, String::new(), String::new());
+    d.apply(Op::Set { item: Item::Pipe(q) }).unwrap();
+    let mut mat = d.m.materials[0].clone();
+    mat.e = vec![[K0 + tc, e]];
+    mat.sy = vec![[K0 + tc, sy]];
+    mat.nu = 0.3;
+    d.apply(Op::Set { item: Item::Material(mat) }).unwrap();
+    let mut c = d.m.conds[0].clone();
+    c.t[0] = K0 + tc;
+    c.p[0] = p;
+    d.apply(Op::Set { item: Item::Cond(c) }).unwrap();
+    d
+}
 
 pub fn run() -> Vec<Check> {
     let mut out = vec![];
@@ -1895,6 +1917,225 @@ pub fn run() -> Vec<Check> {
             }
         }
     }
+    // 60 (0.8.8). External pressure: elastic collapse between stiffeners by the von Mises
+    //     equation (minimised over the lobes), and with yield and 1 % ovality by the DNV-ST-F101
+    //     equations, on three constructed fixtures (ν 0.3, αf 1, no allowance on the wall): 12"
+    //     (323.85 × 9.525 mm) under full vacuum with stiffeners 3 m apart at 20 °C (E 200 GPa, fy
+    //     240 MPa); 24" (609.6 × 9.525) under full vacuum, 6 m, 200 °C (185 GPa, 200 MPa); and a 6"
+    //     core (168.3 × 7.11) in an 8" jacket at 8 bar with the core at 0, 2 m, 200 °C.
+    {
+        let src = "Kennedy and Venard, ORNL-TM-166 (1962), eq. 1, and the DNV-ST-F101 collapse equations, by hand";
+        let fixtures = [
+            ("12\" STD under full vacuum", 0.323_85, 0.009_525, 3.0, 200e9, 240e6, 20.0, [12.231_417_190, 12.597_943_525, 11.183_605_729, 14.117_647_059, 8.005_489_663]),
+            ("24\" STD under full vacuum", 0.6096, 0.009_525, 6.0, 185e9, 200e6, 200.0, [1.626_067_926, 1.721_953_630, 1.551_030_756, 6.25, 1.329_808_307]),
+            ("6\" core under its jacket's 8 bar", 0.1683, 0.007_11, 2.0, 185e9, 200e6, 200.0, [34.894_328_726, 35.291_976_395, 30.656_091_666, 16.898_395_722, 13.670_042_676]),
+        ];
+        for (k, (label, od, t, l, e, fy, tc, want)) in fixtures.into_iter().enumerate() {
+            let name = format!("External pressure: {label}");
+            let jacket = k == 2;
+            let mut d = press_pipe(&name, &[3.0, 3.0], od, t, e, fy, tc, if jacket { 0.0 } else { -101_325.0 });
+            let mut q = d.m.pipes[0].clone();
+            (q.stiffener, q.ovality) = (l, 0.01);
+            if k == 0 {
+                // The chart factors of the UG-28 arithmetic (62): Do/t = 34.
+                q.ug28 = crate::pressure::Ug28 { a: 0.0002, b: 20e6, e: 0.0, left: false, source: "constructed".into() };
+            }
+            d.apply(Op::Set { item: Item::Pipe(q) }).unwrap();
+            if jacket {
+                let jp = Pipe { id: 0, name: "8\" jacket".into(), od: 0.2191, wall: 0.008_18, ..Pipe::default() };
+                add(&mut d, Item::Pipe(jp));
+                let jp = d.m.pipes.last().unwrap().id;
+                let mut c = d.m.conds[0].clone();
+                (c.id, c.name, c.p[0]) = (0, "Jacket".into(), 0.8e6);
+                add(&mut d, Item::Cond(c));
+                let jc = d.m.conds.last().unwrap().id;
+                let mat = d.m.materials[0].id;
+                d.apply(Op::SetJackets { list: vec![crate::model::Jacket { id: 1, name: "Jacket".into(), pipe: jp, material: mat, cond: jc }] }).unwrap();
+                for el in d.m.elements.clone() {
+                    d.apply(Op::Set { item: Item::Element(crate::model::Element { jacket: 1, ..el }) }).unwrap();
+                }
+            }
+            anchor(&mut d, 10);
+            anchor(&mut d, 30);
+            let r = analyze(&d.m).unwrap();
+            let x = r.pressure.external.iter().find(|x| x.case == 1 && x.at != "jacket");
+            let g = |f: &dyn Fn(&crate::pressure::ExtRow) -> f64| x.map_or(f64::NAN, f);
+            out.push(row(60, &name, "Differential pressure", "press", if jacket { 0.8e6 } else { 101_325.0 }, g(&|x| x.dp), 1e-12, if jacket { "Jacket less core" } else { "Atmosphere outside, absolute zero inside" }));
+            out.push(row(60, &name, "Long-tube elastic collapse p∞", "press", want[0] * 1e6, g(&|x| x.p_long), 1e-9, src));
+            out.push(row(60, &name, "Finite-length elastic collapse", "press", want[1] * 1e6, g(&|x| x.p_cr), 1e-9, src));
+            out.push(row(60, &name, "Lobes at the minimum", "ratio", 2.0, g(&|x| x.n as f64), 0.0, src));
+            out.push(row(60, &name, "Elastic collapse pel (outside diameter)", "press", want[2] * 1e6, g(&|x| x.pel), 1e-9, src));
+            out.push(row(60, &name, "Plastic collapse pp", "press", want[3] * 1e6, g(&|x| x.pp.unwrap_or(f64::NAN)), 1e-9, src));
+            out.push(row(60, &name, "Collapse with ovality pc", "press", want[4] * 1e6, g(&|x| x.pc.unwrap_or(f64::NAN)), 1e-9, src));
+            if k == 0 {
+                // 62. The UG-28(c) arithmetic with chart factors given (constructed, not chart values).
+                let name = "External pressure by UG-28(c) with given chart factors";
+                let usrc = "ASME VIII-1 UG-28(c) arithmetic by hand: 4B/(3 Do/t) and 2AE/(3 Do/t), Do/t = 34, A 0.0002, B 20 MPa, E 200 GPa (constructed)";
+                out.push(row(62, name, "Allowable external pressure 4B/(3x)", "press", 80.0 / 102.0 * 1e6, g(&|x| x.code_allow.unwrap_or(f64::NAN)), 1e-12, usrc));
+                let mut d2 = d.clone();
+                let mut q = d2.m.pipes[0].clone();
+                (q.ug28.left, q.ug28.e) = (true, 200e9);
+                d2.apply(Op::Set { item: Item::Pipe(q) }).unwrap();
+                let r2 = analyze(&d2.m).unwrap();
+                let pl = r2.pressure.external.iter().find(|x| x.case == 1).and_then(|x| x.code_allow).unwrap_or(f64::NAN);
+                out.push(row(62, name, "Left of the material curve: 2AE/(3x)", "press", 0.784_313_7e6, pl, 1e-7, usrc));
+                out.push(row(62, name, "Do/t", "ratio", 34.0, g(&|x| x.dt), 1e-12, "323.85 / 9.525"));
+            }
+        }
+    }
+    // 61 (0.8.8). The published collapse example of a submarine pipeline (a public worked example
+    //     of the DNV-ST-F101 equations): D 323.8 mm, 12.7 mm nominal with 12.5 % mill tolerance
+    //     (t 11.1125 mm, the corrosion not taken off in its new-condition case), E 207 GPa, ν 0.3,
+    //     ovality 0.8 %, fy (450 − 50) × 0.96 = 384 MPa, αf 0.93; pa = pc/(γm γSC), 1.15 × 1.14 as
+    //     the design factor.
+    {
+        let name = "Collapse of a pipeline: the published example";
+        let src = "A published worked example of the DNV-ST-F101 collapse equations (2018), pp. 1–4";
+        let mut d = press_pipe(name, &[3.0, 3.0], 0.3238, 0.0127, 207e9, 384e6, 150.0, -101_325.0);
+        let mut q = d.m.pipes[0].clone();
+        (q.mill, q.ovality, q.alpha_f) = (0.125, 0.008, 0.93);
+        d.apply(Op::Set { item: Item::Pipe(q) }).unwrap();
+        let mut st = d.m.settings.clone();
+        st.ext_factor = 1.15 * 1.14;
+        d.apply(Op::SetSettings { s: st, units: "SI".into() }).unwrap();
+        anchor(&mut d, 10);
+        anchor(&mut d, 30);
+        let r = analyze(&d.m).unwrap();
+        let x = r.pressure.external.iter().find(|x| x.case == 1);
+        let g = |f: &dyn Fn(&crate::pressure::ExtRow) -> Option<f64>| x.and_then(f).unwrap_or(f64::NAN);
+        out.push(row(61, name, "D/t", "ratio", 29.138_357_705, g(&|x| Some(x.dt)), 1e-9, src));
+        out.push(row(61, name, "Elastic collapse pel", "press", 18.389_238_163e6, g(&|x| Some(x.pel)), 1e-9, src));
+        out.push(row(61, name, "Plastic collapse pp", "press", 24.512_019_765e6, g(&|x| x.pp), 1e-9, src));
+        out.push(row(61, name, "Collapse pc", "press", 14.492_625_924e6, g(&|x| x.pc), 1e-9, src));
+        out.push(row(61, name, "Allowable pc / (γm γSC)", "press", 11.054_634_572e6, g(&|x| x.screen_allow), 1e-9, src));
+    }
+    // 63 (0.8.8). The pressure test, a published example (a public article on the process piping
+    //     code's leak test): 8" (219.1 mm) with 8.18 mm nominal and 12.5 % mill tolerance, no
+    //     corrosion, 400 psi at 260 °C (500 °F), tested at 37.8 °C (100 °F), S 18.9 ksi hot and ST
+    //     20 ksi at the test temperature: the minimum 1.5 P ST/S; Lamé at the minimum wall at that
+    //     pressure (closed ends).
+    {
+        let name = "Hydrotest: a published example";
+        let src = "A public article's worked example of para. 345.4.2, eq. 24; Lamé thick cylinder, by hand";
+        let psi = 6_894.757_293_168;
+        let req = 600.0 * 20.0 / 18.9 * psi;
+        let (tt, td) = (37.777_777_777_8, 260.0);
+        let mut d = press_pipe(name, &[3.0, 3.0], 0.2191, 0.008_18, 200e9, 35e3 * psi, tt, 400.0 * psi);
+        let mut q = d.m.pipes[0].clone();
+        q.mill = 0.125;
+        d.apply(Op::Set { item: Item::Pipe(q) }).unwrap();
+        let mut mat = d.m.materials[0].clone();
+        mat.allow = vec![[K0 + tt, 20e3 * psi], [K0 + td, 18.9e3 * psi]];
+        mat.e = vec![[K0 + tt, 200e9], [K0 + td, 190e9]];
+        d.apply(Op::Set { item: Item::Material(mat) }).unwrap();
+        let mut c = d.m.conds[0].clone();
+        (c.t[0], c.hydro) = (K0 + td, req);
+        d.apply(Op::Set { item: Item::Cond(c) }).unwrap();
+        let mut st = d.m.settings.clone();
+        (st.test_t, st.hydro) = (K0 + tt, true);
+        d.apply(Op::SetSettings { s: st, units: "SI".into() }).unwrap();
+        anchor(&mut d, 10);
+        anchor(&mut d, 30);
+        let r = analyze(&d.m).unwrap();
+        let x = r.pressure.tests.first();
+        let l = |k: usize, f: &dyn Fn(&crate::pressure::Lame) -> f64| x.and_then(|x| x.lame).map_or(f64::NAN, |l| f(&l[k]));
+        out.push(row(63, name, "Minimum hydrostatic test pressure", "press", 4.377_623_678e6, x.map_or(f64::NAN, |x| x.required), 1e-9, src));
+        out.push(row(63, name, "Hoop stress at the bore", "stress", 64.887_37e6, l(0, &|l| l.hoop), 1e-6, src));
+        out.push(row(63, name, "Hoop stress outside", "stress", 60.509_74e6, l(1, &|l| l.hoop), 1e-6, src));
+        out.push(row(63, name, "Axial stress (closed ends)", "stress", 30.254_87e6, l(0, &|l| l.axial), 1e-6, src));
+        out.push(row(63, name, "Radial stress at the bore", "stress", -4.377_624e6, l(0, &|l| l.radial), 1e-6, src));
+        out.push(row(63, name, "Flags (none: the test pressure is the minimum)", "ratio", 0.0, x.map_or(f64::NAN, |x| x.flags.len() as f64), 0.0, "Within its limits"));
+    }
+    // 64 (0.8.8). The pressure test's limits, a constructed fixture: 4" (114.3 × 5 mm, no
+    //     allowances) on a 4 m span, pinned at both ends, design 12 MPa at S 100 MPa, ST 150 MPa
+    //     and yield 180 MPa at the test temperature, a flange rated 18 MPa, steel 7850 and water
+    //     1000 kg/m³, g 9.81: the hoop limit at the bore, the longitudinal limit at mid-span from
+    //     the test case's own moment (M/Z = 9.6109 MPa), 1.5 × the rating, and the pneumatic range.
+    {
+        let name = "Pressure test limits: a 4 m span";
+        let src = "Lamé at the bore, (Sy − M/Z) Am/Ai with M = w L²/8, 1.5 × the rating, 1.1 P and min(1.33 P, 0.9 × the limit), by hand (constructed)";
+        let mut d = press_pipe(name, &[2.0, 2.0], 0.1143, 0.005, 200e9, 180e6, 20.0, 12e6);
+        let mut mat = d.m.materials[0].clone();
+        (mat.allow, mat.e, mat.rho) = (vec![[K0 + 20.0, 150e6], [K0 + 200.0, 100e6]], vec![[K0 + 20.0, 200e9], [K0 + 200.0, 190e9]], 7850.0);
+        d.apply(Op::Set { item: Item::Material(mat) }).unwrap();
+        let mut c = d.m.conds[0].clone();
+        (c.t[0], c.hydro) = (K0 + 200.0, 16e6);
+        d.apply(Op::Set { item: Item::Cond(c) }).unwrap();
+        let mut st = d.m.settings.clone();
+        (st.test_t, st.hydro, st.g) = (K0 + 20.0, true, 9.81);
+        d.apply(Op::SetSettings { s: st, units: "SI".into() }).unwrap();
+        let el = d.m.elements[0].id;
+        d.apply(Op::SetFlanges { list: vec![crate::flange::Flange { element: el, gasket: 0.12, rating: 18e6 }] }).unwrap();
+        for (node, dir) in [(10, [1.0, 0.0, 0.0]), (10, [0.0, 1.0, 0.0]), (10, [0.0, 0.0, 1.0]), (30, [0.0, 1.0, 0.0]), (30, [0.0, 0.0, 1.0])] {
+            add(&mut d, Item::Support(Support { node, kind: SupKind::Restraint { dir }, ..Default::default() }));
+        }
+        add(&mut d, Item::Support(Support { node: 10, kind: SupKind::Rotspring { dir: [1.0, 0.0, 0.0], k: 1e9 }, ..Default::default() }));
+        let r = analyze(&d.m).unwrap();
+        let x = r.pressure.tests.first();
+        let g = |f: &dyn Fn(&crate::pressure::TestRow) -> Option<f64>| x.and_then(f).unwrap_or(f64::NAN);
+        out.push(row(64, name, "Minimum hydrostatic 1.5 P ST/S", "press", 27e6, g(&|x| Some(x.required)), 1e-12, src));
+        out.push(row(64, name, "Hoop yield limit at the bore", "press", 16.434_044_55e6, g(&|x| x.hoop_cap), 1e-9, src));
+        out.push(row(64, name, "Longitudinal yield limit at mid-span", "press", 34.239_184_15e6, g(&|x| x.long_cap), 1e-8, src));
+        out.push(row(64, name, "1.5 × the flange rating", "press", 27e6, g(&|x| x.rating_cap), 1e-12, src));
+        out.push(row(64, name, "The lowest limit", "press", 16.434_044_55e6, g(&|x| x.limit), 1e-9, src));
+        let mut st = d.m.settings.clone();
+        st.test = crate::pressure::TestKind::Pneumatic;
+        d.apply(Op::SetSettings { s: st, units: "SI".into() }).unwrap();
+        let r = analyze(&d.m).unwrap();
+        let x = r.pressure.tests.first();
+        let g = |f: &dyn Fn(&crate::pressure::TestRow) -> Option<f64>| x.and_then(f).unwrap_or(f64::NAN);
+        out.push(row(64, name, "Pneumatic lower limit 1.1 P", "press", 13.2e6, g(&|x| Some(x.required)), 1e-12, src));
+        out.push(row(64, name, "Pneumatic upper limit", "press", 14.790_640_10e6, g(&|x| x.upper), 1e-9, src));
+    }
+    // 65–67 (0.8.8). Lamé's thick cylinder on three published examples: 12A, the bore 300 mm at
+    //     10 MPa with a bore hoop stress of 20 MPa (b² = 67500 mm²); 12B, 50/100 mm at 40 MPa with
+    //     open ends; 12C, 400/500 mm at 25 MPa inside and the 12.4 MPa outside that gives a bore
+    //     hoop stress of 45 MPa. The equivalent stresses closed-ended, by hand.
+    {
+        use crate::pressure::{lame_both, Ends};
+        let cases: [(u32, &str, &str, f64, f64, f64, f64, Ends, [[f64; 5]; 2]); 3] = [
+            (65, "Thick cylinder: bore 300 mm at 10 MPa", "An open teaching text on thick cylinders, worked example 13.10; equivalents by hand", 0.15, 67500f64.sqrt() * 1e-3, 10e6, 0.0, Ends::Closed, [[-10.0, 20.0, 5.0, 25.980_762, 30.0], [0.0, 10.0, 5.0, 8.660_254, 10.0]]),
+            (66, "Thick cylinder: 50/100 mm at 40 MPa, open ends", "Published university lecture notes on thick cylinders, example 1; equivalents by hand", 0.025, 0.05, 40e6, 0.0, Ends::Open, [[-40.0, 66.666_667, 0.0, 93.333_333, 106.666_667], [0.0, 26.666_667, 0.0, 26.666_667, 26.666_667]]),
+            (67, "Thick cylinder: 400/500 mm at 25 MPa inside, 12.4 outside", "An open teaching text on thick cylinders, worked example 13.9; equivalents by hand", 0.2, 0.25, 25e6, 12.4e6, Ends::Closed, [[-25.0, 45.0, 10.0, 60.621_778, 70.0], [-12.4, 32.4, 10.0, 38.797_938, 44.8]]),
+        ];
+        for (b, name, src, a, bb, pi, po, ends, want) in cases {
+            let got = lame_both(a, bb, pi, po, ends, 0.3);
+            for (k, at) in ["bore", "outside"].iter().enumerate() {
+                let l = got[k];
+                for (j, (q, v)) in [("radial", l.radial), ("hoop", l.hoop), ("axial", l.axial), ("von Mises", l.vm), ("Tresca", l.tresca)].into_iter().enumerate() {
+                    let w = want[k][j] * 1e6;
+                    let rr = if w == 0.0 { row(b, name, &format!("{q} stress, {at}"), "stress", 0.0, v / 1e6, 1e-9, src) } else { row(b, name, &format!("{q} stress, {at}"), "stress", w, v, 1e-7, src) };
+                    out.push(rr);
+                }
+            }
+        }
+        // 12B closed-ended: the axial stress and the equivalents change, the others do not.
+        let [i, o] = lame_both(0.025, 0.05, 40e6, 0.0, Ends::Closed, 0.3);
+        out.push(row(66, "Thick cylinder: 50/100 mm at 40 MPa, open ends", "Closed ends: axial stress", "stress", 40e6 / 3.0, i.axial, 1e-12, "A = pi a²/(b² − a²)"));
+        out.push(row(66, "Thick cylinder: 50/100 mm at 40 MPa, open ends", "Closed ends: von Mises at the bore", "stress", 92.376_04e6, i.vm, 1e-6, "√3 |B| / a², by hand"));
+        out.push(row(66, "Thick cylinder: 50/100 mm at 40 MPa, open ends", "Closed ends: von Mises outside", "stress", 23.094_01e6, o.vm, 1e-6, "√3 |B| / b², by hand"));
+    }
+    // 68 (0.8.8). High pressure service (ASME B31.3 Chapter IX): OD 100 mm at 50 MPa with an
+    //     allowable of 100 MPa (constructed): K304.1.2 eq. 34a, t = 50 (1 − e^−0.5) = 19.67346701
+    //     mm, and on that wall the inverse equation's stress is the allowable again.
+    {
+        let name = "High pressure service: wall by K304.1.2";
+        let src = "ASME B31.3 K304.1.2 eq. 34a and its inverse, by hand (constructed)";
+        let mut d = press_pipe(name, &[3.0, 3.0], 0.1, 0.019_673_467_01, 200e9, 300e6, 100.0, 50e6);
+        let mut mat = d.m.materials[0].clone();
+        mat.allow = vec![[K0 + 20.0, 100e6], [K0 + 200.0, 100e6]];
+        d.apply(Op::Set { item: Item::Material(mat) }).unwrap();
+        let mut st = d.m.settings.clone();
+        st.chapter9 = true;
+        d.apply(Op::SetSettings { s: st, units: "SI".into() }).unwrap();
+        anchor(&mut d, 10);
+        anchor(&mut d, 30);
+        let r = analyze(&d.m).unwrap();
+        let w = r.walls.first();
+        out.push(row(68, name, "Pressure design thickness", "len", 0.019_673_467_01, w.map_or(f64::NAN, |w| w.t_design), 1e-9, src));
+        out.push(row(68, name, "Stress by the inverse equation on that wall", "stress", 100e6, w.map_or(f64::NAN, |w| w.hoop), 1e-9, src));
+        out.push(row(68, name, "D/6 does not apply (special consideration not asked)", "ratio", 0.0, w.map_or(f64::NAN, |w| w.thick as u8 as f64), 0.0, "Chapter IX replaces para. 304.1.2"));
+    }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {
         let Some(m) = crate::examples::get(e.id) else { continue };
@@ -1921,7 +2162,7 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
         // Every benchmark is there (0.7.22: only 1–40 were checked, so a later one could go missing).
         let last = rows.iter().map(|r| r.bench).max().unwrap_or(0);
-        assert!(last >= 59, "the last benchmark is {last}");
+        assert!(last >= 68, "the last benchmark is {last}");
         for b in 1..=last {
             assert!(rows.iter().any(|r| r.bench == b), "benchmark {b} is missing");
         }

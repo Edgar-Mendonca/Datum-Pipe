@@ -145,8 +145,13 @@ pub struct LibMaterial {
     pub allow: Vec<[f64; 2]>,
     pub sy: f64,
     pub su: f64,
+    /// Typical minimum yield against temperature (0.8.8): [K, Pa].
+    pub yield_t: Vec<[f64; 2]>,
     pub source: String,
 }
+
+/// Where the library's yield strengths come from.
+pub const YIELD_SOURCE: &str = "Typical minimum yield for the material family against temperature: check against your material specification.";
 
 const K0: f64 = 273.15;
 
@@ -217,6 +222,7 @@ pub fn materials() -> Vec<LibMaterial> {
                 allow: TS.iter().enumerate().filter(|(_, t)| upto(t)).map(|(i, t)| [t + K0, (basis(f.sy * f.sy_ratio[i], f.su * f.su_ratio[i]) * 1e6 * 10.0).round() / 10.0]).collect(),
                 sy: f.sy * 1e6,
                 su: f.su * 1e6,
+                yield_t: TS.iter().zip(f.sy_ratio).map(|(t, r)| [t + K0, (f.sy * r * 1e6 * 10.0).round() / 10.0]).collect(),
                 source: format!(
                     "Density and room-temperature values: Datum Atlas ({}, typical). Modulus and expansion against temperature: typical values for the family from general engineering handbooks. Allowable: min(Su/3, 2Sy/3) at temperature from typical strengths, up to {} °C: check against your code edition.",
                     f.atlas,

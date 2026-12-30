@@ -24,6 +24,8 @@ pub struct MatBasis {
     pub typical: bool,
     /// The modulus, expansion and density (the material's own note).
     pub other: String,
+    /// 0.8.8: where the yield strengths came from ("" = none given).
+    pub yield_src: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -105,6 +107,19 @@ pub fn basis(m: &Model) -> Basis {
             _ => "t = P D/(2 (S E W + P Y)) (bends with the factor I), on the wall less mill tolerance and corrosion",
         },
     ));
+    if s.chapter9 {
+        rows.push(row("High pressure service", "Chapter IX: t = D/2 (1 − e^(−P/S)) (K304.1.2 eq. 34a, no outside allowance), plus corrosion, over (1 − mill), with your own allowables for high pressure service; bends' intrados not checked"));
+    } else if s.code == PipingCode::Process {
+        rows.push(row("Thick wall", "t ≥ D/6 or P/(S E) > 0.385 (para. 304.1.2(b)): special consideration, not a pass; Lamé's stresses at the bore and outside of the minimum wall (closed ends) are given"));
+    }
+    let ext = crate::pressure::external(m);
+    if !ext.is_empty() {
+        rows.push(row("External pressure", format!("vacuum and a jacket's pressure on its core, at the minimum wall: elastic collapse by the von Mises equation between stiffeners (the long tube without), collapse with yield and ovality by the DNV-ST-F101 equations divided by {} (a screening, not a code allowable); the code check of para. 304.1.3 by UG-28(c) only with your chart factors", s.ext_factor)));
+    }
+    let tests = m.conds.iter().any(|c| c.hydro > 0.0 && m.elements.iter().any(|e| e.cond == c.id || m.jackets.iter().any(|j| j.id == e.jacket && j.cond == c.id)));
+    if tests {
+        rows.push(row("Pressure test", format!("{}, at {}: the minimum {} and the limits of para. 345.2.1(a) (hoop yield at the bore by Lamé, the longitudinal yield in the hydrotest case, 1.5 × a flange rating), the given pressure taken at the line's highest point{}", if s.test == crate::pressure::TestKind::Pneumatic { "pneumatic" } else { "hydrostatic" }, if s.test_t > 0.0 { format!("{:.0} °C", s.test_t - crate::model::K0) } else { "the installed temperature".into() }, if s.test == crate::pressure::TestKind::Pneumatic { "1.1 P, the upper limit the lesser of 1.33 P and 0.9 × those limits" } else { "1.5 P ST/S" }, if s.test == crate::pressure::TestKind::Pneumatic { "" } else { " with the water's static head below it" })));
+    }
     rows.push(row(
         "Pressure in the stresses",
         format!("bend pressure correction {}; pressure elongation {}", if s.bend_pressure { "on" } else { "off" }, if s.pressure_elongation { "on (operating cases)" } else { "off" }),
@@ -141,7 +156,13 @@ pub fn basis(m: &Model) -> Basis {
             } else if src.is_empty() {
                 notes.push(format!("The source of the allowable stresses of {} was not stated.", x.name));
             }
-            MatBasis { material: x.id, name: x.name.clone(), allow, typical: typ, other: x.source.clone() }
+            let yield_src = if x.sy.is_empty() { String::new() } else if x.sy_source.trim().is_empty() { "source not stated".into() } else { x.sy_source.trim().to_string() };
+            if (tests || !ext.is_empty()) && x.sy.is_empty() {
+                notes.push(format!("{} has no yield strength: the checks that need it (external pressure collapse, the test's yield limits) are not made.", x.name));
+            } else if (tests || !ext.is_empty()) && x.sy_source.trim() == crate::library::YIELD_SOURCE {
+                notes.push(format!("The yield strengths of {} are the library's typical values: enter those of your material specification.", x.name));
+            }
+            MatBasis { material: x.id, name: x.name.clone(), allow, typical: typ, other: x.source.clone(), yield_src }
         })
         .collect();
     Basis { code: code.into(), edition, rows, materials, notes }
@@ -167,6 +188,14 @@ mod tests {
         // A source given: said as entered, and no note.
         m.materials[0].allow_source = "Owner's table MT-1".into();
         let b = basis(&m);
-        assert!(b.materials[0].allow.starts_with("Owner's table MT-1") && b.notes.is_empty(), "{:?}", b.notes);
+        assert!(b.materials[0].allow.starts_with("Owner's table MT-1") && b.notes.iter().all(|n| n.contains("yield")), "{:?}", b.notes);
+        // 0.8.8: the L-bend has a test pressure, so its typical yields are said, and a source of
+        // your own silences that; no yield at all says what is not made.
+        assert!(b.rows.iter().any(|r| r.topic == "Pressure test") && b.notes.iter().any(|n| n.contains("typical values")));
+        m.materials[0].sy_source = "Mill certificate".into();
+        let b = basis(&m);
+        assert!(b.notes.is_empty() && b.materials[0].yield_src == "Mill certificate", "{:?}", b.notes);
+        m.materials[0].sy.clear();
+        assert!(basis(&m).notes.iter().any(|n| n.contains("no yield strength")));
     }
 }

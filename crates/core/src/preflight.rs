@@ -174,10 +174,27 @@ pub fn preflight_with(m: &Model, geom: &Result<Geom, String>) -> Vec<Issue> {
     }
 
     // ---- other
-    for c in &m.conds {
-        if c.p.iter().any(|p| *p < 0.0) && m.elements.iter().any(|e| e.cond == c.id) {
-            let at = m.elements.iter().find(|e| e.cond == c.id).map(|e| e.id);
-            out.push(Issue { element: at, ..issue("other", "note", format!("{}: a pressure below atmospheric (vacuum). The pipe's collapse under the outside pressure is not checked.", c.name)) });
+    // 0.8.8: external pressure is checked; the code check needs the chart factors, and the
+    // collapse and the test's limits need a yield.
+    let ext = crate::pressure::external(m);
+    let mut said = std::collections::HashSet::new();
+    for x in &ext {
+        let Some(e) = m.elements.iter().find(|e| e.id == x.element) else { continue };
+        if x.code_allow.is_none() && said.insert(("code", e.pipe)) {
+            let pn = m.pipe(e.pipe).map_or(String::new(), |p| p.name.clone());
+            out.push(Issue { element: Some(e.id), ..issue("other", "warning", format!("Element {} is under external pressure ({:.3} bar in {}), but {pn} has no chart factors A and B from your code edition: the code check (para. 304.1.3) is not made, only the collapse screening. Give them in Pipes.", el_name(e.id), x.dp / 1e5, if x.case == 0 { "the jacket's test".into() } else { format!("case {}", x.case) })) });
+        }
+        if x.pc.is_none() && said.insert(("yield", e.material)) {
+            let mn = m.material(e.material).map_or(String::new(), |q| q.name.clone());
+            out.push(Issue { element: Some(e.id), ..issue("materials", "warning", format!("Element {} is under external pressure, but {mn} has no yield strength at {}: its collapse screening is not made. Give the yield in Materials.", el_name(e.id), c_of(x.temp))) });
+        }
+    }
+    for c in m.conds.iter().filter(|c| c.hydro > 0.0) {
+        for mat in &m.materials {
+            if mat.sy.is_empty() && m.elements.iter().any(|e| (e.cond == c.id && e.material == mat.id) || m.jackets.iter().any(|j| j.id == e.jacket && e.jacket != 0 && j.cond == c.id && j.material == mat.id)) && said.insert(("test", mat.id)) {
+                let at = m.elements.iter().find(|e| e.material == mat.id).map(|e| e.id);
+                out.push(Issue { element: at, ..issue("materials", "warning", format!("{} has a test pressure, but {} has no yield strength: the test's yield limits are not checked. Give the yield in Materials.", c.name, mat.name)) });
+            }
         }
     }
     out
@@ -263,6 +280,28 @@ mod tests {
         assert_eq!((i.group, i.severity, i.node), ("nozzles", "warning", Some(n)));
         m.supports.push(Support { id: 902, node: n, ..Support::default() });
         assert!(find(&preflight(&m), "Nozzle N1 has allowable loads").is_none());
+    }
+
+    #[test]
+    fn external_pressure_without_chart_factors_and_a_test_without_a_yield() {
+        let mut m = examples::get("lbend").unwrap();
+        let cid = m.elements[0].cond;
+        m.conds.iter_mut().find(|c| c.id == cid).unwrap().p[0] = -0.9e5;
+        let l = preflight(&m);
+        let i = find(&l, "no chart factors A and B").unwrap();
+        assert_eq!((i.group, i.severity), ("other", "warning"));
+        assert!(i.element.is_some() && i.text.contains("0.900 bar"));
+        assert!(find(&l, "collapse screening is not made").is_none());
+        // Chart factors given: no warning; no yield: the screening's and the test's warnings.
+        let pid = m.elements[0].pipe;
+        m.pipes.iter_mut().find(|p| p.id == pid).unwrap().ug28.b = 50e6;
+        let mid = m.elements[0].material;
+        m.materials.iter_mut().find(|x| x.id == mid).unwrap().sy.clear();
+        m.conds.iter_mut().find(|c| c.id == cid).unwrap().hydro = 30e5;
+        let l = preflight(&m);
+        assert!(find(&l, "no chart factors").is_none());
+        assert_eq!(find(&l, "collapse screening is not made").unwrap().group, "materials");
+        assert_eq!(find(&l, "test's yield limits are not checked").unwrap().severity, "warning");
     }
 
     #[test]

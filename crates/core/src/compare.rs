@@ -295,6 +295,13 @@ fn pipe_fields(x: &Pipe, y: &Pipe) -> Fields {
     f.num("Insulation density", "density", x.ins_rho, y.ins_rho);
     f.num("Cladding", "len", x.clad_t, y.clad_t);
     f.num("Contents density", "density", x.fluid_rho, y.fluid_rho);
+    f.num("Stiffener spacing", "coord", x.stiffener, y.stiffener);
+    f.num("Ovality", "ratio", x.ovality, y.ovality);
+    f.num("Fabrication factor", "ratio", x.alpha_f, y.alpha_f);
+    f.num("Chart factor A", "ratio", x.ug28.a, y.ug28.a);
+    f.num("Chart factor B", "stress", x.ug28.b, y.ug28.b);
+    f.num("Chart modulus E", "modulus", x.ug28.e, y.ug28.e);
+    f.flag("Left of the material curve", x.ug28.left, y.ug28.left);
     f
 }
 
@@ -305,6 +312,7 @@ fn mat_fields(x: &Material, y: &Material) -> Fields {
     f.table("Elastic modulus", "modulus", &x.e, &y.e);
     f.table("Expansion coefficient", "expansion", &x.alpha, &y.alpha);
     f.table("Allowable stress", "stress", &x.allow, &y.allow);
+    f.table("Yield strength", "stress", &x.sy, &y.sy);
     f.num("Quality factor", "ratio", x.quality, y.quality);
     f.num("Weld strength factor", "ratio", x.weld, y.weld);
     f.num("Y coefficient", "ratio", x.y, y.y);
@@ -386,6 +394,11 @@ fn inputs(a: &Model, b: &Model) -> Vec<InputDiff> {
         f.flag("Branch section modulus Ze", x.branch_ze, y.branch_ze);
         f.flag("Sustained check with the operating supports", x.sus_ope, y.sus_ope);
         f.flag("Hydrotest case", x.hydro, y.hydro);
+        f.text("Pressure test", format!("{:?}", x.test).to_lowercase(), format!("{:?}", y.test).to_lowercase());
+        let tt = |t: f64| if t > 0.0 { format!("{:.1} °C", t - crate::model::K0) } else { "installed".into() };
+        f.text("Test temperature", tt(x.test_t), tt(y.test_t));
+        f.num("External pressure design factor", "ratio", x.ext_factor, y.ext_factor);
+        f.flag("High pressure service (Chapter IX)", x.chapter9, y.chapter9);
         f.num("Operating cases", "ratio", x.n_ope as f64, y.n_ope as f64);
         f.num("Design wind pressure", "wpress", x.wind_q, y.wind_q);
         f.num("Wind shape factor", "ratio", x.wind_cd, y.wind_cd);

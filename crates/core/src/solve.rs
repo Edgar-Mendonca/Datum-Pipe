@@ -242,6 +242,8 @@ pub struct Results {
     pub schedule_cases: Vec<u32>,
     /// 0.8.6: each machine's checks over the load cases, with the governing case.
     pub machines: Vec<crate::schedule::MachineReport>,
+    /// 0.8.8: external pressure and the pressure test.
+    pub pressure: crate::pressure::PressureResults,
 }
 
 /// A support's design loads (0.7.7): of each force and moment (global axes, what the support puts
@@ -1439,7 +1441,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                 }
             }
             if cond.p.iter().any(|p| *p < 0.0) && said.insert((cond.id, "vacuum")) {
-                warnings.push(format!("{}: a pressure below atmospheric (vacuum). The pipe's collapse under the outside pressure is not checked, and the pressure's part of the sustained stress is taken as 0.", cond.name));
+                warnings.push(format!("{}: a pressure below atmospheric (vacuum). The pipe under the outside pressure is in Results › Pressure (the code check only with the chart factors from your code edition); the pressure's part of the sustained stress is taken as 0.", cond.name));
             }
         }
     }
@@ -3191,13 +3193,33 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
             _ => checks.push((p, 1.0, "pipe")),
         }
+        let k9 = m.settings.chapter9;
+        // The pressure outside the wall: a jacket's on its core (0.8.8, for Lamé's stresses).
+        let po_of = |c: usize| if jk.is_none() && e.jacket != 0 { m.jackets.iter().find(|j| j.id == e.jacket).and_then(|j| m.cond(j.cond)).map_or(0.0, |jc| jc.p[c]) } else { 0.0 };
         for c in 0..N_OPE {
             if cond.p[c] > 0.0 {
                 let s = interp(&mat.allow, cond.t[c].max(m.settings.ambient));
                 for &(q, i, at) in &checks {
-                    let w = code::wall_at(e.id, c as u8 + 1, cond.p[c], cond.t[c], s, q.od, q.wall, q.corrosion, q.mill, mat.quality, mat.weld, m.settings.code.wall_y(mat.y), i, at);
-                    if w.thick && !warnings.iter().any(|x| x.contains(&format!("element {}–{} ", e.from, e.to))) {
-                        warnings.push(format!("The pressure design thickness of element {}–{} is D/6 or more: the thin-wall equation does not apply, so its wall check fails. It needs a thick-wall design.", e.from, e.to));
+                    // Chapter IX's equation is for straight pipe: a bend's intrados is left out there.
+                    if k9 && i != 1.0 {
+                        if !warnings.iter().any(|x| x.contains("Chapter IX: the bends")) {
+                            warnings.push("High pressure service (Chapter IX): the bends' intrados walls are not checked; the straight pipe of each bend is.".into());
+                        }
+                        continue;
+                    }
+                    let mut w = if k9 {
+                        code::wall_chapter9(e.id, c as u8 + 1, cond.p[c], cond.t[c], s, q.od, q.wall, q.corrosion, q.mill, at)
+                    } else {
+                        code::wall_at(e.id, c as u8 + 1, cond.p[c], cond.t[c], s, q.od, q.wall, q.corrosion, q.mill, mat.quality, mat.weld, m.settings.code.wall_y(mat.y), i, at)
+                    };
+                    if w.thick {
+                        let b = q.od / 2.0;
+                        let a = b - crate::pressure::min_wall(q);
+                        w.po = po_of(c);
+                        w.lame = Some(crate::pressure::lame_both(a, b, cond.p[c], w.po, crate::pressure::Ends::Closed, mat.nu));
+                        if !warnings.iter().any(|x| x.contains(&format!("element {}–{} ", e.from, e.to))) {
+                            warnings.push(format!("The wall of element {}–{} needs special consideration ({}, para. 304.1.2(b)): the thin-wall equation does not apply, so its wall check does not pass. Lamé's stresses at its bore and outside are in Results › Pressure; it needs a thick-wall design.", e.from, e.to, w.special));
+                        }
                     }
                     walls.push(w);
                 }
@@ -3278,7 +3300,8 @@ fn solve_model(m: &Model) -> Result<Results, String> {
     if !unchecked.is_empty() {
         warnings.push(format!("The code stresses of {} {} were not checked (the stress summary lists them): their cases are incomplete, not passes.", unchecked.iter().map(|u| u.element).collect::<std::collections::HashSet<_>>().len(), if unchecked.len() == 1 { "element" } else { "elements" }));
     }
-    Ok(Results { model_hash: String::new(), divided, hot, basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, modal_case, modal_open: modal_open.len(), moment_centre: centre, mass: mass_tot, design, design_cases, schedule, schedule_cases, machines })
+    let pressure = crate::pressure::check(m, &g, &results);
+    Ok(Results { pressure, model_hash: String::new(), divided, hot, basis: crate::basis::basis(m), range_factor: f_range, unchecked, geom: g, cases: results, walls, sifs, stats, warnings, version: env!("CARGO_PKG_VERSION"), hangers: vec![], reliefs, vessel_links: vec![], modes, modal_case, modal_open: modal_open.len(), moment_centre: centre, mass: mass_tot, design, design_cases, schedule, schedule_cases, machines })
 }
 
 /// The soil's loads summed as forces and moments about the point `c`.

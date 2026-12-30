@@ -274,6 +274,14 @@ pub struct Pipe {
     pub clad_t: f64,
     pub clad_rho: f64,
     pub fluid_rho: f64,
+    /// External pressure (0.8.8): the spacing of stiffening rings or other circumferential
+    /// stiffeners along the pipe (m; 0 = none, a long tube; ordinary supports are not stiffeners),
+    /// the initial ovality (Dmax − Dmin)/D, the fabrication factor αf on the yield, and the chart
+    /// factors of ASME VIII-1 UG-28 from your code edition (none given: the code check is not made).
+    pub stiffener: f64,
+    pub ovality: f64,
+    pub alpha_f: f64,
+    pub ug28: crate::pressure::Ug28,
 }
 
 impl Default for Pipe {
@@ -287,7 +295,7 @@ impl Pipe {
     pub fn std(id: u32, nps: &str, sched: &str) -> Pipe {
         let (od, wall) = crate::library::pipe(nps, sched).unwrap_or((0.168_275, 0.007_112));
         let name = match crate::library::parse_dn(nps) { Some(dn) => format!("DN {dn} Sch {sched}"), None => format!("{nps}\" Sch {sched}") };
-        Pipe { id, name, nps: nps.into(), sched: sched.into(), od, wall, corrosion: 0.0, mill: 0.125, ins_t: 0.0, ins_rho: 0.0, clad_t: 0.0, clad_rho: 0.0, fluid_rho: 0.0 }
+        Pipe { id, name, nps: nps.into(), sched: sched.into(), od, wall, corrosion: 0.0, mill: 0.125, ins_t: 0.0, ins_rho: 0.0, clad_t: 0.0, clad_rho: 0.0, fluid_rho: 0.0, stiffener: 0.0, ovality: 0.005, alpha_f: 1.0, ug28: Default::default() }
     }
 }
 
@@ -313,6 +321,14 @@ pub struct Material {
     /// Where the allowable stresses came from (0.7.27), e.g. the code's edition and table: "" =
     /// not stated (the report says so, and whether they are still the library's typical values).
     pub allow_source: String,
+    /// The yield strength against temperature (0.8.8): [K, Pa], for the pressure test's limits and
+    /// the external pressure collapse; empty = not given (those checks are not made). The library
+    /// fills typical minimum yields: check them against your material specification. A file
+    /// without them reads none (not the default material's).
+    #[serde(default)]
+    pub sy: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub sy_source: String,
 }
 
 impl Default for Material {
@@ -325,7 +341,7 @@ impl Material {
     pub fn from_lib(id: u32, lib: &str) -> Material {
         let all = crate::library::materials();
         let m = all.iter().find(|m| m.id == lib).unwrap_or(&all[0]);
-        Material { id, name: m.name.clone(), rho: m.rho, nu: m.nu, e: m.e.clone(), alpha: m.alpha.clone(), allow: m.allow.clone(), quality: 1.0, weld: 1.0, y: 0.4, source: m.source.clone(), allow_source: String::new() }
+        Material { id, name: m.name.clone(), rho: m.rho, nu: m.nu, e: m.e.clone(), alpha: m.alpha.clone(), allow: m.allow.clone(), quality: 1.0, weld: 1.0, y: 0.4, source: m.source.clone(), allow_source: String::new(), sy: m.yield_t.clone(), sy_source: crate::library::YIELD_SOURCE.into() }
     }
 }
 
@@ -778,6 +794,16 @@ pub struct Settings {
     /// The edition of the code the project uses (0.7.27), as the user writes it: the report states
     /// it. "" = not stated.
     pub edition: String,
+    /// External pressure (0.8.8): the design factor the collapse screening divides the collapse
+    /// pressure by (3, as for vessels).
+    pub ext_factor: f64,
+    /// The pressure test (0.8.8): hydrostatic or pneumatic, and its temperature (K; 0 = the
+    /// installed temperature).
+    pub test: crate::pressure::TestKind,
+    pub test_t: f64,
+    /// High pressure service (ASME B31.3 Chapter IX, 0.8.8): the minimum wall by K304.1.2
+    /// eq. 34a with your own allowables, in place of eq. 3a and its D/6 limit.
+    pub chapter9: bool,
 }
 
 /// A harmonic load: force and moment amplitudes (N, N·m, global) at a node, at a frequency (Hz).
@@ -819,7 +845,7 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, n_ope: 3, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, modal_state: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, dir_spectra: Default::default(), missing_mass: false, harmonic: None, springs: typical_springs(), variability: 0.25, edition: String::new() }
+        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, n_ope: 3, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, modal_state: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, dir_spectra: Default::default(), missing_mass: false, harmonic: None, springs: typical_springs(), variability: 0.25, edition: String::new(), ext_factor: 3.0, test: crate::pressure::TestKind::Hydrostatic, test_t: 0.0, chapter9: false }
     }
 }
 
@@ -1061,6 +1087,9 @@ impl Model {
         if !(s.occ_k >= 1.0 && s.occ_k <= 2.0) {
             return Err("The occasional load factor on the hot allowable is between 1 and 2.".into());
         }
+        if !(s.ext_factor >= 1.0 && s.ext_factor <= 10.0) || !(s.test_t >= 0.0 && fin(s.test_t)) {
+            return Err("The external pressure design factor is from 1 to 10, and the test temperature above absolute zero (0 = the installed temperature).".into());
+        }
         let spec_ok = |sp: &[[f64; 2]]| sp.iter().all(|r| fin(r[0]) && fin(r[1]) && r[0] > 0.0 && r[1] >= 0.0) && sp.windows(2).all(|w| w[1][0] > w[0][0]);
         if !spec_ok(&s.spectrum) || !s.dir_spectra.iter().all(|sp| spec_ok(sp)) || !s.rs_dir.iter().all(|v| fin(*v) && *v >= 0.0) || !(s.damping > 0.0 && s.damping < 1.0) {
             return Err("The response spectrum needs frequencies above 0 in rising order with accelerations of 0 or more, direction factors of 0 or more, and a damping ratio between 0 and 1.".into());
@@ -1087,18 +1116,24 @@ impl Model {
                     return Err(format!("{}: insulation, cladding and contents must be 0 or more.", p.name));
                 }
             }
+            if !(p.stiffener >= 0.0 && fin(p.stiffener) && (0.0..0.2).contains(&p.ovality) && p.alpha_f > 0.0 && p.alpha_f <= 1.5) {
+                return Err(format!("{}: the stiffener spacing must be 0 or more, the ovality from 0 to 20 % and the fabrication factor above 0 and at most 1.5.", p.name));
+            }
+            if ![p.ug28.a, p.ug28.b, p.ug28.e].iter().all(|v| *v >= 0.0 && fin(*v)) || p.ug28.a > 0.1 {
+                return Err(format!("{}: the chart factors A (at most 0.1), B and E must be 0 or more.", p.name));
+            }
         }
         for m in &self.materials {
             if !(m.rho >= 0.0 && fin(m.rho) && m.nu > -1.0 && m.nu < 0.5) || m.e.is_empty() || m.alpha.is_empty() {
                 return Err(format!("{}: density, Poisson's ratio, modulus and expansion must be given.", m.name));
             }
-            for t in [&m.e, &m.alpha, &m.allow] {
+            for t in [&m.e, &m.alpha, &m.allow, &m.sy] {
                 if t.iter().any(|r| !(r[0] > 0.0 && fin(r[0]) && fin(r[1]))) || t.windows(2).any(|w| w[1][0] <= w[0][0]) {
                     return Err(format!("{}: each table needs rising temperatures above absolute zero.", m.name));
                 }
             }
-            if m.e.iter().any(|r| r[1] <= 0.0) || m.allow.iter().any(|r| r[1] <= 0.0) {
-                return Err(format!("{}: the modulus and allowable stresses must be above 0.", m.name));
+            if m.e.iter().any(|r| r[1] <= 0.0) || m.allow.iter().any(|r| r[1] <= 0.0) || m.sy.iter().any(|r| r[1] <= 0.0) {
+                return Err(format!("{}: the modulus, allowable stresses and yield must be above 0.", m.name));
             }
             if !(m.quality > 0.0 && m.quality <= 1.0 && m.weld > 0.0 && m.weld <= 1.0 && (0.0..=1.0).contains(&m.y)) {
                 return Err(format!("{}: the quality factor E and weld factor W are between 0 and 1.", m.name));
@@ -1684,6 +1719,10 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         if bad {
             warn.push(format!("{who}: a damaged insulation, cladding or fluid value is 0."));
         }
+        if !(p.stiffener >= 0.0 && fin(p.stiffener) && (0.0..0.2).contains(&p.ovality) && p.alpha_f > 0.0 && p.alpha_f <= 1.5) || ![p.ug28.a, p.ug28.b, p.ug28.e].iter().all(|v| *v >= 0.0 && fin(*v)) || p.ug28.a > 0.1 {
+            (p.stiffener, p.ovality, p.alpha_f, p.ug28) = (0.0, 0.005, 1.0, Default::default());
+            warn.push(format!("{who}: its external pressure inputs were damaged, so there are no stiffeners, the ovality is 0.5 %, the fabrication factor 1 and no chart factors."));
+        }
     }
     drop_said(&mut m.materials, |x| x.rho >= 0.0 && fin(x.rho) && x.nu > -1.0 && x.nu < 0.5, |x| format!("{} was left out: its density or Poisson's ratio is impossible.", cap(&called("material", &x.name, x.id))), warn);
     for x in &mut m.materials {
@@ -1713,6 +1752,10 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         if !(0.0..=1.0).contains(&x.y) {
             x.y = 0.4;
             warn.push(format!("{who}: its Y coefficient was damaged, so it is 0.4."));
+        }
+        if !(x.sy.is_empty() || good(&x.sy, true)) {
+            x.sy.clear();
+            warn.push(format!("{who}: its yield strength table was damaged and was left out, so the checks that need it are not made."));
         }
     }
     drop_said(&mut m.conds, |c| c.t.iter().chain(c.p.iter()).chain([&c.hydro]).all(|v| fin(*v)) && c.t.iter().all(|t| *t > 0.0) && c.p.iter().chain([&c.hydro]).all(|p| *p >= -101_325.0), |c| format!("{} was left out: a temperature or pressure is impossible.", cap(&called("line conditions", &c.name, c.id))), warn);
@@ -1928,6 +1971,10 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         m.settings.spectrum = vec![];
         warn.push("The response spectrum was damaged and was left out.".into());
     }
+    if !(m.settings.ext_factor >= 1.0 && m.settings.ext_factor <= 10.0) || !(m.settings.test_t >= 0.0 && fin(m.settings.test_t)) {
+        (m.settings.ext_factor, m.settings.test_t) = (3.0, 0.0);
+        warn.push("The external pressure design factor or the test temperature was damaged; 3 and the installed temperature are used.".into());
+    }
     if !(m.settings.occ_k >= 1.0 && m.settings.occ_k <= 2.0) {
         m.settings.occ_k = m.settings.code.occ_factor();
         warn.push(format!("The occasional load factor k was damaged; the code's {} is used.", m.settings.occ_k));
@@ -2129,6 +2176,14 @@ mod hash_tests {
             Box::new(|m| m.settings.ambient += 1.0),
             Box::new(|m| m.settings.cycles = 20000.0),
             Box::new(|m| m.settings.edition = "2022".into()),
+            Box::new(|m| m.pipes[0].stiffener = 3.0),
+            Box::new(|m| m.pipes[0].ovality = 0.01),
+            Box::new(|m| m.pipes[0].ug28.b = 20e6),
+            Box::new(|m| m.materials[0].sy[0][1] += 1.0),
+            Box::new(|m| m.settings.ext_factor = 2.0),
+            Box::new(|m| m.settings.test = crate::pressure::TestKind::Pneumatic),
+            Box::new(|m| m.settings.test_t = 300.0),
+            Box::new(|m| m.settings.chapter9 = true),
             Box::new(|m| m.cases[0].name = "OPE".into()),
             Box::new(|m| m.loads.push(Load::default())),
         ];

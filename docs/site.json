@@ -27,6 +27,7 @@
     "An element table that draws the piping in 3D as you type: true diameters, insulation, bends, tees, reducers, valves, flanges and support symbols",
     "Import of plain-text piping component files (.pcf) from design tools, previewed with every change it makes",
     "Compare two models: what changed in the inputs and in the results",
+    "External pressure (vacuum, jacketed cores), the pressure test and thick-wall pipe",
     "Pipe sizes ½\" to 24\" in every schedule, five piping materials with properties against temperature and their sources, and your own sizes and materials",
     "Anchors, one-way rests, guides, line stops and restraints with gaps and friction, skewed restraints, springs, spring hangers sized from your spring table, constant-force supports and imposed equipment movements",
     "Load cases built for you: sustained, operating, expansion range, hydrotest, and wind and static seismic as occasional cases",
@@ -773,11 +774,20 @@
       ]
     },
     {
-      "v": "0.8.8–0.8.9",
-      "title": "What the audit left open",
+      "v": "0.8.8",
+      "title": "External pressure, pressure test, thick wall",
+      "when": "Done",
+      "items": [
+        "Vacuum and jacketed cores checked for collapse; the code check with your chart factors",
+        "The test pressure against its minimum and limits; thick-wall stresses"
+      ]
+    },
+    {
+      "v": "0.8.9",
+      "title": "Review",
       "when": "Next",
       "items": [
-        "External pressure, the pressure test and thick-wall pipe; reviewed"
+        "The audit leftovers reviewed independently; the largest files split"
       ]
     },
     {

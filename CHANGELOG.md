@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.8 — 2026-12-30
+
+Pipe under external pressure, the pressure test, and thick-wall pipe. A new Results › Pressure tab and report section.
+
+**External pressure.** Wherever a pipe has more pressure outside than in (vacuum, or the core of jacketed pipe with the jacket pressure outside, case by case), it is checked at its minimum wall:
+- **Elastic collapse:** calculates using the von Mises equation for a cylinder between stiffeners (the lobe count is searched), or the long-tube result when no stiffener spacing is given. Ordinary supports are not stiffeners: enter the spacing of real stiffening rings on the pipe.
+- **Collapse with yield and out-of-roundness:** calculates using the equations of DNV-ST-F101 (5.13–5.16), with your ovality (0.5 % to start), yield strength and design factor (3 to start). This is a screening, not a code allowable.
+- **ASME B31.3 para. 304.1.3:** calculates using the equations of ASME VIII-1 UG-28(c) with the chart factors A and B you enter from your code edition for each pipe. Without them the code check reads "not checked", and the result reads incomplete, never a pass.
+
+**Pressure test (para. 345).** For each line condition with a test pressure:
+- the minimum, 1.5 P ST/S (hydrostatic) or 1.1 P (pneumatic), with the case and element that set it;
+- the limits, each referred to the highest point with the water head below it taken off: the hoop yield at the bore, the longitudinal yield from the test case's own forces, and 1.5 × a flange's rating;
+- for a pneumatic test, the upper end, the lesser of 1.33 P and 0.9 × the lowest limit;
+- flags when the test pressure is below the minimum or above a limit, or when the minimum is above the limit. The test pressure you gave is never changed.
+
+**Thick-wall pipe.** The minimum wall check now also asks for special consideration when P/(SE) > 0.385, as well as at t ≥ D/6. Such a wall reads "special consideration" instead of a plain fail, with the exact thick-cylinder (Lamé) stresses at the bore and outside: radial, hoop, axial, von Mises and Tresca. An option uses the high-pressure (Chapter IX) wall equation, with your Chapter IX allowables.
+
+**Inputs.**
+- **Materials:** a yield strength table, with its source. Typical values are filled in: check them against your material specification.
+- **Pipes:** stiffener spacing, ovality and the UG-28 chart factors, with their source.
+- **Analysis settings:** the external pressure design factor, the test kind, the test temperature and high-pressure service.
+
+**Pre-flight check.** Warns when there is external pressure but no chart factors or yield, or a test pressure but no yield.
+
+**Examples.** The test pressures of the L-bend, bellows, separator, steam, Z-bend and hinged examples were raised to meet 1.5 P ST/S.
+
+Nine new benchmarks (60–68): collapse of three pipes, a published collapse example, the UG-28 arithmetic, two pressure test cases, three thick-cylinder cases and the high-pressure wall.
+
 ## 0.8.7 — 2026-12-29
 
 Know what an import changed, and see what changed between two models.

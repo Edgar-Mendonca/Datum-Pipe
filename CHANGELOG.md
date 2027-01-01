@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.9 — 2027-01-01
+
+A review release: everything added since 0.8.1 was reviewed independently, and what it found is fixed.
+
+**Fixes to the pressure checks (0.8.8).**
+- **High pressure wall (Chapter IX).** The equation of K304.1.2 is printed with a factor of 1.155 in the exponent in some editions of ASME B31.3 and without it in others. The factor is now a setting beside the Chapter IX option: 1.155 (the thicker wall, and the default) or 1. Check your code edition. Before, the factor was always 1, which could give a wall up to 10 % thinner than an edition with 1.155 asks for. The high pressure option now applies only under the process piping code.
+- **Pressure test.** A test now passes only when every limit that applies was checked. If the yield strength is missing, or the longitudinal limit cannot be checked because the hydrotest case is off, the test reads INCOMPLETE, the status strip counts it as not checked, and the report is a draft. Before, it could read PASS. The rating limit applies only to a line with flanges or valves. ST/S is capped at 6.5 (para. 345.4.2(b)). A pneumatic test on a line with no internal design pressure no longer gets a false flag against an upper limit of 0 bar, and its test case is analysed empty instead of full of water.
+- **External pressure.** Where the code check applies but was not made (no chart factors), the engine's own verdict is now incomplete, not a pass, so every part of the app reads it the same way.
+
+**Compare With….** Now also compares the modes' support state, damping, missing mass, the wind direction and profile row by row, the spring table size by size, the response spectra and their direction factors, the harmonic load and the new factor. If two models differ in anything it does not list, it says so. Load patterns and seismic are named as everywhere else (F1–F9, SEIS).
+
+**Examples.** Every example with a test pressure now includes the hydrotest case, so its pressure test is checked in full. The tank and header examples have example flange ratings on their valves (check yours against your flange data). The steam-jacketed example reads "Completed with exclusions" until you enter the external pressure chart factors from your code edition.
+
+**Window.** Analyze › Analysis Settings now opens the model's settings. Before, it did nothing when the Inspector was closed or another page was showing.
+
+**Behind the scenes.**
+- A new check reads the window's and the shell's source and confirms that every command the window calls exists in the shell, is registered, and gets exactly the arguments it takes. It runs with the window checks and in CI.
+- The solver's result types and its conditional supports (gaps, friction, soil and slip joints) are now in their own files. Every example's results are identical before and after.
+- The basis says that a slip joint that sticks keeps its pressure thrust in the sleeve, so size anchors for thrust plus friction where the joint can slide.
+
 ## 0.8.8 — 2026-12-30
 
 Pipe under external pressure, the pressure test, and thick-wall pipe. A new Results › Pressure tab and report section.

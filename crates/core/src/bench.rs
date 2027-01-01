@@ -1227,15 +1227,16 @@ pub fn run() -> Vec<Check> {
     }
     // 42. Design support loads (0.7.7) on the steam line: each support's largest and smallest
     // loads are those of its load cases, listed here by hand (the operating cases with and without
-    // the occasional loads, SUS and the combination SUS+WIN; not the ranges EXP1 and OCC …, nor the
-    // spectrum and harmonic cases), with the case each comes from.
+    // the occasional loads, SUS, the hydrotest HYD (0.8.9: the example now has it) and the
+    // combination SUS+WIN; not the ranges EXP1 and OCC …, nor the spectrum and harmonic cases), with
+    // the case each comes from.
     {
         let m = crate::examples::get("steam").expect("steam");
         let r = analyze(&m).expect("steam");
         let name = "Design support loads on the steam line";
-        let loads = ["OPE1", "SUS", "OPE1+WIN", "OPE1−WIN", "OPE1+SEIS", "OPE1−SEIS", "SUS+WIN"];
+        let loads = ["OPE1", "SUS", "OPE1+WIN", "OPE1−WIN", "OPE1+SEIS", "OPE1−SEIS", "HYD", "SUS+WIN"];
         let names: Vec<&str> = r.design_cases.iter().map(|id| r.cases.iter().find(|c| c.id == *id).expect("case").name.as_str()).collect();
-        out.push(row(42, name, "The load cases taken (the seven listed)", "ratio", 1.0, if names == loads { 1.0 } else { 0.0 }, 0.0, "OPE1, SUS, OPE1±WIN, OPE1±SEIS, SUS+WIN"));
+        out.push(row(42, name, "The load cases taken (the eight listed)", "ratio", 1.0, if names == loads { 1.0 } else { 0.0 }, 0.0, "OPE1, SUS, OPE1±WIN, OPE1±SEIS, HYD, SUS+WIN"));
         for (node, k, what, top) in [(20u32, 1usize, "Rest S-20: largest FY", true), (20, 1, "Rest S-20: smallest FY", false), (70, 0, "Anchor T-301 inlet: largest FX", true), (70, 0, "Anchor T-301 inlet: smallest FX", false), (70, 4, "Anchor T-301 inlet: smallest MY", false)] {
             let sup = m.supports.iter().find(|x| x.node == node && matches!(x.kind, SupKind::Rest | SupKind::Anchor)).expect("support").id;
             let sg = if top { 1.0 } else { -1.0 };
@@ -1247,7 +1248,7 @@ pub fn run() -> Vec<Check> {
                 }
             }
             let d = r.design.iter().find(|x| x.support == sup).expect("design");
-            let src = format!("{} over the seven cases: {at}", if top { "max" } else { "min" });
+            let src = format!("{} over the eight cases: {at}", if top { "max" } else { "min" });
             let (val, cid) = if top { (d.max[k], d.max_case[k]) } else { (d.min[k], d.min_case[k]) };
             out.push(row(42, name, what, if k < 3 { "force" } else { "moment" }, sg * best, val, 1e-12, &src));
             let got = r.cases.iter().find(|c| c.id == cid).map_or("", |c| c.name.as_str());

@@ -1014,11 +1014,15 @@ mod tests {
 
     #[test]
     fn a_test_row_passes_only_when_every_limit_that_applies_was_checked() {
-        // The L-bend: 16 bar test, the hydrotest case off, no flanges or valves. The longitudinal
-        // limit needs the hydrotest case, so the row is incomplete; the rating limit does not apply
-        // (no rated components), which is information, not a gap.
-        let m = crate::examples::get("lbend").unwrap();
-        assert!(!m.settings.hydro && m.flanges.is_empty());
+        // The L-bend: 16 bar test, the hydrotest case turned off, no flanges or valves. The
+        // longitudinal limit needs the hydrotest case, so the row is incomplete; the rating limit
+        // does not apply (no rated components), which is information, not a gap.
+        let mut d = crate::doc::Doc::new(crate::examples::get("lbend").unwrap());
+        let mut st = d.m.settings.clone();
+        st.hydro = false;
+        d.apply(crate::doc::Op::SetSettings { s: st, units: "SI".into() }).unwrap();
+        let m = d.m.clone();
+        assert!(!m.settings.hydro && !m.cases.iter().any(|c| c.name == "HYD") && m.flanges.is_empty());
         let r = crate::solve::analyze(&m).unwrap();
         let t = &r.pressure.tests[0];
         assert!(t.flags.is_empty() && t.pass.is_none(), "{t:?}");

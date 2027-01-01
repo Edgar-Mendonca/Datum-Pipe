@@ -785,15 +785,16 @@
     {
       "v": "0.8.9",
       "title": "Review",
-      "when": "Next",
+      "when": "Done",
       "items": [
-        "The audit leftovers reviewed independently; the largest files split"
+        "Everything since 0.8.1 reviewed independently, and its findings fixed",
+        "A check of every window command against the real shell"
       ]
     },
     {
       "v": "0.8.10–0.8.16",
       "title": "Instruments",
-      "when": "Planned",
+      "when": "Next",
       "items": [
         "Orifice plates (ISO 5167-2 equations)",
         "Restriction orifices",

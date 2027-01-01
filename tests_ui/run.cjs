@@ -754,7 +754,7 @@ const shots = process.env.SHOTS;
     const px = await corner();
     check("an analysed model is drawn on the light ground", !!px && px[0] > 230 && px[1] > 230 && px[2] > 230, JSON.stringify(px));
     const t = (await p.textContent("#toast")) ?? "";
-    check("the analysis message tells equipment checks apart from code stresses", t.includes("every code stress passes; 6 equipment checks fail"), t);
+    check("the analysis message tells equipment checks apart from code stresses", t.includes("every code stress passes; 7 equipment checks fail"), t);
     await open("power"); await p.waitForTimeout(200);
     check("the message goes when another model opens", !((await p.$("#toast")) && ((await p.textContent("#toast")) ?? "").includes("equipment checks")));
     await p.click('.ctxbar button:text-is("Fit")'); await p.waitForTimeout(200);
@@ -1464,8 +1464,9 @@ const shots = process.env.SHOTS;
     await p.click('.ribbon button[title^="The report\'s sections: which print"]'); await p.waitForTimeout(500);
     check("Results › Report Builder opens Print with the report's sections", !!(await p.$(".pset .rbuild")));
     await p.keyboard.press("Escape"); await p.waitForTimeout(200);
-    // A model with no nozzles does not claim nozzle checks.
-    await open("header");
+    // A model with no nozzles does not claim nozzle checks (the Z-bend: 0.8.9 gave the header a
+    // flange check).
+    await open("zbend");
     await p.keyboard.press("F5"); await p.waitForTimeout(500);
     await p.click('.side button[title="Report"]'); await p.waitForTimeout(300);
     { const ran = (await p.textContent(".rsheet .rchecked .ran")) ?? "";
@@ -1947,13 +1948,16 @@ const shots = process.env.SHOTS;
     { const t0 = fix.results.pump.pressure.tests[0], t = (await p.textContent(".ptest")) ?? "";
       check("… the pump's test: given, minimum, the hoop and longitudinal limits from the engine, in bar", t0.long_cap !== null && t0.hoop_cap !== null && t.includes(num4(t0.given / 1e5)) && t.includes(num4(t0.required / 1e5)) && t.includes(num4(t0.hoop_cap / 1e5)) && t.includes(num4(t0.long_cap / 1e5)), t.slice(0, 400));
       check("… a limit not checked says so (no flange rating on the line, or one given)", t0.rating_cap !== null || t.includes("NOT CHECKED")); }
-    // 0.8.9: the L-bend's 16 bar test with the hydrotest case off: the longitudinal limit is not
+    // 0.8.9: the L-bend's 16 bar test with the hydrotest case turned off (the example has it; the
+    // fixture's lbend_nohyd is that model, opened by File › Open): the longitudinal limit is not
     // checked, so the test reads INCOMPLETE (not PASS), with the reason as its tooltip; the rating
     // limit does not apply (no flanges or valves) and says so; the strip counts it as not checked
     // and the report is a draft.
-    await open("lbend"); await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.evaluate(() => { window.__openNext = "lbend_nohyd"; }); await p.keyboard.press("Control+o"); await p.waitForTimeout(400);
+    await p.evaluate(() => { window.__openNext = null; });
+    await p.keyboard.press("F5"); await p.waitForTimeout(500);
     await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(300);
-    { const t0 = fix.results.lbend.pressure.tests[0];
+    { const t0 = fix.results.lbend_nohyd.pressure.tests[0];
       check("0.8.9: the engine leaves the L-bend's test incomplete (hydrotest case off)", t0.pass === null && t0.flags.length === 0 && t0.not_checked.length === 1 && t0.not_checked[0].includes("hydrotest case") && (t0.info ?? []).some(x => x.includes("no rated components")), JSON.stringify(t0.not_checked));
       await p.click('.rtabs button:text-is("Summary")'); await p.waitForTimeout(200);
       { const t = (await p.textContent("tr.psum-test")) ?? "";

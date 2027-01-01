@@ -25,6 +25,17 @@ fn main() {
         vessels.insert(e.id.to_string(), serde_json::to_value(datum_core::vessel::check_all(&m)).unwrap());
         wells.insert(e.id.to_string(), serde_json::to_value(datum_core::thermowell::check_all(&m)).unwrap());
     }
+    // 0.8.9: the L-bend with its hydrotest case turned off (the example has it): the pressure test's
+    // longitudinal limit cannot be checked, so the test is incomplete.
+    {
+        let mut d = datum_core::doc::Doc::new(examples::get("lbend").expect("lbend"));
+        let mut st = d.m.settings.clone();
+        st.hydro = false;
+        d.apply(datum_core::doc::Op::SetSettings { s: st, units: "SI".into() }).expect("hydrotest off");
+        d.m.name = "A simple L-bend, no hydrotest case".into();
+        models.insert("lbend_nohyd".into(), out(&d.m));
+        results.insert("lbend_nohyd".into(), serde_json::to_value(solve::analyze(&d.m).expect("lbend")).unwrap());
+    }
     // A large model for the window's speed checks (tests_ui/perf.cjs), not in the examples list.
     let big = examples::big(160);
     models.insert("big".into(), out(&big));

@@ -35,7 +35,22 @@ pub fn list() -> Vec<Example> {
     ]
 }
 
+/// An example with a test pressure on a process piping line includes the hydrotest case (0.8.9),
+/// so its pressure test is checked in full (the longitudinal limit needs that case) and the
+/// example opens with every check made.
 pub fn get(id: &str) -> Option<Model> {
+    let m = build(id)?;
+    if m.settings.hydro || m.settings.code != crate::code::PipingCode::Process || !m.conds.iter().any(|c| c.hydro > 0.0) {
+        return Some(m);
+    }
+    let mut d = Doc::new(m);
+    let mut st = d.m.settings.clone();
+    st.hydro = true;
+    d.apply(Op::SetSettings { s: st, units: d.m.units.clone() }).expect("hydrotest case");
+    Some(d.m)
+}
+
+fn build(id: &str) -> Option<Model> {
     match id {
         "blank" => Some(Model::new()),
         "pump" => Some(pump()),
@@ -469,6 +484,11 @@ fn header() -> Model {
     support(&mut d, 105, SupKind::Rest, "S-105");
     support(&mut d, 120, SupKind::Anchor, "E-301 inlet");
     support(&mut d, 210, SupKind::Anchor, "E-302 inlet");
+    // The valve checked for leakage (example values, 0.8.9: a 200 mm gasket reaction diameter and a
+    // 20 bar rating at temperature; take yours from your flange data). Its rating also bounds the
+    // pressure test (1.5 × it).
+    let valve = d.m.elements.iter().find(|e| matches!(e.comp, Comp::Rigid { rigid: RigidKind::Valve, .. })).expect("valve").id;
+    d.apply(Op::SetFlanges { list: vec![crate::flange::Flange { element: valve, gasket: 0.2, rating: 20e5 }] }).expect("flange check");
     meta(&mut d, "Cooling water header with branches", "10\"-CW-401", "10\" Sch 40 carbon steel cooling water at 40 °C and 6 bar from a pump header (anchor) east along a sleeper: a welding tee at 30 with a 6\" branch south through a gate valve and down to exchanger E-301; a concentric reducer to 8\" at 40–50, a flanged joint, a reinforced branch tee at 60 with a 6\" branch up and north to exchanger E-302, and the header end anchored at 70.");
     d.m
 }
@@ -665,6 +685,11 @@ fn tank() -> Model {
     support(&mut d, 40, SupKind::Hanger { k: 0.0, cold: 0.0 }, "SH-40");
     support(&mut d, 50, SupKind::Rest, "S-50");
     support(&mut d, 70, SupKind::Anchor, "A-70");
+    // The valve's flanged ends checked for leakage (example values, 0.8.9: a 320 mm gasket reaction
+    // diameter and a 20 bar rating at temperature; take yours from your flange data). The rating
+    // also bounds the pressure test (1.5 × it).
+    let valve = d.m.elements.iter().find(|e| matches!(e.comp, Comp::Rigid { .. })).expect("valve").id;
+    d.apply(Op::SetFlanges { list: vec![crate::flange::Flange { element: valve, gasket: 0.32, rating: 20e5 }] }).expect("flange check");
     meta(&mut d, "Tank outlet with settlement", "10\"-CR-401", "10\" Std carbon steel crude oil at 65 °C from a tank shell nozzle, through a gate valve, round two bends to an anchor. Case 2 is the tank settling 12 mm: a displacement range the piping must take without overloading the nozzle, which is why the first support is a spring hanger, sized by Analyze from the spring table. The tank shell's flexibility at the nozzle is included (example stiffnesses).");
     d.m
 }

@@ -21,6 +21,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:ui
+      - run: node tests_ui/bridge.cjs
       - run: npm run build:ui
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

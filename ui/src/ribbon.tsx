@@ -167,7 +167,7 @@ export const Ribbon = () => {
         <G l="Code" h="code"><S>
           <label class="chk"><input type="checkbox" checked={!!m()?.settings.liberal} onChange={e => C.settings({ liberal: e.currentTarget.checked })} />Liberal allowable range</label>
           <label class="chk"><input type="checkbox" checked={!!m()?.settings.bend_pressure} onChange={e => C.settings({ bend_pressure: e.currentTarget.checked })} />Pressure correction on bends</label>
-          <B i="opts" l="Analysis Settings" run={() => setSel(null)} title="Nothing selected: the model's settings show in the Inspector" />
+          <B i="opts" l="Analysis Settings" run={() => { setSel(null); setView("model"); setCardOpen(true); }} title="The model's settings in the Inspector" />
         </S></G>
         <G l="Dynamics" h="modes"><S><B i="wave" l="Natural Frequencies" run={() => { setSel(null); setCardOpen(true); }} title="Dynamics in the model's settings: the modes to find" /><B i="wave" l="Response Spectrum" run={() => { setSel(null); setCardOpen(true); }} title="Dynamics in the model's settings: the spectrum and the harmonic load" /></S></G>
       </Show>

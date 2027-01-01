@@ -533,6 +533,14 @@ const shots = process.env.SHOTS;
   // Natural modes: the setting, and the Modes tab (the steam rack's fixture is analysed with modes).
   await open("steam");
   check("Analysis settings offer the natural modes", ((await p.textContent(".insp")) ?? "").includes("Natural modes to find"));
+  // 0.8.9: Analyze › Analysis Settings opens the model's card even with the Inspector closed and
+  // another page showing (it only cleared the selection before).
+  { await p.click(".insp header .x").catch(() => {}); await p.waitForTimeout(100);
+    await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(200);
+    const shut = !(await p.$(".insp"));
+    await p.click('.tabs > button:text-is("Analyze")'); await p.waitForTimeout(100);
+    await p.click('.ribbon button:has-text("Analysis Settings")'); await p.waitForTimeout(250);
+    check("Analysis Settings opens the model's settings in the Inspector from a closed card on another page", shut && ((await p.textContent(".insp header b")) ?? "") === "Model" && ((await p.textContent(".insp")) ?? "").includes("Natural modes to find")); }
   await p.keyboard.press("F5"); await p.waitForTimeout(400);
   await p.click('.side button[title="Results"]'); await p.waitForTimeout(200);
   await p.click('.rtabs button:text-is("Modes")'); await p.waitForTimeout(200);

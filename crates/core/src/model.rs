@@ -804,6 +804,18 @@ pub struct Settings {
     /// High pressure service (ASME B31.3 Chapter IX, 0.8.8): the minimum wall by K304.1.2
     /// eq. 34a with your own allowables, in place of eq. 3a and its D/6 limit.
     pub chapter9: bool,
+    /// The factor k of Chapter IX's eq. 34a, t = (D − 2co)/2 (1 − e^(−k P/S)) (0.8.9): 1.155 in
+    /// some code editions, 1 in others; only these two are taken. Files without it read 1.155,
+    /// the thicker wall.
+    pub k9: f64,
+}
+
+/// The two factors of Chapter IX's eq. 34a that code editions print.
+pub const K9_VALUES: [f64; 2] = [1.155, 1.0];
+
+/// Whether a Chapter IX factor is one of the two printed.
+pub fn k9_ok(k: f64) -> bool {
+    K9_VALUES.contains(&k)
 }
 
 /// A harmonic load: force and moment amplitudes (N, N·m, global) at a node, at a frequency (Hz).
@@ -845,7 +857,7 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, n_ope: 3, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, modal_state: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, dir_spectra: Default::default(), missing_mass: false, harmonic: None, springs: typical_springs(), variability: 0.25, edition: String::new(), ext_factor: 3.0, test: crate::pressure::TestKind::Hydrostatic, test_t: 0.0, chapter9: false }
+        Settings { ambient: K0 + 21.0, g: 9.806_65, hydro: false, liberal: false, code: crate::code::PipingCode::Process, occ_k: 1.33, cycles: 7000.0, bend_pressure: true, auto_cases: true, n_ope: 3, sus_ope: false, pressure_elongation: false, branch_ze: true, step: 10, wind_q: 0.0, wind_cd: 0.7, wind_dir: [1.0, 0.0, 0.0], seis: [0.0; 3], wind_profile: vec![], occ_both: false, modes: 0, modal_state: 0, spectrum: vec![], rs_dir: [0.0; 3], damping: 0.05, dir_spectra: Default::default(), missing_mass: false, harmonic: None, springs: typical_springs(), variability: 0.25, edition: String::new(), ext_factor: 3.0, test: crate::pressure::TestKind::Hydrostatic, test_t: 0.0, chapter9: false, k9: 1.155 }
     }
 }
 
@@ -1089,6 +1101,9 @@ impl Model {
         }
         if !(s.ext_factor >= 1.0 && s.ext_factor <= 10.0) || !(s.test_t >= 0.0 && fin(s.test_t)) {
             return Err("The external pressure design factor is from 1 to 10, and the test temperature above absolute zero (0 = the installed temperature).".into());
+        }
+        if !k9_ok(s.k9) {
+            return Err("The Chapter IX equation factor is 1.155 or 1 (check your code edition).".into());
         }
         let spec_ok = |sp: &[[f64; 2]]| sp.iter().all(|r| fin(r[0]) && fin(r[1]) && r[0] > 0.0 && r[1] >= 0.0) && sp.windows(2).all(|w| w[1][0] > w[0][0]);
         if !spec_ok(&s.spectrum) || !s.dir_spectra.iter().all(|sp| spec_ok(sp)) || !s.rs_dir.iter().all(|v| fin(*v) && *v >= 0.0) || !(s.damping > 0.0 && s.damping < 1.0) {
@@ -1975,6 +1990,10 @@ fn repair(m: &mut Model, warn: &mut Vec<String>) {
         (m.settings.ext_factor, m.settings.test_t) = (3.0, 0.0);
         warn.push("The external pressure design factor or the test temperature was damaged; 3 and the installed temperature are used.".into());
     }
+    if !k9_ok(m.settings.k9) {
+        m.settings.k9 = 1.155;
+        warn.push("The Chapter IX equation factor was damaged; 1.155 (the thicker wall) is used.".into());
+    }
     if !(m.settings.occ_k >= 1.0 && m.settings.occ_k <= 2.0) {
         m.settings.occ_k = m.settings.code.occ_factor();
         warn.push(format!("The occasional load factor k was damaged; the code's {} is used.", m.settings.occ_k));
@@ -2184,6 +2203,7 @@ mod hash_tests {
             Box::new(|m| m.settings.test = crate::pressure::TestKind::Pneumatic),
             Box::new(|m| m.settings.test_t = 300.0),
             Box::new(|m| m.settings.chapter9 = true),
+            Box::new(|m| m.settings.k9 = 1.0),
             Box::new(|m| m.cases[0].name = "OPE".into()),
             Box::new(|m| m.loads.push(Load::default())),
         ];

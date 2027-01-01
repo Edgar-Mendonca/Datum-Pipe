@@ -8,7 +8,8 @@
 //!   (0.7.25; up to 36).
 //! - With a cold spring: COLD (W + P1 with the cold spring pulled in, the installed state's loads);
 //!   the operating, occasional and hydrotest cases have it too, SUS does not, and EXP is OPE − COLD.
-//! - HYD: weight full of water and the hydrotest pressure, when the settings ask for it.
+//! - HYD: weight full of water and the hydrotest pressure, when the settings ask for it (0.8.9:
+//!   under a pneumatic test, the weight empty, the gas's weight neglected).
 //! - With wind or static seismic in the settings: OPE1+WIN (OPE1 with the wind) and OCC WIN, the
 //!   range OPE1+WIN − OPE1 (the wind's own effect), checked as occasional; the same for seismic,
 //!   and for the relief valves' thrust (OPE1+RV, OCC RV). With the occasional loads in both
@@ -109,7 +110,9 @@ pub fn recommend(m: &Model) -> Vec<LoadCase> {
         }
     }
     if m.settings.hydro {
-        push(&mut out, "HYD".into(), CaseKind::Hyd, Recipe::Sum { w: true, fill: Contents::Water, pats: vec![], t: 0, d: 0, p: HYDRO_P, wind: false, seis: false, relief: false, neg: false, cs });
+        // A pneumatic test fills the line with gas, whose weight is neglected: the pipe empty.
+        let fill = if m.settings.test == crate::pressure::TestKind::Pneumatic { Contents::Empty } else { Contents::Water };
+        push(&mut out, "HYD".into(), CaseKind::Hyd, Recipe::Sum { w: true, fill, pats: vec![], t: 0, d: 0, p: HYDRO_P, wind: false, seis: false, relief: false, neg: false, cs });
     }
     out
 }
@@ -189,6 +192,23 @@ pub fn rebuild(m: &mut Model) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::model::K0;
+
+    #[test]
+    fn the_hydrotest_case_is_empty_under_a_pneumatic_test() {
+        let mut m = crate::examples::get("lbend").unwrap();
+        m.settings.hydro = true;
+        let fill = |m: &Model| recommend(m).into_iter().find(|c| c.kind == CaseKind::Hyd).map(|c| match c.recipe { Recipe::Sum { fill, p, .. } => (fill, p), _ => panic!() });
+        assert_eq!(fill(&m), Some((Contents::Water, HYDRO_P)));
+        m.settings.test = crate::pressure::TestKind::Pneumatic;
+        assert_eq!(fill(&m), Some((Contents::Empty, HYDRO_P)));
+        // And its weight is the empty pipe's: less than the water-filled one.
+        rebuild(&mut m);
+        let w = |m: &Model| crate::solve::analyze(m).unwrap().cases.iter().find(|c| c.kind == CaseKind::Hyd).unwrap().reactions.iter().map(|r| r.f[1]).sum::<f64>();
+        let empty = w(&m);
+        m.settings.test = crate::pressure::TestKind::Hydrostatic;
+        rebuild(&mut m);
+        assert!(w(&m).abs() > empty.abs() * 1.5, "{} {}", w(&m), empty);
+    }
 
     #[test]
     fn cases_follow_the_operating_conditions() {

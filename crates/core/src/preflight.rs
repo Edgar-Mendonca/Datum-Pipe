@@ -197,6 +197,10 @@ pub fn preflight_with(m: &Model, geom: &Result<Geom, String>) -> Vec<Issue> {
             }
         }
     }
+    // 0.8.9: Chapter IX is the process piping code's; under another code it is ignored.
+    if m.settings.chapter9 && m.settings.code != crate::code::PipingCode::Process {
+        out.push(issue("other", "note", "High pressure service (Chapter IX) is set, but it belongs to the process piping code: it is ignored under the code chosen, whose own wall equation is used.".into()));
+    }
     out
 }
 
@@ -302,6 +306,28 @@ mod tests {
         assert!(find(&l, "no chart factors").is_none());
         assert_eq!(find(&l, "collapse screening is not made").unwrap().group, "materials");
         assert_eq!(find(&l, "test's yield limits are not checked").unwrap().severity, "warning");
+    }
+
+    #[test]
+    fn chapter_nine_under_another_code_is_ignored_with_a_note() {
+        // A 6" Sch 40 line at 600 bar with Chapter IX set: under the process piping code its walls
+        // are by eq. 34a; under the power piping code they are not, and the pre-flight says why.
+        let mut m = examples::get("lbend").unwrap();
+        let cid = m.elements[0].cond;
+        m.conds.iter_mut().find(|c| c.id == cid).unwrap().p[0] = 600e5;
+        m.settings.chapter9 = true;
+        assert!(find(&preflight(&m), "Chapter IX").is_none());
+        let r = crate::solve::analyze(&m).unwrap();
+        assert!(!r.walls.is_empty() && r.walls.iter().filter(|w| w.at == "pipe").all(|w| w.chapter9));
+        assert!(crate::basis::basis(&m).rows.iter().any(|r| r.topic == "High pressure service" && r.basis.contains("k = 1.155") && r.basis.contains("e^(−k P/S)")));
+        m.settings.code = crate::code::PipingCode::Power;
+        let l = preflight(&m);
+        let i = find(&l, "Chapter IX").unwrap();
+        assert_eq!((i.group, i.severity), ("other", "note"));
+        assert!(i.text.contains("ignored"));
+        let r = crate::solve::analyze(&m).unwrap();
+        assert!(!r.walls.is_empty() && r.walls.iter().all(|w| !w.chapter9));
+        assert!(!crate::basis::basis(&m).rows.iter().any(|r| r.topic == "High pressure service"));
     }
 
     #[test]

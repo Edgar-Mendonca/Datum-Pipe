@@ -152,15 +152,17 @@ pub fn wall_at(element: u32, case: u8, p: f64, t_metal: f64, s: f64, od: f64, wa
 }
 
 /// The wall check of high pressure service (ASME B31.3 Chapter IX, K304.1.2 eq. 34a with no outside
-/// allowance): t = D/2 (1 − e^(−P/S)), plus the corrosion, over (1 − mill), against the nominal; the
-/// "hoop" is the stress the inverse equation gives on the wall that is left, S* = P / ln(D/(D − 2 T)).
-/// S is the user's allowable for high pressure service; no D/6 limit.
-pub fn wall_chapter9(element: u32, case: u8, p: f64, t_metal: f64, s: f64, od: f64, wall: f64, c: f64, mill: f64, at: &'static str) -> Wall {
-    let td = crate::pressure::chapter9_thickness(od, 0.0, p, s);
+/// allowance): t = D/2 (1 − e^(−k P/S)), plus the corrosion, over (1 − mill), against the nominal;
+/// the "hoop" is the stress the inverse equation gives on the wall that is left,
+/// S* = k P / ln(D/(D − 2 T)). S is the user's allowable for high pressure service, k the equation
+/// factor of the code edition (1.155 or 1); no D/6 limit.
+#[allow(clippy::too_many_arguments)]
+pub fn wall_chapter9(element: u32, case: u8, p: f64, t_metal: f64, s: f64, od: f64, wall: f64, c: f64, mill: f64, k: f64, at: &'static str) -> Wall {
+    let td = crate::pressure::chapter9_thickness(od, 0.0, p, s, k);
     let tm = td + c;
     let need = tm / (1.0 - mill);
     let avail = wall * (1.0 - mill) - c;
-    let hoop = if p > 0.0 && avail > 0.0 { p / (od / (od - 2.0 * avail)).ln() } else { 0.0 };
+    let hoop = if p > 0.0 && avail > 0.0 { k * p / (od / (od - 2.0 * avail)).ln() } else { 0.0 };
     let ratio = if wall > 0.0 { need / wall } else { f64::INFINITY };
     Wall { element, case, p, t: t_metal, s, t_design: td, t_min: tm, t_nominal_needed: need, t_nominal: wall, hoop, ratio, pass: ratio <= 1.0 + 1e-12, at, i: 1.0, od, thick: false, special: "", lame: None, po: 0.0, chapter9: true }
 }
@@ -354,10 +356,12 @@ mod tests {
         assert!(w.thick && !w.pass && w.special == "P/(SE) > 0.385" && w.t_design < 0.1 / 6.0, "{w:?}");
         let w = wall(1, 1, 38e6, 300.0, 100e6, 0.1, 0.03, 0.0, 0.0, 1.0, 1.0, 0.7);
         assert!(!w.thick && w.special.is_empty());
-        // Chapter IX: OD 100, P 50, S 100 MPa: t = 19.67346701 mm, and no D/6 limit; on exactly
-        // that wall the inverse equation gives S back.
-        let w = wall_chapter9(1, 1, 50e6, 300.0, 100e6, 0.1, 0.019_673_467_01, 0.0, 0.0, "pipe");
-        assert!((w.t_design - 0.019_673_467_01).abs() < 1e-11 && !w.thick && (w.ratio - 1.0).abs() < 1e-9 && (w.hoop - 100e6).abs() < 1.0, "{w:?}");
+        // Chapter IX: OD 100, P 50, S 100 MPa: k = 1, t = 19.67346701 mm; k = 1.155,
+        // t = 21.93500682 mm; no D/6 limit; on exactly that wall the inverse equation gives S back.
+        for (k, t) in [(1.0, 0.019_673_467_01), (1.155, 0.021_935_006_82)] {
+            let w = wall_chapter9(1, 1, 50e6, 300.0, 100e6, 0.1, t, 0.0, 0.0, k, "pipe");
+            assert!((w.t_design - t).abs() < 1e-11 && !w.thick && (w.ratio - 1.0).abs() < 1e-9 && (w.hoop - 100e6).abs() < 1.0, "{w:?}");
+        }
         // Ze of a 4" branch (114.3 × 6.02) on a 6" run (7.11), ii = 2: Ts = min(7.11, 12.04) = 7.11.
         let ze = branch_z(0.1143, 0.006_02, 0.007_11, 2.0);
         assert!((ze - std::f64::consts::PI * ((0.1143 - 0.006_02) / 2.0f64).powi(2) * 0.007_11).abs() < 1e-15);

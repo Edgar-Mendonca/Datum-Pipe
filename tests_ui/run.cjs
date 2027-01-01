@@ -754,7 +754,7 @@ const shots = process.env.SHOTS;
     const px = await corner();
     check("an analysed model is drawn on the light ground", !!px && px[0] > 230 && px[1] > 230 && px[2] > 230, JSON.stringify(px));
     const t = (await p.textContent("#toast")) ?? "";
-    check("the analysis message tells equipment checks apart from code stresses", t.includes("every code stress passes; 6 equipment checks fail."), t);
+    check("the analysis message tells equipment checks apart from code stresses", t.includes("every code stress passes; 6 equipment checks fail"), t);
     await open("power"); await p.waitForTimeout(200);
     check("the message goes when another model opens", !((await p.$("#toast")) && ((await p.textContent("#toast")) ?? "").includes("equipment checks")));
     await p.click('.ctxbar button:text-is("Fit")'); await p.waitForTimeout(200);
@@ -1752,7 +1752,9 @@ const shots = process.env.SHOTS;
     check("the engine's pre-flight check comes with the model", Array.isArray(fix.models.lbend.preflight) && fix.models.blank.preflight?.[0]?.severity === "note");
     await open("blank"); await p.waitForTimeout(200);
     check("a model with no piping says so in the strip", (await st())?.k === "empty", JSON.stringify(await st()));
-    await open("lbend"); await p.waitForTimeout(200);
+    // 0.8.9: the pump, whose pressure test has every limit that applies checked (its hydrotest
+    // case is on); the L-bend's test is incomplete without it.
+    await open("pump"); await p.waitForTimeout(200);
     await p.evaluate(() => { window.__analyzeDelay = 1500; });
     await p.keyboard.press("F5"); await p.waitForTimeout(150);
     { const s1 = await st(); check("while it solves the strip says Analyzing", s1?.k === "running" && s1.t.includes("Analyzing"), JSON.stringify(s1)); }
@@ -1926,13 +1928,15 @@ const shots = process.env.SHOTS;
     await p.click('.rtabs button:text-is("Summary")'); await p.waitForTimeout(200);
     const rj = fix.results.jacketed.pressure;
     check("0.8.8: the summary has an external pressure line, incomplete (not a pass) while the code check is not made", !!(await p.$("tr.psum-ext")) && ((await p.textContent("tr.psum-ext")) ?? "").includes("INCOMPLETE"), (await p.textContent("tr.psum-ext")) ?? "none");
-    check("… and the status strip says the code check was not made, never every check passes", (await p.getAttribute(".astate", "data-state")) === "excluded" && ((await p.getAttribute(".astate", "title")) ?? "").includes("external pressure code check"), (await p.getAttribute(".astate", "title")) ?? "");
+    check("… and the status strip says the code check was not made, never every check passes", (await p.getAttribute(".astate", "data-state")) === "excluded" && ((await p.getAttribute(".astate", "title")) ?? "").includes("external pressure checks"), (await p.getAttribute(".astate", "title")) ?? "");
     await p.click('.rtabs button:text-is("Pressure")'); await p.waitForTimeout(300);
     const rows = await p.$$(".prtab.ext tbody tr");
     check("… the Pressure tab lists every external pressure check the engine made", rj.external.length > 0 && rows.length === rj.external.length, `${rows.length} of ${rj.external.length}`);
     { const x = rj.external.find(x => x.case === 2), t = (await p.textContent(`.prtab.ext tbody tr:nth-child(${rj.external.indexOf(x) + 1})`)) ?? "";
       check("… the core under its jacket in case 2: 3.5 bar, the collapse pressures in bar, its lobes", t.includes("core") && t.includes("3.5") && t.includes(`(${x.n})`) && t.includes(String(Math.round(x.p_cr / 1e5))), t); }
     check("… the code check reads not checked (grey) without the chart factors, with the reason", (await p.$$eval(".prtab.ext td.pcode span.nchk", els => els.length)) === rj.external.length && ((await p.textContent(".pnocode")) ?? "").includes("chart factors"));
+    check("0.8.9: a row whose screening passed but whose code check was not made reads INCOMPLETE, never PASS", rj.external.some(x => x.pass === null && x.screen_pass === true) && (await p.$$eval(".prtab.ext td.pres", els => els.map(e => e.textContent))).every((t, i) => rj.external[i].pass !== null || rj.external[i].screen_pass === null || (t.includes("INCOMPLETE") && !t.includes("PASS"))));
+    check("… with the reason as its tooltip", ((await p.getAttribute(".prtab.ext td.pres span.nchk", "title")) ?? "").includes("code check was not made"));
     check("… the jacket's test on the empty core is listed", ((await p.textContent(".prtab.ext")) ?? "").includes("jacket test") && rj.external.some(x => x.case === 0));
     check("… no case tabs over it", !(await p.$(".ctabs")));
     check("… each line condition with a test pressure has its test", (await p.$$(".ptest")).length === rj.tests.length && rj.tests.length > 0 && ((await p.textContent(".ptest")) ?? "").includes("Minimum 1.5 P ST/S"));
@@ -1943,6 +1947,34 @@ const shots = process.env.SHOTS;
     { const t0 = fix.results.pump.pressure.tests[0], t = (await p.textContent(".ptest")) ?? "";
       check("… the pump's test: given, minimum, the hoop and longitudinal limits from the engine, in bar", t0.long_cap !== null && t0.hoop_cap !== null && t.includes(num4(t0.given / 1e5)) && t.includes(num4(t0.required / 1e5)) && t.includes(num4(t0.hoop_cap / 1e5)) && t.includes(num4(t0.long_cap / 1e5)), t.slice(0, 400));
       check("… a limit not checked says so (no flange rating on the line, or one given)", t0.rating_cap !== null || t.includes("NOT CHECKED")); }
+    // 0.8.9: the L-bend's 16 bar test with the hydrotest case off: the longitudinal limit is not
+    // checked, so the test reads INCOMPLETE (not PASS), with the reason as its tooltip; the rating
+    // limit does not apply (no flanges or valves) and says so; the strip counts it as not checked
+    // and the report is a draft.
+    await open("lbend"); await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(300);
+    { const t0 = fix.results.lbend.pressure.tests[0];
+      check("0.8.9: the engine leaves the L-bend's test incomplete (hydrotest case off)", t0.pass === null && t0.flags.length === 0 && t0.not_checked.length === 1 && t0.not_checked[0].includes("hydrotest case") && (t0.info ?? []).some(x => x.includes("no rated components")), JSON.stringify(t0.not_checked));
+      await p.click('.rtabs button:text-is("Summary")'); await p.waitForTimeout(200);
+      { const t = (await p.textContent("tr.psum-test")) ?? "";
+        check("… the summary's pressure test line reads INCOMPLETE, not PASS", t.includes("INCOMPLETE") && !t.includes("PASS"), t); }
+      check("… the status strip: completed with exclusions, naming the pressure test", (await p.getAttribute(".astate", "data-state")) === "excluded" && ((await p.textContent(".astate")) ?? "").includes("Completed with exclusions") && ((await p.getAttribute(".astate", "title")) ?? "").includes("pressure test limits of 1 line condition"), (await p.getAttribute(".astate", "title")) ?? "");
+      await p.click('.rtabs button:text-is("Pressure")'); await p.waitForTimeout(300);
+      const h = (await p.textContent(".ptest h4")) ?? "";
+      check("… the test's badge reads INCOMPLETE", h.includes("INCOMPLETE") && !h.includes("PASS"), h);
+      check("… with what was not checked as its tooltip", ((await p.getAttribute(".ptest h4 span.nchk", "title")) ?? "").includes("hydrotest case"));
+      { const t = (await p.textContent(".ptest")) ?? "";
+        check("… the rating limit reads not applicable, said as information", t.includes("not applicable") && ((await p.textContent(".ptest .pinfo")) ?? "").includes("no rated components on this line"), t.slice(0, 600)); }
+      await p.click('.side button[title="Report"]').catch(() => {}); await p.waitForTimeout(400);
+      check("… and the report is a draft, saying why", ((await p.textContent(".rdraft")) ?? "").includes("pressure test limits"), (await p.textContent(".rdraft")) ?? "none"); }
+    // With the hydrotest case on every limit that applies is checked: PASS (the engine's result).
+    await p.evaluate(() => { window.__patchResults = r => { for (const t of r.pressure?.tests ?? []) { t.not_checked = []; t.pass = true; t.long_cap = 3e7; t.long_at = "10–20 at 10"; } return r; }; });
+    await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.click('.side button[title="Results"]').catch(() => {}); await p.waitForTimeout(300);
+    await p.click('.rtabs button:text-is("Pressure")'); await p.waitForTimeout(300);
+    { const h = (await p.textContent(".ptest h4")) ?? "";
+      check("… and a test with every limit checked reads PASS", h.includes("PASS") && !h.includes("INCOMPLETE"), h); }
+    await p.evaluate(() => { window.__patchResults = null; });
     // A thick wall (the engine's result patched in): special consideration with Lamé's stresses.
     await open("lbend");
     await p.evaluate(() => { window.__patchResults = r => { const w = r.walls[0]; if (w) { w.thick = true; w.pass = false; w.special = "P/(SE) > 0.385"; w.lame = [{ r: 0.07, radial: -5e7, hoop: 1.2e8, axial: 3.5e7, vm: 1.47e8, tresca: 1.7e8 }, { r: 0.084, radial: 0, hoop: 7e7, axial: 3.5e7, vm: 6.1e7, tresca: 7e7 }]; } return r; }; });
@@ -1983,6 +2015,13 @@ const shots = process.env.SHOTS;
     check("… a test temperature of its own (from the installed one)", ((await lastOp())?.SetSettings?.s?.test_t ?? 0) > 0 && !!(await p.$('.insp .iprow:has(label:has-text("Test temperature")) input')));
     await p.click("#chapter9"); await p.waitForTimeout(250);
     check("… and high pressure service", (await lastOp())?.SetSettings?.s?.chapter9 === true);
+    check("0.8.9: the Chapter IX equation factor reads 1.155 by default", (await p.$eval("#k9", e => e.value)) === "1.155");
+    await p.selectOption("#k9", "1"); await p.waitForTimeout(250);
+    check("… and sends 1 when chosen (check your code edition)", (await lastOp())?.SetSettings?.s?.k9 === 1 && ((await p.textContent(".insp")) ?? "").includes("check your code edition"));
+    await p.selectOption("#pcode", "b31.1"); await p.waitForTimeout(300);
+    check("… high pressure service and its factor are offered only under the process piping code", !(await p.$("#chapter9")) && !(await p.$("#k9")));
+    await p.selectOption("#pcode", "b31.3"); await p.waitForTimeout(300);
+    check("… and come back with it", !!(await p.$("#chapter9")) && !!(await p.$("#k9")));
     await p.click('.insp h4:has-text("Pressure") button.help'); await p.waitForTimeout(200);
     check("… with a help card", ((await p.textContent(".dlg")) ?? "").includes("Results › Pressure"));
     await p.keyboard.press("Escape"); await p.waitForTimeout(100); }

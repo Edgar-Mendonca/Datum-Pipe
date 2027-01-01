@@ -2115,26 +2115,28 @@ pub fn run() -> Vec<Check> {
         out.push(row(66, "Thick cylinder: 50/100 mm at 40 MPa, open ends", "Closed ends: von Mises at the bore", "stress", 92.376_04e6, i.vm, 1e-6, "√3 |B| / a², by hand"));
         out.push(row(66, "Thick cylinder: 50/100 mm at 40 MPa, open ends", "Closed ends: von Mises outside", "stress", 23.094_01e6, o.vm, 1e-6, "√3 |B| / b², by hand"));
     }
-    // 68 (0.8.8). High pressure service (ASME B31.3 Chapter IX): OD 100 mm at 50 MPa with an
-    //     allowable of 100 MPa (constructed): K304.1.2 eq. 34a, t = 50 (1 − e^−0.5) = 19.67346701
-    //     mm, and on that wall the inverse equation's stress is the allowable again.
-    {
-        let name = "High pressure service: wall by K304.1.2";
+    // 68 (0.8.8, 0.8.9). High pressure service (ASME B31.3 Chapter IX): OD 100 mm at 50 MPa with
+    //     an allowable of 100 MPa (constructed): K304.1.2 eq. 34a, t = 50 (1 − e^(−k P/S)); k = 1,
+    //     19.67346701 mm; k = 1.155, 50 (1 − e^−0.5775) = 21.93500682 mm; on each wall the inverse
+    //     equation's stress, k P / ln(D/(D − 2T)), is the allowable again.
+    for (k, t) in [(1.0, 0.019_673_467_01), (1.155, 0.021_935_006_818_840)] {
+        let name = format!("High pressure service: wall by K304.1.2, k = {k}");
         let src = "ASME B31.3 K304.1.2 eq. 34a and its inverse, by hand (constructed)";
-        let mut d = press_pipe(name, &[3.0, 3.0], 0.1, 0.019_673_467_01, 200e9, 300e6, 100.0, 50e6);
+        let mut d = press_pipe(&name, &[3.0, 3.0], 0.1, t, 200e9, 300e6, 100.0, 50e6);
         let mut mat = d.m.materials[0].clone();
         mat.allow = vec![[K0 + 20.0, 100e6], [K0 + 200.0, 100e6]];
         d.apply(Op::Set { item: Item::Material(mat) }).unwrap();
         let mut st = d.m.settings.clone();
         st.chapter9 = true;
+        st.k9 = k;
         d.apply(Op::SetSettings { s: st, units: "SI".into() }).unwrap();
         anchor(&mut d, 10);
         anchor(&mut d, 30);
         let r = analyze(&d.m).unwrap();
         let w = r.walls.first();
-        out.push(row(68, name, "Pressure design thickness", "len", 0.019_673_467_01, w.map_or(f64::NAN, |w| w.t_design), 1e-9, src));
-        out.push(row(68, name, "Stress by the inverse equation on that wall", "stress", 100e6, w.map_or(f64::NAN, |w| w.hoop), 1e-9, src));
-        out.push(row(68, name, "D/6 does not apply (special consideration not asked)", "ratio", 0.0, w.map_or(f64::NAN, |w| w.thick as u8 as f64), 0.0, "Chapter IX replaces para. 304.1.2"));
+        out.push(row(68, &name, "Pressure design thickness", "len", t, w.map_or(f64::NAN, |w| w.t_design), 1e-9, src));
+        out.push(row(68, &name, "Stress by the inverse equation on that wall", "stress", 100e6, w.map_or(f64::NAN, |w| w.hoop), 1e-9, src));
+        out.push(row(68, &name, "D/6 does not apply (special consideration not asked)", "ratio", 0.0, w.map_or(f64::NAN, |w| w.thick as u8 as f64), 0.0, "Chapter IX replaces para. 304.1.2"));
     }
     // 8. Equilibrium on every example: in every load case the reactions balance the loads.
     for e in crate::examples::list() {

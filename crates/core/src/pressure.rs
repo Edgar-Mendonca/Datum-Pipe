@@ -9,7 +9,8 @@
 //!   the design factor of the settings; and the external pressure design of ASME B31.3 para.
 //!   304.1.3, which calculates using the equations of ASME VIII-1 UG-28(c), only with the chart
 //!   factors A and B the user gives from their code edition (no chart data is in the app).
-//! - **The pressure test.** ASME B31.3 para. 345: the minimum hydrostatic pressure 1.5 P ST/S,
+//! - **The pressure test.** ASME B31.3 para. 345: the minimum hydrostatic pressure 1.5 P ST/S
+//!   (ST/S between 1 and 6.5),
 //!   the limits of 345.2.1(a) (hoop yield at the bore by Lamé, the longitudinal stress of the
 //!   test case, 1.5 × a component rating) for information and a flag, and the pneumatic range
 //!   1.1 P to the lesser of 1.33 P and 0.9 × those limits. The test is calculation, never a field
@@ -75,16 +76,17 @@ pub fn lame_both(a: f64, b: f64, pi: f64, po: f64, ends: Ends, nu: f64) -> [Lame
 // ---------------------------------------------------------------- Chapter IX
 
 /// The pressure design thickness of ASME B31.3 Chapter IX, K304.1.2 eq. 34a:
-/// t = (D − 2 co)/2 (1 − e^(−P/S)), D the outside diameter, co the outside allowance, S the
-/// allowable the user gives for high pressure service.
-pub fn chapter9_thickness(d: f64, co: f64, p: f64, s: f64) -> f64 {
-    if p <= 0.0 { 0.0 } else { (d - 2.0 * co) / 2.0 * (1.0 - (-p / s).exp()) }
+/// t = (D − 2 co)/2 (1 − e^(−k P/S)), D the outside diameter, co the outside allowance, S the
+/// allowable the user gives for high pressure service, k the equation factor of the code edition
+/// (1.155 or 1, `Settings::k9`).
+pub fn chapter9_thickness(d: f64, co: f64, p: f64, s: f64, k: f64) -> f64 {
+    if p <= 0.0 { 0.0 } else { (d - 2.0 * co) / 2.0 * (1.0 - (-k * p / s).exp()) }
 }
 
-/// Its inverse (eq. 35a): the pressure a wall T carries, P = S ln((D − 2 co)/(D − 2 (T − ci))).
-pub fn chapter9_pressure(d: f64, co: f64, ci: f64, t: f64, s: f64) -> f64 {
+/// Its inverse (eq. 35a): the pressure a wall T carries, P = (S/k) ln((D − 2 co)/(D − 2 (T − ci))).
+pub fn chapter9_pressure(d: f64, co: f64, ci: f64, t: f64, s: f64, k: f64) -> f64 {
     let inner = d - 2.0 * (t - ci);
-    if inner <= 0.0 || d - 2.0 * co <= 0.0 { f64::INFINITY } else { s * ((d - 2.0 * co) / inner).ln() }
+    if inner <= 0.0 || d - 2.0 * co <= 0.0 { f64::INFINITY } else { s / k * ((d - 2.0 * co) / inner).ln() }
 }
 
 // ---------------------------------------------------------------- external pressure
@@ -242,7 +244,9 @@ pub struct ExtRow {
     pub code_branch: &'static str,
     pub code_s: Option<f64>,
     pub code_why: String,
-    /// The checks that ran: false if any failed, true if all passed, None if none ran.
+    /// False if a check failed; true only when every check that applies ran and passed (the
+    /// screening and, under the process and power piping codes, the code check); None otherwise.
+    /// Under the European code the screening is the check.
     pub pass: Option<bool>,
 }
 
@@ -285,7 +289,12 @@ pub struct TestRow {
     /// head there (closed ends).
     pub lame: Option<[Lame; 2]>,
     pub flags: Vec<String>,
+    /// The limits that apply and could not be checked: the row is then incomplete (pass None).
     pub not_checked: Vec<String>,
+    /// What does not apply to this line, for information (0.8.9).
+    pub info: Vec<String>,
+    /// False if a flag was raised; None (incomplete) if a limit that applies was not checked;
+    /// true only when every limit that applies was checked and none was exceeded.
     pub pass: Option<bool>,
 }
 
@@ -307,9 +316,10 @@ pub enum TestKind {
     Pneumatic,
 }
 
-/// The minimum hydrostatic test pressure, 1.5 P ST/S (not below 1.5 P).
+/// The minimum hydrostatic test pressure, 1.5 P ST/S, with ST/S taken between 1 and 6.5
+/// (para. 345.4.2(b)).
 pub fn hydro_min(p: f64, st: f64, s: f64) -> f64 {
-    1.5 * p * (st / s).max(1.0)
+    1.5 * p * (st / s).clamp(1.0, 6.5)
 }
 
 /// The test pressure at which the bore's hoop stress (Lamé) reaches the yield `sy`:
@@ -374,7 +384,7 @@ fn ext_row(m: &Model, element: u32, case: u8, at: &'static str, dp: f64, temp: f
     let (mut code_allow, mut code_branch, mut code_s, mut code_why) = (None, "", None, String::new());
     if m.settings.code == crate::code::PipingCode::European {
         // The European standard has external pressure rules of its own, not implemented here.
-        code_why = "not checked: the European piping standard's own external pressure rules are not implemented".into();
+        code_why = "not checked: the European piping standard's own external pressure rules are not implemented; the collapse screening is the check here".into();
     } else if ug.given() {
         let s = match (at_t(&mat.allow, temp), fy) {
             (Some(sa), Some(fy)) => Some((2.0 * sa).min(0.9 * fy)),
@@ -396,8 +406,18 @@ fn ext_row(m: &Model, element: u32, case: u8, at: &'static str, dp: f64, temp: f
     }
     let code_ratio = code_allow.map(|a| dp / a);
     let code_pass = code_ratio.map(|r| r <= 1.0 + 1e-12);
-    let ran: Vec<bool> = [screen_pass, code_pass].into_iter().flatten().collect();
-    let pass = if ran.is_empty() { None } else { Some(ran.iter().all(|x| *x)) };
+    // 0.8.9: under the process and power piping codes the code check applies, so a row whose code
+    // check did not run is incomplete (None) even when the screening passed; a failure of either
+    // still fails it. Under the European code no UG-28 check is made: the screening is the check.
+    let pass = if m.settings.code == crate::code::PipingCode::European {
+        screen_pass
+    } else {
+        match (screen_pass, code_pass) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        }
+    };
     ExtRow { element, case, at, dp, temp, od, t, dt: x, l, e, nu, p_long, p_cr, n, fy, ovality: pipe.ovality, alpha_f: pipe.alpha_f, pel, pp, pc, screen_allow, screen_ratio, screen_pass, code_allow, code_ratio, code_pass, code_branch, code_s, code_why, pass }
 }
 
@@ -576,7 +596,12 @@ pub fn tests(m: &Model, g: &Geom, cases: &[CaseResult]) -> Vec<TestRow> {
             }
         }
         // 1.5 × the rating of a flange on the line (the rating as entered, taken at the test
-        // temperature).
+        // temperature). It applies only where the line has rated components: flange checks
+        // (Loads › Flanges) or flanges and valves on its elements.
+        let mut info = vec![];
+        let on_line = |id: u32| m.elements.iter().any(|e| e.id == id && e.cond == cond.id);
+        let rated = m.flanges.iter().any(|f| on_line(f.element))
+            || m.elements.iter().any(|e| e.cond == cond.id && matches!(e.comp, Comp::Rigid { rigid: crate::model::RigidKind::Flange | crate::model::RigidKind::Slipon | crate::model::RigidKind::Valve, .. }));
         let mut rating: Option<(f64, u32)> = None;
         for fl in m.flanges.iter().filter(|f| f.rating > 0.0) {
             let Some(e) = m.elements.iter().find(|e| e.id == fl.element && e.cond == cond.id) else { continue };
@@ -586,14 +611,17 @@ pub fn tests(m: &Model, g: &Geom, cases: &[CaseResult]) -> Vec<TestRow> {
                 rating = Some((cap, e.id));
             }
         }
-        if rating.is_none() {
-            not_checked.push("1.5 × a component's pressure rating: no flange rating is given on this line (Loads › Flanges); fittings and valves are not checked.".into());
+        if rating.is_none() && rated {
+            not_checked.push("1.5 × a component's pressure rating: the line has flanges or valves, but no flange rating is given on it (Loads › Flanges).".into());
+        } else if rating.is_none() {
+            info.push("1.5 × a component's pressure rating: no rated components on this line.".into());
         }
         let caps: Vec<f64> = [hoop.map(|h| h.0), long.map(|l| l.0), rating.map(|r| r.0)].into_iter().flatten().collect();
         let limit = caps.iter().cloned().reduce(f64::min);
         let given = cond.hydro;
         let fmt = |p: f64| format!("{:.2} bar", p / 1e5);
-        let upper = if pneu { Some(pneumatic(dp_, limit).1) } else { limit };
+        // With no positive design pressure there is no pneumatic range (0.8.9: not 0 bar).
+        let upper = if pneu { best.map(|_| pneumatic(dp_, limit).1) } else { limit };
         if best.is_some() && given < required * (1.0 - 1e-9) {
             flags.push(format!("The test pressure {} is below the minimum {} ({}).", fmt(given), fmt(required), if pneu { "1.1 P" } else { "1.5 P ST/S" }));
         }
@@ -610,7 +638,15 @@ pub fn tests(m: &Model, g: &Geom, cases: &[CaseResult]) -> Vec<TestRow> {
             }
         }
         let lame = hoop.map(|h| lame_both(h.3, h.4, given + head_at(h.1), 0.0, Ends::Closed, 0.3));
-        let pass = if best.is_none() && limit.is_none() { None } else { Some(flags.is_empty()) };
+        // 0.8.9: a flag fails the row; a limit that applies and was not checked leaves it
+        // incomplete; only then is it a pass.
+        let pass = if !flags.is_empty() {
+            Some(false)
+        } else if !not_checked.is_empty() {
+            None
+        } else {
+            Some(true)
+        };
         out.push(TestRow {
             cond: cond.id,
             name: cond.name.clone(),
@@ -637,6 +673,7 @@ pub fn tests(m: &Model, g: &Geom, cases: &[CaseResult]) -> Vec<TestRow> {
             lame,
             flags,
             not_checked,
+            info,
             pass,
         });
     }
@@ -812,14 +849,24 @@ mod tests {
 
     #[test]
     fn chapter_nine_wall_and_its_inverse() {
-        // OD 100, P 50, S 100 MPa: t = 50 (1 − e^−0.5) = 19.67346701 mm; back to 50 MPa.
-        let t = chapter9_thickness(0.1, 0.0, 50e6, 100e6);
+        // k = 1: OD 100, P 50, S 100 MPa: t = 50 (1 − e^−0.5) = 19.67346701 mm; back to 50 MPa.
+        let t = chapter9_thickness(0.1, 0.0, 50e6, 100e6, 1.0);
         assert!((t * 1e3 - 19.673_467_01).abs() < 1e-8, "{t}");
-        assert!(close(chapter9_pressure(0.1, 0.0, 0.0, t, 100e6), 50e6, 1e-12));
+        assert!(close(chapter9_pressure(0.1, 0.0, 0.0, t, 100e6, 1.0), 50e6, 1e-12));
+        // k = 1.155: t = 50 (1 − e^−0.5775) = 21.93500682 mm (e^−0.5775 = 0.5612998636 by hand);
+        // the stress on that wall, k P / ln(D/(D − 2T)), gives back S = 100 MPa.
+        let t = chapter9_thickness(0.1, 0.0, 50e6, 100e6, 1.155);
+        assert!((t * 1e3 - 50.0 * (1.0 - 0.561_299_863_6)).abs() < 1e-8 && (t * 1e3 - 21.935_006_82).abs() < 1e-8, "{t}");
+        assert!(close(chapter9_pressure(0.1, 0.0, 0.0, t, 100e6, 1.155), 50e6, 1e-12));
+        assert!(close(1.155 * 50e6 / (0.1f64 / (0.1 - 2.0 * t)).ln(), 100e6, 1e-12));
+        // The larger factor gives the thicker wall.
+        assert!(t > chapter9_thickness(0.1, 0.0, 50e6, 100e6, 1.0));
         // With allowances: the inverse of the thickness plus them is the pressure again.
         let (co, ci) = (0.001, 0.002);
-        let t = chapter9_thickness(0.1, co, 50e6, 100e6) + ci + co;
-        assert!(close(chapter9_pressure(0.1, co, ci, t, 100e6), 50e6, 1e-12));
+        for k in [1.0, 1.155] {
+            let t = chapter9_thickness(0.1, co, 50e6, 100e6, k) + ci + co;
+            assert!(close(chapter9_pressure(0.1, co, ci, t, 100e6, k), 50e6, 1e-12));
+        }
     }
 
     /// A straight 6 m line of 6" Sch 40 between anchors, operating case 1 at (°C, Pa).
@@ -846,7 +893,8 @@ mod tests {
         // 6" Sch 40 at full vacuum: far from collapse, the screening passes; no chart factors, so
         // the code check is not made and says why.
         let a = &x[0];
-        assert!(a.screen_pass == Some(true) && a.code_pass.is_none() && a.code_why.contains("chart factors") && a.pass == Some(true));
+        // 0.8.9: the code check applies and did not run, so the row is incomplete, not a pass.
+        assert!(a.screen_pass == Some(true) && a.code_pass.is_none() && a.code_why.contains("chart factors") && a.pass.is_none());
         assert!(r.pressure.notes.iter().any(|n| n.contains("304.1.3")));
         // The minimum wall: nominal less mill and corrosion.
         let q = &d.m.pipes[0];
@@ -864,6 +912,16 @@ mod tests {
         let a = &r.pressure.external[0];
         let x = q.od / a.t;
         assert!(close(a.code_allow.unwrap(), 4.0 * 1e6 / (3.0 * x), 1e-12) && a.code_pass == Some(false) && a.pass == Some(false));
+        // Chart factors that pass, with the screening passing: only now is it a pass.
+        m.pipes[0].ug28.b = 100e6;
+        let r = crate::solve::analyze(&m).unwrap();
+        let a = &r.pressure.external[0];
+        assert!(a.code_pass == Some(true) && a.screen_pass == Some(true) && a.pass == Some(true));
+        // Under the power piping code too, the code check applies: without it, incomplete.
+        let mut m = d.m.clone();
+        m.settings.code = crate::code::PipingCode::Power;
+        let r = crate::solve::analyze(&m).unwrap();
+        assert!(r.pressure.external.iter().all(|a| a.screen_pass == Some(true) && a.pass.is_none()));
     }
 
     #[test]
@@ -931,6 +989,73 @@ mod tests {
     }
 
     #[test]
+    fn st_over_s_is_capped_at_six_and_a_half() {
+        // P 1 MPa, ST 200, S 20 MPa: ST/S = 10 is taken as 6.5, so 1.5 × 6.5 = 9.75 MPa.
+        assert!(close(hydro_min(1e6, 200e6, 20e6), 9.75e6, 1e-12));
+        // Below 1: taken as 1.
+        assert!(close(hydro_min(1e6, 100e6, 200e6), 1.5e6, 1e-12));
+        // In between, as it is.
+        assert!(close(hydro_min(1e6, 130e6, 100e6), 1.95e6, 1e-12));
+    }
+
+    #[test]
+    fn a_pneumatic_test_on_a_vacuum_line_has_no_range() {
+        // A vacuum-only line tested pneumatically at 2 bar: no positive design pressure, so no
+        // minimum and no upper end (not 0 bar), and no flag against 0 bar; the row is incomplete.
+        let mut d = line(50.0, -0.5e5);
+        d.m.conds[0].hydro = 2e5;
+        d.m.settings.test = TestKind::Pneumatic;
+        let r = crate::solve::analyze(&d.m).unwrap();
+        let t = &r.pressure.tests[0];
+        assert!(t.upper.is_none() && t.required == 0.0, "{t:?}");
+        assert!(t.flags.is_empty(), "{:?}", t.flags);
+        assert!(t.pass.is_none() && t.not_checked.iter().any(|n| n.contains("no case of this line has an internal design pressure")));
+    }
+
+    #[test]
+    fn a_test_row_passes_only_when_every_limit_that_applies_was_checked() {
+        // The L-bend: 16 bar test, the hydrotest case off, no flanges or valves. The longitudinal
+        // limit needs the hydrotest case, so the row is incomplete; the rating limit does not apply
+        // (no rated components), which is information, not a gap.
+        let m = crate::examples::get("lbend").unwrap();
+        assert!(!m.settings.hydro && m.flanges.is_empty());
+        let r = crate::solve::analyze(&m).unwrap();
+        let t = &r.pressure.tests[0];
+        assert!(t.flags.is_empty() && t.pass.is_none(), "{t:?}");
+        assert_eq!(t.not_checked.len(), 1, "{:?}", t.not_checked);
+        assert!(t.not_checked[0].contains("hydrotest case"));
+        assert!(t.info.iter().any(|n| n.contains("no rated components on this line")) && t.rating_cap.is_none());
+        // The hydrotest case on, and the material has a yield: every limit that applies is checked.
+        let mut m2 = m.clone();
+        m2.settings.hydro = true;
+        crate::cases::rebuild(&mut m2);
+        let r = crate::solve::analyze(&m2).unwrap();
+        let t = &r.pressure.tests[0];
+        assert!(t.not_checked.is_empty() && t.flags.is_empty() && t.pass == Some(true) && t.long_cap.is_some(), "{t:?}");
+        // No yield: the yield limits are not checked, so incomplete again.
+        let mut m3 = m2.clone();
+        m3.materials[0].sy.clear();
+        let r = crate::solve::analyze(&m3).unwrap();
+        assert!(r.pressure.tests[0].pass.is_none());
+        // A flange check without a rating on the line: the rating limit applies and is not checked.
+        let mut m4 = m2.clone();
+        m4.flanges.push(crate::flange::Flange { element: m4.elements[0].id, gasket: 0.2, rating: 0.0 });
+        let r = crate::solve::analyze(&m4).unwrap();
+        let t = &r.pressure.tests[0];
+        assert!(t.pass.is_none() && t.not_checked.iter().any(|n| n.contains("flanges or valves")) && t.info.is_empty());
+        // With its rating: checked, and the row passes when 16 bar is within 1.5 × the rating.
+        m4.flanges[0].rating = 50e5;
+        let r = crate::solve::analyze(&m4).unwrap();
+        let t = &r.pressure.tests[0];
+        assert!(t.rating_cap.is_some() && t.pass == Some(true), "{t:?}");
+        // A flagged row fails whatever was not checked.
+        let mut m5 = m.clone();
+        m5.conds[0].hydro = 1e5;
+        let r = crate::solve::analyze(&m5).unwrap();
+        assert!(r.pressure.tests[0].pass == Some(false));
+    }
+
+    #[test]
     fn a_thick_wall_reads_special_with_lame_stresses() {
         // 6" Sch 40 at 600 bar: P/(SE) far above 0.385 and t ≥ D/6: not a pass, special
         // consideration, with Lamé at the minimum wall.
@@ -948,7 +1073,7 @@ mod tests {
         m.settings.chapter9 = true;
         let r = crate::solve::analyze(&m).unwrap();
         let w = &r.walls[0];
-        assert!(w.chapter9 && !w.thick && w.lame.is_none() && close(w.t_design, chapter9_thickness(q.od, 0.0, 600e5, w.s), 1e-12));
+        assert!(w.chapter9 && !w.thick && w.lame.is_none() && close(w.t_design, chapter9_thickness(q.od, 0.0, 600e5, w.s, 1.155), 1e-12));
     }
 
     #[test]
@@ -964,7 +1089,7 @@ mod tests {
             x.as_object_mut().unwrap().remove("sy");
             x.as_object_mut().unwrap().remove("sy_source");
         }
-        for k in ["ext_factor", "test", "test_t", "chapter9"] {
+        for k in ["ext_factor", "test", "test_t", "chapter9", "k9"] {
             v["settings"].as_object_mut().unwrap().remove(k);
         }
         let (back, warn) = crate::model::from_json(&v.to_string()).unwrap();
@@ -973,7 +1098,7 @@ mod tests {
         assert!(p.stiffener == 0.0 && p.ovality == 0.005 && p.alpha_f == 1.0 && !p.ug28.given());
         assert!(back.materials[0].sy.is_empty());
         let s = &back.settings;
-        assert!(s.ext_factor == 3.0 && s.test == TestKind::Hydrostatic && s.test_t == 0.0 && !s.chapter9);
+        assert!(s.ext_factor == 3.0 && s.test == TestKind::Hydrostatic && s.test_t == 0.0 && !s.chapter9 && s.k9 == 1.155);
     }
 
     #[test]
@@ -989,6 +1114,8 @@ mod tests {
         let r = crate::solve::analyze(&d.m).unwrap();
         let x = &r.pressure.external[0];
         assert!(x.screen_pass.is_some() && x.code_allow.is_none() && x.code_why.contains("European"));
+        // 0.8.9: there the screening is the check, and the row's verdict follows it.
+        assert!(x.pass == x.screen_pass && x.pass == Some(true) && x.code_why.contains("screening is the check"));
         // Its walls: D/6 only (P/(SE) > 0.385 is the process piping code's).
         let mut d = line(21.0, 400e5);
         d.m.settings.code = crate::code::PipingCode::Power;

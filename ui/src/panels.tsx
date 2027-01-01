@@ -302,8 +302,12 @@ const ModelPanel = () => {
       <div class="iprow"><label>Pressure test</label><select id="testkind" onChange={e => C.settings({ test: e.currentTarget.value as "hydrostatic" | "pneumatic" })}><option value="hydrostatic" selected={(m().settings.test ?? "hydrostatic") === "hydrostatic"}>Hydrostatic (water)</option><option value="pneumatic" selected={m().settings.test === "pneumatic"}>Pneumatic (gas)</option></select><span class="hint">The test pressure of each line condition is taken at its highest point.</span></div>
       <label class="chk"><input type="checkbox" id="testamb" checked={!(m().settings.test_t ?? 0)} onChange={e => C.settings({ test_t: e.currentTarget.checked ? 0 : m().settings.ambient })} />Test at the installed temperature</label>
       <Show when={(m().settings.test_t ?? 0) > 0}><F l="Test temperature" q="temp" v={m().settings.test_t!} set={test_t => test_t > 0 ? C.settings({ test_t }) : toast("The test temperature must be above absolute zero.")} /></Show>
-      <label class="chk"><input type="checkbox" id="chapter9" checked={!!m().settings.chapter9} onChange={e => C.settings({ chapter9: e.currentTarget.checked })} />High pressure service (Chapter IX)</label>
-      <p class="muted small">High pressure service: the minimum wall by K304.1.2 eq. 34a, t = D/2 (1 − e^(−P/S)), with your own allowables for high pressure service in Materials (the typical values filled in are not those); no D/6 limit. Designating a line high pressure service is your decision.</p>
+      {/* 0.8.9: Chapter IX is the process piping code's, with its equation factor k by edition. */}
+      <Show when={(m().settings.code ?? "b31.3") === "b31.3"}>
+        <label class="chk"><input type="checkbox" id="chapter9" checked={!!m().settings.chapter9} onChange={e => C.settings({ chapter9: e.currentTarget.checked })} />High pressure service (Chapter IX)</label>
+        <div class="iprow"><label>Equation factor k</label><select id="k9" onChange={e => C.settings({ k9: +e.currentTarget.value })}><option value="1.155" selected={(m().settings.k9 ?? 1.155) === 1.155}>1.155</option><option value="1" selected={m().settings.k9 === 1}>1</option></select><span class="hint">Eq. 34a's factor on P/S: 1.155 in some code editions, 1 in others (check your code edition). 1.155 gives the thicker wall.</span></div>
+        <p class="muted small">High pressure service: the minimum wall by K304.1.2 eq. 34a, t = D/2 (1 − e^(−k P/S)), with your own allowables for high pressure service in Materials (the typical values filled in are not those); no D/6 limit. Designating a line high pressure service is your decision.</p>
+      </Show>
     </Sec>
     <Sec t="Occasional loads" h="occasional">
       <Show when={!(m().settings.wind_profile ?? []).length}><F l="Design wind pressure (0 = no wind)" q="wpress" v={m().settings.wind_q} set={wind_q => C.settings({ wind_q })} /></Show>

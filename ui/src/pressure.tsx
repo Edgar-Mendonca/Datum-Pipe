@@ -15,18 +15,25 @@ const el = (id: number) => { const e = model()?.elements.find(x => x.id === id);
 const caseName = (c: number) => c === 0 ? "jacket test" : String(c);
 /** A check's verdict: pass, fail, or not checked (grey, never a pass). */
 const verdict = (x: boolean | null | undefined) => x === null || x === undefined ? "not checked" as const : x;
+/** An external pressure row's verdict (0.8.9): the engine's, and incomplete where a check that
+ *  applies did not run but the screening did (no chart factors). */
+export const extRowVerdict = (x: ExtRow) => x.pass === null && x.screen_pass !== null ? "incomplete" as const : verdict(x.pass);
+/** A pressure test's verdict (0.8.9): incomplete where a minimum was found but a limit that applies
+ *  was not checked. */
+export const testVerdict = (t: TestRow) => t.pass === null && t.design_case > 0 ? "incomplete" as const : verdict(t.pass);
 
 /** The summary's lines for the pressure checks. */
 export const PressureSummary = (p: { r: Results }) => {
   const ext = () => p.r.pressure?.external ?? [], tst = () => p.r.pressure?.tests ?? [];
   const worst = (l: (number | null)[]) => { const x = l.filter((y): y is number => y !== null); return x.length ? num(Math.max(...x), 3) : "—"; };
-  const overall = (l: (boolean | null)[]) => l.some(x => x === false) ? false : l.length && l.every(x => x === true) ? true : l.some(x => x === true) ? "incomplete" as const : "not checked" as const;
-  // External pressure passes only when every row's code check ran too; with the screening alone it
-  // is incomplete, never a pass.
-  const extVerdict = () => { const v = overall(ext().map(x => x.pass)); return v === true && ext().some(x => x.code_pass === null) ? "incomplete" as const : v; };
+  type V = boolean | "incomplete" | "not checked";
+  const overall = (l: V[]) => l.some(x => x === false) ? false : l.length && l.every(x => x === true) ? true : l.some(x => x === true || x === "incomplete") ? "incomplete" as const : "not checked" as const;
+  // A row passes only when every check that applies ran (the engine's verdict); with the screening
+  // alone where the code check applies it is incomplete, never a pass.
+  const extVerdict = () => overall(ext().map(extRowVerdict));
   return <>
-    <Show when={ext().length}><tr class="f psum-ext"><td><b>Pressure</b></td><td>External pressure</td><td>Screening and code check</td><td class="r">{worst(ext().map(x => Math.max(x.screen_ratio ?? 0, x.code_ratio ?? 0) || null))}</td><td /><td /><td /><td><Badge pass={extVerdict()} why={ext().some(x => x.code_pass === null) ? "The code check of para. 304.1.3 needs the chart factors from your code edition (Pipes)." : undefined} /></td><td /></tr></Show>
-    <Show when={tst().length}><tr class="f psum-test"><td><b>Pressure</b></td><td>Pressure test</td><td>Minimum and limits (para. 345)</td><td /><td /><td /><td /><td><Badge pass={overall(tst().map(x => x.pass))} /></td><td /></tr></Show>
+    <Show when={ext().length}><tr class="f psum-ext"><td><b>Pressure</b></td><td>External pressure</td><td>Screening and code check</td><td class="r">{worst(ext().map(x => Math.max(x.screen_ratio ?? 0, x.code_ratio ?? 0) || null))}</td><td /><td /><td /><td><Badge pass={extVerdict()} why={ext().some(x => x.pass === null) ? "The code check of para. 304.1.3 needs the chart factors from your code edition (Pipes)." : undefined} /></td><td /></tr></Show>
+    <Show when={tst().length}><tr class="f psum-test"><td><b>Pressure</b></td><td>Pressure test</td><td>Minimum and limits (para. 345)</td><td /><td /><td /><td /><td><Badge pass={overall(tst().map(testVerdict))} why={tst().some(x => x.pass === null) ? tst().flatMap(x => x.not_checked).join(" ") : undefined} /></td><td /></tr></Show>
   </>;
 };
 
@@ -41,7 +48,7 @@ const External = (p: { rows: ExtRow[] }) => <>
       <td class="r">{v("press", x.p_long)}</td><td class="r">{v("press", x.p_cr)} ({x.n})</td><td class="r">{v("press", x.pel)}</td><td class="r">{v("press", x.pp)}</td><td class="r">{v("press", x.pc)}</td><td class="r">{v("press", x.screen_allow)}</td><td class="r">{x.screen_ratio === null ? "—" : num(x.screen_ratio, 3)}</td>
       <td><Badge pass={verdict(x.screen_pass)} why={x.screen_pass === null ? "Not checked: give the yield strength at this temperature (Materials)." : undefined} /></td>
       <td class="r" title={x.code_branch}>{v("press", x.code_allow)}{x.code_s !== null ? ` (S ${v("stress", x.code_s)} ${unit("stress")})` : ""}</td><td class="r">{x.code_ratio === null ? "—" : num(x.code_ratio, 3)}</td>
-      <td class="pcode"><Badge pass={verdict(x.code_pass)} why={x.code_pass === null ? x.code_why : x.code_branch} /></td><td><Badge pass={x.pass === true && x.code_pass === null ? "incomplete" : verdict(x.pass)} why={x.pass === true && x.code_pass === null ? "The screening passes; the code check was not made." : undefined} /></td></tr>}</For></tbody></table>
+      <td class="pcode"><Badge pass={verdict(x.code_pass)} why={x.code_pass === null ? x.code_why : x.code_branch} /></td><td class="pres"><Badge pass={extRowVerdict(x)} why={x.pass === null && x.screen_pass !== null ? `The screening ${x.screen_pass ? "passes" : "fails"}; the code check was not made: ${x.code_why}.` : undefined} /></td></tr>}</For></tbody></table>
   <Show when={p.rows.some(x => x.code_pass === null)}><p class="muted small pnocode">The code check: {p.rows.find(x => x.code_pass === null)?.code_why}.</p></Show>
 </>;
 
@@ -50,7 +57,7 @@ const Test = (p: { t: TestRow }) => {
   const cap = (x: number | null, at: string, why: string) => x === null ? <span class="nchk" title={why}>NOT CHECKED</span> : <>{v("press", x)} {unit("press")}{at ? <span class="muted small"> · {at}</span> : null}</>;
   const nc = (k: string) => t().not_checked.find(x => x.includes(k)) ?? "";
   return <div class="ptest" data-cond={t().cond}>
-    <h4>{t().name} · {t().kind} <Badge pass={verdict(t().pass)} /></h4>
+    <h4>{t().name} · {t().kind} <Badge pass={testVerdict(t())} why={t().not_checked.length ? t().not_checked.join(" ") : undefined} /></h4>
     <table class="tbl"><tbody>
       <tr><td>Test pressure given (at the highest point, {v("coord", t().top)} {unit("coord")})</td><td class="r">{v("press", t().given)} {unit("press")}</td></tr>
       <tr><td>Test temperature</td><td class="r">{v("temp", t().test_t)} {unit("temp")}</td></tr>
@@ -58,11 +65,12 @@ const Test = (p: { t: TestRow }) => {
       <tr><td>{t().kind === "pneumatic" ? "Lower limit 1.1 P" : "Minimum 1.5 P ST/S"}</td><td class="r">{v("press", t().required)} {unit("press")}<Show when={t().design_case}><span class="muted small"> · P {v("press", t().design_p)} in case {t().design_case} at {v("temp", t().design_t)} {unit("temp")}{t().kind === "hydrostatic" ? `, S ${v("stress", t().s)}, ST ${v("stress", t().st)} ${unit("stress")}` : ""}, {el(t().element)}</span></Show></td></tr>
       <tr><td>Hoop yield at the bore (Lamé)</td><td class="r">{cap(t().hoop_cap, t().hoop_at, nc("yield limits"))}</td></tr>
       <tr><td>Longitudinal yield in the hydrotest case</td><td class="r">{cap(t().long_cap, t().long_at, nc("longitudinal"))}</td></tr>
-      <tr><td>1.5 × a component's rating</td><td class="r">{cap(t().rating_cap, t().rating_at, nc("rating"))}</td></tr>
+      <tr><td>1.5 × a component's rating</td><td class="r">{t().rating_cap === null && (t().info ?? []).some(x => x.includes("rating")) ? <span class="muted">not applicable</span> : cap(t().rating_cap, t().rating_at, nc("rating"))}</td></tr>
       <tr><td>{t().kind === "pneumatic" ? "Upper limit min(1.33 P, 0.9 × the lowest limit)" : "The lowest limit"}</td><td class="r">{t().upper === null ? "—" : `${v("press", t().upper)} ${unit("press")}`}</td></tr>
     </tbody></table>
     <Show when={t().flags.length}><ul class="pflags"><For each={t().flags}>{f => <li class="fail">{f}</li>}</For></ul></Show>
     <Show when={t().not_checked.length}><ul class="pnot muted small"><For each={t().not_checked}>{f => <li>Not checked: {f}</li>}</For></ul></Show>
+    <Show when={(t().info ?? []).length}><ul class="pinfo muted small"><For each={t().info}>{f => <li>Not applicable: {f}</li>}</For></ul></Show>
     <Show when={t().lame}><p class="muted small">Lamé at the given pressure plus the head, where the hoop limit governs (closed ends):</p><table class="tbl"><LameHead /><tbody><LameRows l={t().lame!} /></tbody></table></Show>
   </div>;
 };
@@ -92,6 +100,6 @@ export const pressureChecked = (r: Results, ran: string[], not: string[]) => {
   const scr = ext.filter(x => x.screen_pass !== null), code = ext.filter(x => x.code_pass !== null);
   if (scr.length) ran.push(`External pressure collapse screening (von Mises and DNV-ST-F101 equations) at ${scr.length} ${scr.length === 1 ? "place" : "places"}, ${scr.filter(x => x.screen_pass === false).length} over.`);
   if (code.length) ran.push(`External pressure by para. 304.1.3 (UG-28(c) with your chart factors) at ${code.length} ${code.length === 1 ? "place" : "places"}, ${code.filter(x => x.code_pass === false).length} over.`);
-  if (tst.length) ran.push(`Pressure test (para. 345) of ${tst.length} line ${tst.length === 1 ? "condition" : "conditions"}: ${tst.filter(x => x.pass === false).length} flagged.`);
+  if (tst.length) ran.push(`Pressure test (para. 345) of ${tst.length} line ${tst.length === 1 ? "condition" : "conditions"}: ${tst.filter(x => x.pass === false).length} flagged, ${tst.filter(x => x.pass === null).length} incomplete.`);
   for (const n of r.pressure?.notes ?? []) not.push(n);
 };

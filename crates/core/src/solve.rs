@@ -3193,7 +3193,8 @@ fn solve_model(m: &Model) -> Result<Results, String> {
             }
             _ => checks.push((p, 1.0, "pipe")),
         }
-        let k9 = m.settings.chapter9;
+        // Chapter IX is the process piping code's (0.8.9): ignored under another code.
+        let k9 = m.settings.chapter9 && m.settings.code == code::PipingCode::Process;
         // The pressure outside the wall: a jacket's on its core (0.8.8, for Lamé's stresses).
         let po_of = |c: usize| if jk.is_none() && e.jacket != 0 { m.jackets.iter().find(|j| j.id == e.jacket).and_then(|j| m.cond(j.cond)).map_or(0.0, |jc| jc.p[c]) } else { 0.0 };
         for c in 0..N_OPE {
@@ -3208,7 +3209,7 @@ fn solve_model(m: &Model) -> Result<Results, String> {
                         continue;
                     }
                     let mut w = if k9 {
-                        code::wall_chapter9(e.id, c as u8 + 1, cond.p[c], cond.t[c], s, q.od, q.wall, q.corrosion, q.mill, at)
+                        code::wall_chapter9(e.id, c as u8 + 1, cond.p[c], cond.t[c], s, q.od, q.wall, q.corrosion, q.mill, m.settings.k9, at)
                     } else {
                         let mut w = code::wall_at(e.id, c as u8 + 1, cond.p[c], cond.t[c], s, q.od, q.wall, q.corrosion, q.mill, mat.quality, mat.weld, m.settings.code.wall_y(mat.y), i, at);
                         // P/(SE) > 0.385 is the process piping code's limit; D/6 applies to all.

@@ -159,6 +159,20 @@ impl Fields {
             }
         }
     }
+    /// Rows of (x, value) (a spectrum, a wind profile): each x where the values differ, named by
+    /// `at(x)`, or the rows in words when they do not line up.
+    fn rows(&mut self, name: &str, q: &'static str, a: &[[f64; 2]], b: &[[f64; 2]], at: impl Fn(f64) -> String, words: impl Fn(&[f64; 2]) -> String) {
+        if a.len() != b.len() || a.iter().zip(b).any(|(x, y)| !same(x[0], y[0])) {
+            let w = |r: &[[f64; 2]]| if r.is_empty() { "none".to_string() } else { r.iter().map(&words).collect::<Vec<_>>().join("; ") };
+            if a != b {
+                self.text(name, w(a), w(b));
+            }
+            return;
+        }
+        for (x, y) in a.iter().zip(b) {
+            self.num(&format!("{name} at {}", at(x[0])), q, x[1], y[1]);
+        }
+    }
 }
 
 fn size_of(f: &[Field]) -> f64 {
@@ -187,22 +201,32 @@ fn kind_text(k: &SupKind) -> String {
     }
 }
 
+/// A load pattern as the window names it: F1–F9 and the name given to it, if any.
+fn pat_name(m: &Model, k: u8) -> String {
+    match m.patterns.get(k as usize - 1).map(|n| n.trim()).filter(|n| !n.is_empty()) {
+        Some(n) => format!("F{k} {n}"),
+        None => format!("F{k}"),
+    }
+}
+
 fn recipe_text(m: &Model, c: &LoadCase) -> String {
     let name = |id: u32| m.cases.iter().find(|x| x.id == id).map_or("?".to_string(), |x| x.name.clone());
     let kind = format!("{:?}", c.kind).to_uppercase();
     let r = match &c.recipe {
         Recipe::Sum { w, fill, pats, t, d, p, wind, seis, relief, neg, cs } => {
             let mut v: Vec<String> = vec![];
+            // The window's words (Load Cases, the report): W, W (empty), W (full of water), the
+            // patterns F1–F9, SEIS for the seismic load.
             if *w {
-                v.push(match fill { crate::model::Contents::Operating => "W".into(), f => format!("W ({:?})", f).to_lowercase().replace("w (", "W (") });
+                v.push(match fill { crate::model::Contents::Operating => "W", crate::model::Contents::Empty => "W (empty)", crate::model::Contents::Water => "W (full of water)" }.into());
             }
-            v.extend(pats.iter().map(|p| format!("L{p}")));
+            v.extend(pats.iter().map(|p| format!("F{p}")));
             if *t > 0 { v.push(format!("T{t}")); }
             if *d > 0 { v.push(format!("D{d}")); }
             if *p == crate::model::HYDRO_P { v.push("HP".into()); } else if *p > 0 { v.push(format!("P{p}")); }
             let s = if *neg { "−" } else { "" };
             if *wind { v.push(format!("{s}WIN")); }
-            if *seis { v.push(format!("{s}U")); }
+            if *seis { v.push(format!("{s}SEIS")); }
             if *relief { v.push("RV".into()); }
             if *cs { v.push("CS".into()); }
             v.join(" + ")
@@ -210,7 +234,7 @@ fn recipe_text(m: &Model, c: &LoadCase) -> String {
         Recipe::Range { a, b } => format!("{} − {}", name(*a), name(*b)),
         Recipe::Combo { rule, parts } => format!("{:?}: {}", rule, parts.iter().map(|p| format!("{}×{}", p.factor, name(p.case))).collect::<Vec<_>>().join(", ")),
     };
-    let states = if c.states > 0 { format!(", supports as {}", name(c.states)) } else { String::new() };
+    let states = if c.states > 0 { format!("; supports as {} left them", name(c.states)) } else { String::new() };
     format!("{kind} {r}{states}")
 }
 
@@ -399,17 +423,59 @@ fn inputs(a: &Model, b: &Model) -> Vec<InputDiff> {
         f.text("Test temperature", tt(x.test_t), tt(y.test_t));
         f.num("External pressure design factor", "ratio", x.ext_factor, y.ext_factor);
         f.flag("High pressure service (Chapter IX)", x.chapter9, y.chapter9);
+        f.num("Chapter IX equation factor", "ratio", x.k9, y.k9);
         f.num("Operating cases", "ratio", x.n_ope as f64, y.n_ope as f64);
         f.num("Design wind pressure", "wpress", x.wind_q, y.wind_q);
         f.num("Wind shape factor", "ratio", x.wind_cd, y.wind_cd);
-        f.text("Wind profile", format!("{} rows", x.wind_profile.len()), format!("{} rows", y.wind_profile.len()));
+        for (k, d) in ["X", "Y", "Z"].iter().enumerate() {
+            f.num(&format!("Wind direction {d}"), "ratio", x.wind_dir[k], y.wind_dir[k]);
+        }
+        f.rows("Wind profile", "wpress", &x.wind_profile, &y.wind_profile, |e| format!("elevation {e} m"), |r| format!("{} m: {} Pa", r[0], r[1]));
         for (k, d) in ["X", "Y", "Z"].iter().enumerate() {
             f.num(&format!("Seismic acceleration {d}"), "ratio", x.seis[k], y.seis[k]);
         }
         f.flag("Wind and seismic both ways", x.occ_both, y.occ_both);
         f.num("Load variation allowed on hangers", "ratio", x.variability, y.variability);
-        f.text("Spring table", format!("{} sizes", x.springs.len()), format!("{} sizes", y.springs.len()));
+        // The spring table, size by size (by name), and its order (the order of preference).
+        let names = |v: &[crate::model::SpringSize]| v.iter().map(|z| z.name.clone()).collect::<Vec<_>>().join(", ");
+        for (p, q) in pair_by(&x.springs, &y.springs, |z| z.name.clone()) {
+            let z = p.or(q).unwrap();
+            match (p, q) {
+                (Some(p), Some(q)) => {
+                    f.num(&format!("Spring {}: rate", z.name), "tstiff", p.k, q.k);
+                    f.num(&format!("Spring {}: smallest load", z.name), "force", p.min, q.min);
+                    f.num(&format!("Spring {}: largest load", z.name), "force", p.max, q.max);
+                }
+                (p, _) => f.text(&format!("Spring {}", z.name), if p.is_some() { "in the table" } else { "none" }, if p.is_some() { "none" } else { "in the table" }),
+            }
+        }
+        if x.springs.len() == y.springs.len() {
+            f.text("Spring table order", names(&x.springs), names(&y.springs));
+        }
         f.num("Natural modes", "ratio", x.modes as f64, y.modes as f64);
+        let state = |k: u8| if k == 0 { "installed".to_string() } else { format!("as operating case {k} left them") };
+        f.text("Support states of the modes", state(x.modal_state), state(y.modal_state));
+        f.rows("Response spectrum", "ratio", &x.spectrum, &y.spectrum, |hz| format!("{hz} Hz (g)"), |r| format!("{} Hz: {} g", r[0], r[1]));
+        for (k, d) in ["X", "Y", "Z"].iter().enumerate() {
+            f.num(&format!("Spectrum factor {d}"), "ratio", x.rs_dir[k], y.rs_dir[k]);
+            f.rows(&format!("Response spectrum of direction {d}"), "ratio", &x.dir_spectra[k], &y.dir_spectra[k], |hz| format!("{hz} Hz (g)"), |r| format!("{} Hz: {} g", r[0], r[1]));
+        }
+        f.num("Damping ratio", "ratio", x.damping, y.damping);
+        f.flag("Missing-mass correction", x.missing_mass, y.missing_mass);
+        match (&x.harmonic, &y.harmonic) {
+            (Some(p), Some(q)) => {
+                f.text("Harmonic load: node", p.node.to_string(), q.node.to_string());
+                f.num("Harmonic load: frequency", "ratio", p.freq, q.freq);
+                for k in 0..3 {
+                    f.num(&format!("Harmonic load: F{}", ["X", "Y", "Z"][k]), "force", p.f[k], q.f[k]);
+                    f.num(&format!("Harmonic load: M{}", ["X", "Y", "Z"][k]), "moment", p.m[k], q.m[k]);
+                }
+            }
+            (p, q) => {
+                let w = |h: &Option<crate::model::Harmonic>| h.as_ref().map_or("none".to_string(), |h| format!("at node {}, {} Hz", h.node, h.freq));
+                f.text("Harmonic load", w(p), w(q));
+            }
+        }
         push(&mut out, "Settings", "Analysis settings".into(), true, true, f);
     }
     for (x, y) in pair_by(&a.cases, &b.cases, |c| c.name.clone()) {
@@ -442,7 +508,7 @@ fn inputs(a: &Model, b: &Model) -> Vec<InputDiff> {
             }
         }
         let l = x.or(y).unwrap();
-        push(&mut out, "Point loads", format!("Load at node {}{}", l.node, if l.pattern > 0 { format!(" (L{})", l.pattern) } else { String::new() }), x.is_some(), y.is_some(), f);
+        push(&mut out, "Point loads", format!("Load at node {}{}", l.node, if l.pattern > 0 { format!(" (load pattern {})", pat_name(a, l.pattern)) } else { String::new() }), x.is_some(), y.is_some(), f);
     }
     // Other parts the analysis reads, compared as a whole.
     let whole = |name: &str, x: String, y: String, out: &mut Vec<InputDiff>| {
@@ -594,6 +660,11 @@ pub fn compare(a: &Model, b: &Model) -> Comparison {
             if let Err(e) = &rb { c.notes.push(format!("The other model could not be analysed, so the results were not compared: {e}")); }
         }
     }
+    // The safety net (0.8.9): the models differ in what the analysis reads, but no difference was
+    // listed, so the list is not the whole story.
+    if c.inputs.is_empty() && crate::model::model_hash(a) != crate::model::model_hash(b) {
+        c.notes.push("The models differ in inputs this comparison does not list.".into());
+    }
     c
 }
 
@@ -722,5 +793,83 @@ mod tests {
         assert_eq!(c.inputs[0].size, 1.0);
         // One anchor still holds the line: both analyse, so the results are compared too.
         assert!(c.results.is_some() && c.notes.is_empty(), "{:?}", c.notes);
+    }
+
+    #[test]
+    fn every_setting_the_analysis_reads_is_listed() {
+        let a = crate::examples::get("lbend").unwrap();
+        let edits: Vec<(&str, Box<dyn Fn(&mut Model)>)> = vec![
+            ("Support states of the modes", Box::new(|m| m.settings.modal_state = 1)),
+            ("Damping ratio", Box::new(|m| m.settings.damping = 0.03)),
+            ("Missing-mass correction", Box::new(|m| m.settings.missing_mass = true)),
+            ("Wind direction Z", Box::new(|m| m.settings.wind_dir = [0.0, 0.0, 1.0])),
+            ("Spring table order", Box::new(|m| m.settings.springs.swap(0, 1))),
+            ("Response spectrum", Box::new(|m| m.settings.spectrum = vec![[1.0, 0.2], [10.0, 0.5]])),
+            ("Spectrum factor Y", Box::new(|m| m.settings.rs_dir[1] = 0.67)),
+            ("Response spectrum of direction X", Box::new(|m| m.settings.dir_spectra[0] = vec![[1.0, 0.3]])),
+            ("Harmonic load", Box::new(|m| m.settings.harmonic = Some(crate::model::Harmonic { node: 10, ..Default::default() }))),
+            ("Chapter IX equation factor", Box::new(|m| m.settings.k9 = 1.0)),
+            ("External pressure design factor", Box::new(|m| m.settings.ext_factor = 2.0)),
+            ("Pressure test", Box::new(|m| m.settings.test = crate::pressure::TestKind::Pneumatic)),
+            ("Test temperature", Box::new(|m| m.settings.test_t = K0 + 15.0)),
+        ];
+        for (want, f) in &edits {
+            let mut b = a.clone();
+            f(&mut b);
+            let c = compare(&a, &b);
+            let s = c.inputs.iter().find(|d| d.group == "Settings").unwrap_or_else(|| panic!("{want}: no settings difference"));
+            assert!(s.fields.iter().any(|f| f.name == *want), "{want}: {:?}", s.fields);
+            assert!(!c.notes.iter().any(|n| n.contains("does not list")), "{want}");
+        }
+        // A spring's rate and range, size by size; the spectrum and the harmonic load value by value.
+        let mut b = a.clone();
+        b.settings.springs[0].k *= 1.1;
+        b.settings.springs[1].max *= 1.1;
+        let c = compare(&a, &b);
+        let names: Vec<String> = c.inputs[0].fields.iter().map(|f| f.name.clone()).collect();
+        assert_eq!(names, vec![format!("Spring {}: rate", a.settings.springs[0].name), format!("Spring {}: largest load", a.settings.springs[1].name)]);
+        let mut a2 = a.clone();
+        a2.settings.spectrum = vec![[1.0, 0.2], [10.0, 0.5]];
+        a2.settings.harmonic = Some(crate::model::Harmonic::default());
+        let mut b = a2.clone();
+        b.settings.spectrum[1][1] = 0.6;
+        b.settings.harmonic.as_mut().unwrap().freq = 12.0;
+        let c = compare(&a2, &b);
+        let names: Vec<&str> = c.inputs[0].fields.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.contains(&"Response spectrum at 10 Hz (g)") && names.contains(&"Harmonic load: frequency"), "{names:?}");
+    }
+
+    #[test]
+    fn inputs_it_does_not_list_are_said() {
+        // A pattern's name is read by nothing the list compares: the hashes differ, so a note says
+        // the list is not the whole story.
+        let a = crate::examples::get("lbend").unwrap();
+        let mut b = a.clone();
+        b.patterns = vec!["Valve operator".into()];
+        let c = compare(&a, &b);
+        assert!(c.inputs.is_empty() && c.notes.iter().any(|n| n == "The models differ in inputs this comparison does not list."), "{:?} {:?}", c.inputs, c.notes);
+        // The same model: no note.
+        assert!(compare(&a, &a).notes.is_empty());
+    }
+
+    #[test]
+    fn recipes_and_point_loads_are_named_as_the_window_names_them() {
+        let mut a = crate::examples::get("lbend").unwrap();
+        a.patterns = vec!["Valve".into()];
+        a.loads.push(crate::model::Load { node: 20, pattern: 1, f: [0.0, -1000.0, 0.0], ..Default::default() });
+        let mut b = a.clone();
+        b.loads.last_mut().unwrap().f[1] = -2000.0;
+        let sus = b.cases.iter_mut().find(|c| c.kind == crate::model::CaseKind::Sus).unwrap();
+        if let Recipe::Sum { pats, seis, fill, .. } = &mut sus.recipe {
+            pats.push(1);
+            *seis = true;
+            *fill = crate::model::Contents::Water;
+        }
+        let c = compare(&a, &b);
+        let l = c.inputs.iter().find(|d| d.group == "Point loads").unwrap();
+        assert_eq!(l.item, "Load at node 20 (load pattern F1 Valve)");
+        let r = c.inputs.iter().find(|d| d.group == "Load cases").unwrap();
+        let tb = &r.fields[0].tb;
+        assert!(tb.contains("W (full of water)") && tb.contains("F1") && tb.contains("SEIS") && !tb.contains("L1") && !tb.contains(" U"), "{tb}");
     }
 }

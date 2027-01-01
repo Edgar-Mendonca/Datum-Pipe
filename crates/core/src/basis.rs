@@ -107,8 +107,8 @@ pub fn basis(m: &Model) -> Basis {
             _ => "t = P D/(2 (S E W + P Y)) (bends with the factor I), on the wall less mill tolerance and corrosion",
         },
     ));
-    if s.chapter9 {
-        rows.push(row("High pressure service", "Chapter IX: t = D/2 (1 − e^(−P/S)) (K304.1.2 eq. 34a, no outside allowance), plus corrosion, over (1 − mill), with your own allowables for high pressure service; bends' intrados not checked"));
+    if s.chapter9 && s.code == PipingCode::Process {
+        rows.push(row("High pressure service", format!("Chapter IX: t = D/2 (1 − e^(−k P/S)) with k = {} (K304.1.2 eq. 34a, no outside allowance; check the factor against your code edition), plus corrosion, over (1 − mill), with your own allowables for high pressure service; the stress shown is k P / ln(D/(D − 2T)); bends' intrados not checked", s.k9)));
     } else if s.code == PipingCode::Process {
         rows.push(row("Thick wall", "t ≥ D/6 or P/(S E) > 0.385 (para. 304.1.2(b)): special consideration, not a pass; Lamé's stresses at the bore and outside of the minimum wall (closed ends) are given"));
     }
@@ -124,6 +124,9 @@ pub fn basis(m: &Model) -> Basis {
         "Pressure in the stresses",
         format!("bend pressure correction {}; pressure elongation {}", if s.bend_pressure { "on" } else { "off" }, if s.pressure_elongation { "on (operating cases)" } else { "off" }),
     ));
+    if m.elements.iter().any(|e| matches!(&e.comp, crate::model::Comp::Bellows(b) if b.joint == crate::model::JointKind::Slip)) {
+        rows.push(row("Slip joints", "each slides along its axis against its packing friction, or sticks while the force through it is within that friction; the pressure on its area pushes the pipe apart. A slip joint that sticks carries its pressure thrust in the sleeve, so the anchors see none of it while it sticks; size anchors for thrust plus friction where the joint can slide."));
+    }
     rows.push(row("Branch section modulus", if s.branch_ze { "effective, Ze = π r₂² Ts" } else { "of the branch pipe" }));
     if s.modes > 0 {
         let state = if s.modal_state > 0 { format!("one-way supports and gaps as operating case {} left them (open ones add nothing)", s.modal_state) } else { "one-way supports and gaps taken as touching (installed)".to_string() };
@@ -197,5 +200,9 @@ mod tests {
         assert!(b.notes.is_empty() && b.materials[0].yield_src == "Mill certificate", "{:?}", b.notes);
         m.materials[0].sy.clear();
         assert!(basis(&m).notes.iter().any(|n| n.contains("no yield strength")));
+        // 0.8.9: a model with a slip joint says how its thrust reaches the anchors.
+        assert!(!b.rows.iter().any(|r| r.topic == "Slip joints"));
+        let s = basis(&crate::examples::get("slip").unwrap());
+        assert!(s.rows.iter().any(|r| r.topic == "Slip joints" && r.basis.contains("the anchors see none of it while it sticks") && r.basis.contains("thrust plus friction")));
     }
 }
